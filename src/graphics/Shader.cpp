@@ -1,0 +1,65 @@
+#include "topology/graphics/Shader.hpp"
+#include <glm/gtc/type_ptr.hpp>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+#include <vector>
+
+namespace topology {
+namespace {
+GLuint compile(GLenum stage, const std::string& path) {
+    std::ifstream input(path);
+    if (!input) throw std::runtime_error("Cannot open shader: " + path);
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    const std::string source = contents.str();
+    const char* text = source.c_str();
+    const GLuint shader = glCreateShader(stage);
+    glShaderSource(shader, 1, &text, nullptr);
+    glCompileShader(shader);
+    GLint success = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+    if (!success) {
+        GLint length = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+        std::vector<char> log(static_cast<std::size_t>(length) + 1);
+        glGetShaderInfoLog(shader, length, nullptr, log.data());
+        glDeleteShader(shader);
+        throw std::runtime_error(path + ": " + log.data());
+    }
+    return shader;
+}
+}
+
+Shader::Shader(const std::string& vertexPath, const std::string& fragmentPath) {
+    const GLuint vertex = compile(GL_VERTEX_SHADER, vertexPath);
+    GLuint fragment = 0;
+    try { fragment = compile(GL_FRAGMENT_SHADER, fragmentPath); }
+    catch (...) { glDeleteShader(vertex); throw; }
+    program_ = glCreateProgram();
+    glAttachShader(program_, vertex);
+    glAttachShader(program_, fragment);
+    glLinkProgram(program_);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    GLint success = 0;
+    glGetProgramiv(program_, GL_LINK_STATUS, &success);
+    if (!success) {
+        GLint length = 0;
+        glGetProgramiv(program_, GL_INFO_LOG_LENGTH, &length);
+        std::vector<char> log(static_cast<std::size_t>(length) + 1);
+        glGetProgramInfoLog(program_, length, nullptr, log.data());
+        glDeleteProgram(program_);
+        program_ = 0;
+        throw std::runtime_error(std::string("Shader link failed: ") + log.data());
+    }
+}
+
+Shader::~Shader() { glDeleteProgram(program_); }
+void Shader::use() const { glUseProgram(program_); }
+void Shader::set(const char* name, const glm::mat4& value) const {
+    glUniformMatrix4fv(glGetUniformLocation(program_, name), 1, GL_FALSE, glm::value_ptr(value));
+}
+void Shader::set(const char* name, float value) const { glUniform1f(glGetUniformLocation(program_, name), value); }
+void Shader::set(const char* name, bool value) const { glUniform1i(glGetUniformLocation(program_, name), value); }
+} // namespace topology
