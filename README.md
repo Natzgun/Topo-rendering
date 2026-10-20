@@ -29,7 +29,9 @@ The shader directory is resolved from the source tree at build time: keep
    **two**, and near the top it has **one** again.
 4. Compare those loops with the gold points on the graph. The split and merge
    explain its cycle. **Next event** jumps to a critical height.
-5. Switch to **Mapper**. Change the number of intervals and their overlap.
+5. Select **Branched torus** to see the handle's cycle followed by a short side
+   branch and two higher peaks, as in the sketch. Move the sweep past each fork.
+6. Switch to **Mapper**. Change the number of intervals and their overlap.
    Click a graph node: the surface vertices belonging to that cluster turn gold.
 
 The surface uses a blue–turquoise–orange height palette. Gold contours are drawn
@@ -44,7 +46,7 @@ graph already built in memory, not an online Reeb computation.
 | Height slider | Move the horizontal cutting plane |
 | Play / Pause or Space | Animate / pause the sweep |
 | Reset or R | Return to the minimum height |
-| Next event | Jump to the next analytic critical height |
+| Next event | Jump to the next reference critical height (approximate for the branched torus) |
 | Click a Mapper node | Highlight its mesh-vertex cluster |
 | Click empty graph space / Clear | Clear the selection |
 | Escape | Close the viewer |
@@ -55,19 +57,20 @@ Camera rotation changes only the viewpoint: the scalar field stays
 
 ## What is exact, and what is sampled?
 
-### Reeb: analytic reference examples
+### Reeb: reference examples
 
 The Reeb graph identifies two surface points when they have the same scalar
 value **and belong to the same connected component of that level set**.
 It does not collapse all points of the same height into a single point.
 
-`analyticReebGraph()` constructs the known graph of each smooth surface:
+`analyticReebGraph()` constructs reference graphs for the explicit surfaces:
 
 | Surface and height field | Regular level sets | Reeb graph |
 |---|---|---|
 | Vertical torus, `f = y` | One → two → one circles | One cycle with two tails |
 | Sphere, `f = y` | One circle | An interval |
 | Horizontal torus, `f = y` | Two concentric circles | One cycle without tails |
+| Branched torus, `f = y` | One → two → one → two → three loops | One cycle, a side peak and two upper peaks |
 
 The vertical torus has major radius `R = 1.25`, minor radius `r = 0.48`, and
 critical heights `-(R+r), -(R-r), R-r, R+r`.
@@ -80,6 +83,15 @@ version intentionally separates the mathematical reference model from the
 sampled algorithms. The displayed gold contours *are* computed by intersecting
 the triangle mesh with the plane. Critical cuts can degenerate; the UI labels
 those levels instead of treating their segment count as a regular-loop count.
+
+The **branched torus** is a height-deformed, genus-one torus. Its localized
+upper lifts create three distinct peaks without adding another handle. Its
+reference graph encodes the checked branching structure, but the displayed
+critical heights are *approximate* for this procedural model, not an analytic
+Morse calculation. At regular heights near `1.30`, `1.65`, `1.85`, `2.00` and
+`2.12`, the sampled cut contains `1`, `2`, `3`, `2` and `1` loops respectively.
+This is an example inspired by the sketch, not a reconstruction of its exact
+hand-drawn geometry. The original three examples retain their analytic models.
 
 ### Mapper: computed from mesh samples
 
@@ -136,12 +148,13 @@ ctest --test-dir build --output-on-failure
 The CPU tests check closed mesh seams, Euler characteristics, Reeb cycle counts,
 Mapper cover membership, connected clusters, exact edge/shared-vertex
 correspondence, default Mapper topology, and regular/zero-height slices.
-They also check that sparse overlaps are allowed to produce disconnected graphs.
+They also check the branched model's graph degrees and level-set components at
+multiple heights and mesh densities. Sparse overlaps may produce disconnected graphs.
 Checks remain active in Release builds.
 
-The smoke test creates a hidden OpenGL window, renders all three surfaces in
+The smoke test creates a hidden OpenGL window, renders all four surfaces in
 both modes, exercises selection and wireframe, and checks OpenGL errors across
-24 frames. It requires a working display and OpenGL driver, even though its
+32 frames. It requires a working display and OpenGL driver, even though its
 window is hidden.
 
 To test the mathematical core without OpenGL or a display:
@@ -158,7 +171,7 @@ For a reproducible render:
 ./build/topology_lab --shape torus --mode mapper --frames 3 --screenshot build/mapper.ppm
 ```
 
-`--shape` accepts `torus`, `sphere`, or `horizontal`; `--mode` accepts `reeb` or
+`--shape` accepts `torus`, `sphere`, `horizontal`, or `branched`; `--mode` accepts `reeb` or
 `mapper`. Screenshot output is binary PPM. `--help` lists all options.
 
 ## Scope

@@ -60,7 +60,7 @@ void Application::drawHeader(float width) {
     ImGui::TextUnformatted("Surface"); ImGui::SameLine();
     int shapeIndex = static_cast<int>(shape_);
     ImGui::SetNextItemWidth(200);
-    if (ImGui::Combo("##shape", &shapeIndex, "Vertical torus\0Sphere\0Horizontal torus\0")) {
+    if (ImGui::Combo("##shape", &shapeIndex, "Vertical torus\0Sphere\0Horizontal torus\0Branched torus\0")) {
         shape_ = static_cast<Shape>(shapeIndex);
         rebuildSurface();
     }
@@ -69,7 +69,8 @@ void Application::drawHeader(float width) {
     ImGui::SameLine();
     if (ImGui::RadioButton("Mapper", mapperMode_)) { mapperMode_ = true; selectNode(-1); }
     ImGui::SameLine();
-    ImGui::TextDisabled(mapperMode_ ? "Computed on mesh vertices" : "Analytic surface model");
+    ImGui::TextDisabled(mapperMode_ ? "Computed on mesh vertices" :
+        (shape_ == Shape::BranchedTorus ? "Procedural reference (approximate heights)" : "Analytic surface model"));
     ImGui::End();
 }
 
@@ -159,11 +160,16 @@ void Application::drawControls(float width, float windowHeight) {
             ImGui::TextDisabled("Critical heights: -1.73, -0.77, +0.77, +1.73");
         } else if (shape_ == Shape::Sphere) {
             ImGui::TextWrapped("Every regular horizontal cut is one circle. Collapsing each circle gives an interval, from the bottom minimum to the top maximum.");
-        } else {
+        } else if (shape_ == Shape::HorizontalTorus) {
             ImGui::TextWrapped("A regular cut gives two concentric circles. The minimum and maximum are entire critical circles (Morse-Bott). Its Reeb graph is a cycle without tails.");
+        } else {
+            ImGui::TextWrapped("An upright handle first splits one loop into two and merges back into one. Higher up, a side peak branches off; the main branch then splits toward two upper peaks.");
         }
         ImGui::Spacing();
-        ImGui::TextWrapped("This graph is known analytically for the selected smooth surface. The gold contours are intersections with its triangulated approximation.");
+        if (shape_ == Shape::BranchedTorus)
+            ImGui::TextWrapped("Reference graph for this fixed procedural surface; branch heights are approximate. Gold contours are measured on the triangle mesh.");
+        else
+            ImGui::TextWrapped("This graph is known analytically for the selected smooth surface. The gold contours are intersections with its triangulated approximation.");
         ImGui::TextDisabled("Camera rotation changes the view, not the scalar field.");
     }
     ImGui::Columns(1);
@@ -256,7 +262,7 @@ int Application::run() {
     std::cout << "OpenGL " << glGetString(GL_VERSION) << "\n";
     double previous = glfwGetTime();
     int frame = 0;
-    const int frameLimit = options_.smokeTest ? 24 : options_.frames;
+    const int frameLimit = options_.smokeTest ? 32 : options_.frames;
     while (!glfwWindowShouldClose(window_.handle())) {
         glfwPollEvents();
         int framebufferWidth, framebufferHeight;
@@ -308,7 +314,7 @@ int Application::run() {
         glfwSwapBuffers(window_.handle());
         if (frameLimit > 0 && frame >= frameLimit) break;
     }
-    if (options_.smokeTest) std::cout << "Smoke test passed: 3 surfaces, 2 graph modes, 24 rendered frames.\n";
+    if (options_.smokeTest) std::cout << "Smoke test passed: 4 surfaces, 2 graph modes, 32 rendered frames.\n";
     return 0;
 }
 } // namespace topology

@@ -24,7 +24,8 @@ struct Graph {
     int cycleRank() const; // E - V + C; parallel edges are significant.
 };
 
-// Exact models for these explicit surfaces and f(x,y,z)=y, not a mesh Reeb solver.
+// Reference models for these explicit surfaces and f(x,y,z)=y, not a mesh Reeb solver.
+// Critical heights of the procedural branched torus are approximations.
 Graph analyticReebGraph(Shape shape);
 std::vector<float> criticalHeights(Shape shape);
 

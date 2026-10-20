@@ -7,7 +7,7 @@
 
 namespace topology {
 
-enum class Shape { VerticalTorus, Sphere, HorizontalTorus };
+enum class Shape { VerticalTorus, Sphere, HorizontalTorus, BranchedTorus };
 
 struct Vertex {
     glm::vec3 position;
@@ -46,6 +46,14 @@ public:
     static constexpr float radius = 1.60f;
     SurfaceMesh triangulate(unsigned resolution) const override;
     const char* name() const override { return "Sphere"; }
+};
+
+// A genus-one surface whose height function has three upper peaks.
+// The handle remains a torus; the extra Reeb branches come from the height landscape.
+class BranchedTorusSurface final : public Surface {
+public:
+    SurfaceMesh triangulate(unsigned resolution) const override;
+    const char* name() const override { return "Branched torus"; }
 };
 
 std::unique_ptr<Surface> makeSurface(Shape shape);

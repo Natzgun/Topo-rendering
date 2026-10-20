@@ -105,11 +105,52 @@ SurfaceMesh SphereSurface::triangulate(unsigned resolution) const {
     return mesh;
 }
 
+SurfaceMesh BranchedTorusSurface::triangulate(unsigned resolution) const {
+    // Start from the welded torus: no new handles or disconnected pieces.
+    // Localized vertical lifts create two high peaks and a shorter side peak.
+    auto mesh = TorusSurface{}.triangulate(resolution);
+    const auto wrappedDistance = [](float angle) {
+        return std::atan2(std::sin(angle), std::cos(angle));
+    };
+    const auto lift = [&](float u, float v, float centerU, float centerV,
+                          float widthU, float widthV, float amplitude) {
+        const float du = wrappedDistance(u - centerU) / widthU;
+        const float dv = wrappedDistance(v - centerV) / widthV;
+        return amplitude * std::exp(-0.5f * (du * du + dv * dv));
+    };
+    const auto index = [=](unsigned i, unsigned j) {
+        return (i % resolution) * resolution + j % resolution;
+    };
+    for (unsigned i = 0; i < resolution; ++i) {
+        const float u = 2 * pi * i / resolution;
+        for (unsigned j = 0; j < resolution; ++j) {
+            const float v = 2 * pi * j / resolution;
+            mesh.vertices[index(i, j)].position.y +=
+                lift(u, v, 1.58f, 1.20f, 0.48f, 0.48f, 0.60f) +
+                lift(u, v, 1.58f, -1.20f, 0.48f, 0.48f, 0.73f) +
+                lift(u, v, 0.50f, 0.00f, 0.22f, 0.40f, 1.05f);
+        }
+    }
+    // Finite differences on the periodic parameterization keep lighting correct.
+    for (unsigned i = 0; i < resolution; ++i) {
+        for (unsigned j = 0; j < resolution; ++j) {
+            const glm::vec3 du = mesh.vertices[index(i + 1, j)].position -
+                mesh.vertices[index(i + resolution - 1, j)].position;
+            const glm::vec3 dv = mesh.vertices[index(i, j + 1)].position -
+                mesh.vertices[index(i, j + resolution - 1)].position;
+            mesh.vertices[index(i, j)].normal = glm::normalize(glm::cross(du, dv));
+        }
+    }
+    measureHeights(mesh);
+    return mesh;
+}
+
 std::unique_ptr<Surface> makeSurface(Shape shape) {
     switch (shape) {
     case Shape::VerticalTorus: return std::make_unique<TorusSurface>();
     case Shape::Sphere: return std::make_unique<SphereSurface>();
     case Shape::HorizontalTorus: return std::make_unique<TorusSurface>(true);
+    case Shape::BranchedTorus: return std::make_unique<BranchedTorusSurface>();
     }
     throw std::invalid_argument("Unknown surface");
 }

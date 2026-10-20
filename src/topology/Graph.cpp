@@ -41,6 +41,8 @@ std::vector<float> criticalHeights(Shape shape) {
     const float R = TorusSurface::majorRadius, r = TorusSurface::minorRadius;
     if (shape == Shape::Sphere) return {-SphereSurface::radius, SphereSurface::radius};
     if (shape == Shape::HorizontalTorus) return {-r, r};
+    if (shape == Shape::BranchedTorus)
+        return {-R - r, -R + r, R - r, 1.56f, 1.79f, 1.94f, 2.06f, 2.184f};
     return {-R - r, -R + r, R - r, R + r};
 }
 
@@ -59,7 +61,8 @@ Graph analyticReebGraph(Shape shape) {
         edge.to = to;
         for (int i = 0; i <= 48; ++i) {
             const float t = i / 48.0f;
-            edge.path.push_back({bend * std::sin(3.14159265f * t),
+            edge.path.push_back({glm::mix(graph.nodes[from].position.x,
+                graph.nodes[to].position.x, t) + bend * std::sin(3.14159265f * t),
                 glm::mix(heights[from], heights[to], t)});
         }
         graph.edges.push_back(edge);
@@ -71,6 +74,24 @@ Graph analyticReebGraph(Shape shape) {
         addEdge(1, 2, -0.72f);
         addEdge(1, 2, 0.72f);
         addEdge(2, 3, 0);
+    } else if (shape == Shape::BranchedTorus) {
+        graph.nodes[3].label = "Side branch";
+        graph.nodes[4].label = "Upper split";
+        graph.nodes[5].label = "Side peak";
+        graph.nodes[6].label = "Upper peak";
+        graph.nodes[7].label = "Highest peak";
+        graph.nodes[4].position.x = -0.20f;
+        graph.nodes[5].position.x = 0.78f;
+        graph.nodes[6].position.x = -0.85f;
+        graph.nodes[7].position.x = 0.10f;
+        addEdge(0, 1, 0);
+        addEdge(1, 2, -0.72f);
+        addEdge(1, 2, 0.72f);
+        addEdge(2, 3, 0);
+        addEdge(3, 4, 0);
+        addEdge(3, 5, 0.10f);
+        addEdge(4, 6, 0);
+        addEdge(4, 7, 0);
     } else {
         graph.nodes[0].label = "Minimum circle";
         graph.nodes[1].label = "Maximum circle";

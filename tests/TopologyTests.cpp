@@ -88,7 +88,7 @@ void checkSlice(const SurfaceMesh& mesh, float height, unsigned expected) {
 
 int main() {
     try {
-        for (Shape shape : {Shape::VerticalTorus, Shape::Sphere, Shape::HorizontalTorus}) {
+        for (Shape shape : {Shape::VerticalTorus, Shape::Sphere, Shape::HorizontalTorus, Shape::BranchedTorus}) {
             const auto surface = makeSurface(shape);
             const auto mesh = surface->triangulate();
             checkMesh(mesh, shape == Shape::Sphere ? 2 : 0);
@@ -110,6 +110,30 @@ int main() {
             }
             if (shape == Shape::HorizontalTorus)
                 require(reeb.nodes.size() == 2 && reeb.edges.size() == 2, "Horizontal torus needs two parallel arcs");
+            if (shape == Shape::BranchedTorus) {
+                require(reeb.nodes.size() == 8 && reeb.edges.size() == 8, "Branched torus needs a cycle and three upper peaks");
+                std::vector<unsigned> degree(reeb.nodes.size());
+                for (const auto& edge : reeb.edges) {
+                    ++degree.at(edge.from);
+                    ++degree.at(edge.to);
+                    require(reeb.nodes[edge.from].position.y < reeb.nodes[edge.to].position.y,
+                        "Reeb edges must rise with height");
+                }
+                require(degree[1] == 3 && degree[2] == 3 && degree[3] == 3 && degree[4] == 3,
+                    "Expected two handle saddles and two upper branch saddles");
+                require(degree[5] == 1 && degree[6] == 1 && degree[7] == 1,
+                    "Expected three distinct upper leaf peaks");
+                checkSlice(mesh, 1.30f, 1);
+                checkSlice(mesh, 1.65f, 2);
+                checkSlice(mesh, 1.85f, 3);
+                checkSlice(mesh, 2.00f, 2);
+                checkSlice(mesh, 2.12f, 1);
+                for (unsigned density : {64u, 192u}) {
+                    const auto sampled = surface->triangulate(density);
+                    checkMesh(sampled, 0);
+                    checkSlice(sampled, 1.85f, 3);
+                }
+            }
             std::cout << "PASS " << surface->name() << ": closed mesh, Reeb, Mapper, slices\n";
         }
         const auto coarse = SphereSurface{}.triangulate(64);

@@ -21,13 +21,14 @@ int main(int argc, char** argv) {
                 if (shape == "torus") options.shape = topology::Shape::VerticalTorus;
                 else if (shape == "sphere") options.shape = topology::Shape::Sphere;
                 else if (shape == "horizontal") options.shape = topology::Shape::HorizontalTorus;
-                else throw std::invalid_argument("Expected --shape torus|sphere|horizontal");
+                else if (shape == "branched") options.shape = topology::Shape::BranchedTorus;
+                else throw std::invalid_argument("Expected --shape torus|sphere|horizontal|branched");
             } else if (argument == "--mode") {
                 const auto mode = value();
                 if (mode != "reeb" && mode != "mapper") throw std::invalid_argument("Expected --mode reeb|mapper");
                 options.mapper = mode == "mapper";
             } else if (argument == "--help") {
-                std::cout << "Topology Lab\n  --shape torus|sphere|horizontal\n  --mode reeb|mapper\n"
+                std::cout << "Topology Lab\n  --shape torus|sphere|horizontal|branched\n  --mode reeb|mapper\n"
                     "  --frames N                 Render N frames in a hidden window\n"
                     "  --screenshot output.ppm    Save the last frame (first if interactive)\n"
                     "  --smoke-test               Exercise all surfaces and both graph modes\n";

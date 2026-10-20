@@ -22,7 +22,9 @@ Surface (abstract)
 ```
 
 `analyticReebGraph(Shape)` supplies a separate reference graph for the selected
-smooth surface. It does not use the triangle mesh as input.
+surface. It does not use the triangle mesh as input. The branched torus is a
+procedural genus-one surface with three upper peaks; its critical heights are
+approximations validated against sampled level-set connectivity.
 
 ## 1. Geometry is data
 
