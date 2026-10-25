@@ -10,10 +10,15 @@ endif()
 
 option(TOPOLOGY_BUILD_VIEWER "Build the interactive OpenGL viewer" ON)
 find_path(GLM_INCLUDE_DIR glm/glm.hpp REQUIRED)
+find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
 
 # The mathematical code has no windowing or OpenGL dependency.
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
-    src/topology/Mapper.cpp src/topology/LevelSet.cpp)
+    src/topology/Mapper.cpp src/topology/LevelSet.cpp src/topology/GraphLayout.cpp
+    src/medical/Volume.cpp src/medical/VolumeTopology.cpp src/medical/ContourTree.cpp
+    src/medical/IntensityExample.cpp)
+target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
 target_compile_options(topology_core PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -30,10 +35,12 @@ if(TOPOLOGY_BUILD_VIEWER)
 
     add_executable(topology_lab src/main.cpp src/app/Application.cpp src/app/Gui.cpp
         src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
-        src/graphics/Renderer.cpp)
-    target_link_libraries(topology_lab PRIVATE topology_core imgui)
+        src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/app/MedicalView.cpp
+        src/app/IntensityView.cpp)
+    target_link_libraries(topology_lab PRIVATE topology_core imgui Threads::Threads)
     target_compile_definitions(topology_lab PRIVATE
-        TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        TOPOLOGY_CT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ct-org")
     target_compile_options(topology_lab PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
@@ -42,4 +49,13 @@ if(BUILD_TESTING)
     add_executable(topology_tests tests/TopologyTests.cpp)
     target_link_libraries(topology_tests PRIVATE topology_core)
     add_test(NAME topology_invariants COMMAND topology_tests)
+    add_executable(medical_tests tests/MedicalTests.cpp)
+    target_link_libraries(medical_tests PRIVATE topology_core)
+    add_test(NAME medical_invariants COMMAND medical_tests)
+    add_executable(contour_tests tests/ContourTests.cpp)
+    target_link_libraries(contour_tests PRIVATE topology_core)
+    add_test(NAME contour_invariants COMMAND contour_tests)
+    add_executable(intensity_tests tests/IntensityTests.cpp)
+    target_link_libraries(intensity_tests PRIVATE topology_core)
+    add_test(NAME intensity_example COMMAND intensity_tests)
 endif()

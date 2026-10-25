@@ -1,0 +1,27 @@
+#pragma once
+#include "topology/graphics/Renderer.hpp"
+#include "topology/medical/Volume.hpp"
+
+namespace topology {
+class VolumeRenderer {
+public:
+  VolumeRenderer();
+  ~VolumeRenderer();
+  VolumeRenderer(const VolumeRenderer &) = delete;
+  VolumeRenderer &operator=(const VolumeRenderer &) = delete;
+  void upload(const OrganVolume &volume);
+  void select(const OrganVolume &volume, const std::vector<unsigned> *members);
+  void draw(Viewport viewport, const Camera &camera, float windowCenter,
+            float windowWidth, float opacity, float threshold, float bandWidth,
+            bool band, int slice = -1, bool sublevel = false);
+
+private:
+  Shader shader_;
+  GLuint textures_[3]{}, vao_ = 0;
+  glm::mat4 sceneToVoxel_{1};
+  glm::mat4 voxelToPatient_{1};
+  glm::ivec3 dimensions_{};
+  float sliceAspect_ = 1;
+  bool selected_ = false;
+};
+} // namespace topology

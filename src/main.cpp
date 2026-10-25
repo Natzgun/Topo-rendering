@@ -1,43 +1,121 @@
 #include "topology/app/Application.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <cmath>
 
-int main(int argc, char** argv) {
-    try {
-        topology::RunOptions options;
-        for (int i = 1; i < argc; ++i) {
-            const std::string argument = argv[i];
-            const auto value = [&]() -> std::string {
-                if (i + 1 >= argc) throw std::invalid_argument("Missing value for " + argument);
-                return argv[++i];
-            };
-            if (argument == "--smoke-test") options.smokeTest = true;
-            else if (argument == "--frames") {
-                options.frames = std::stoi(value());
-                if (options.frames < 1) throw std::invalid_argument("--frames must be positive");
-            } else if (argument == "--screenshot") options.screenshot = value();
-            else if (argument == "--shape") {
-                const auto shape = value();
-                if (shape == "torus") options.shape = topology::Shape::VerticalTorus;
-                else if (shape == "sphere") options.shape = topology::Shape::Sphere;
-                else if (shape == "horizontal") options.shape = topology::Shape::HorizontalTorus;
-                else if (shape == "branched") options.shape = topology::Shape::BranchedTorus;
-                else throw std::invalid_argument("Expected --shape torus|sphere|horizontal|branched");
-            } else if (argument == "--mode") {
-                const auto mode = value();
-                if (mode != "reeb" && mode != "mapper") throw std::invalid_argument("Expected --mode reeb|mapper");
-                options.mapper = mode == "mapper";
-            } else if (argument == "--help") {
-                std::cout << "Topology Lab\n  --shape torus|sphere|horizontal|branched\n  --mode reeb|mapper\n"
-                    "  --frames N                 Render N frames in a hidden window\n"
-                    "  --screenshot output.ppm    Save the last frame (first if interactive)\n"
-                    "  --smoke-test               Exercise all surfaces and both graph modes\n";
-                return 0;
-            } else throw std::invalid_argument("Unknown option: " + argument);
-        }
-        return topology::Application(options).run();
-    } catch (const std::exception& error) {
-        std::cerr << "Topology Lab: " << error.what() << '\n';
-        return 1;
+int main(int argc, char **argv) {
+  try {
+    topology::RunOptions options;
+    for (int i = 1; i < argc; ++i) {
+      const std::string argument = argv[i];
+      const auto value = [&]() -> std::string {
+        if (i + 1 >= argc)
+          throw std::invalid_argument("Missing value for " + argument);
+        return argv[++i];
+      };
+      if (argument == "--smoke-test")
+        options.smokeTest = true;
+      else if (argument == "--ct")
+        options.medical = true;
+      else if (argument == "--hu-example")
+        options.intensityExample = true;
+      else if (argument == "--hu-threshold") {
+        options.huThreshold = std::stof(value());
+        if (!std::isfinite(options.huThreshold) || options.huThreshold < 19 ||
+            options.huThreshold > 90)
+          throw std::invalid_argument("Expected --hu-threshold 19..90");
+      } else if (argument == "--ct-dir")
+        options.ctDirectory = value();
+      else if (argument == "--organ") {
+        options.organ = std::stoi(value());
+        if (options.organ < 1 || options.organ > 6)
+          throw std::invalid_argument("Expected --organ 1..6");
+      } else if (argument == "--select-node") {
+        options.selectedNode = std::stoi(value());
+        if (options.selectedNode < 0)
+          throw std::invalid_argument("Expected a nonnegative node ID");
+      } else if (argument == "--field") {
+        const auto field = value();
+        if (field != "hu" && field != "height")
+          throw std::invalid_argument("Expected --field hu|height");
+        options.field = field == "height";
+      } else if (argument == "--medical-mode") {
+        const auto mode = value();
+        if (mode == "mapper")
+          options.medicalMode = 0;
+        else if (mode == "merge")
+          options.medicalMode = 1;
+        else if (mode == "split")
+          options.medicalMode = 2;
+        else if (mode == "reeb-preview")
+          options.medicalMode = 3;
+        else if (mode == "contour")
+          options.medicalMode = 4;
+        else
+          throw std::invalid_argument(
+              "Expected --medical-mode "
+              "mapper|merge|split|reeb-preview|contour");
+      } else if (argument == "--frames") {
+        options.frames = std::stoi(value());
+        if (options.frames < 1)
+          throw std::invalid_argument("--frames must be positive");
+      } else if (argument == "--screenshot")
+        options.screenshot = value();
+      else if (argument == "--shape") {
+        const auto shape = value();
+        if (shape == "torus")
+          options.shape = topology::Shape::VerticalTorus;
+        else if (shape == "sphere")
+          options.shape = topology::Shape::Sphere;
+        else if (shape == "horizontal")
+          options.shape = topology::Shape::HorizontalTorus;
+        else if (shape == "branched")
+          options.shape = topology::Shape::BranchedTorus;
+        else if (shape == "twin-peaks")
+          options.shape = topology::Shape::TwinPeaks;
+        else
+          throw std::invalid_argument(
+              "Expected --shape torus|sphere|horizontal|branched|twin-peaks");
+      } else if (argument == "--mode") {
+        const auto mode = value();
+        if (mode != "reeb" && mode != "mapper" && mode != "contour")
+          throw std::invalid_argument("Expected --mode reeb|mapper|contour");
+        options.mapper = mode == "mapper";
+        options.contour = mode == "contour";
+      } else if (argument == "--help") {
+        std::cout
+            << "Topology Lab\n  --shape "
+               "torus|sphere|horizontal|branched|twin-peaks\n  --mode "
+               "reeb|mapper|contour\n"
+               "  --ct [--ct-dir directory] --organ 1..6\n"
+               "  --hu-example [--hu-threshold 19..90]  Synthetic intensity "
+               "lesson\n"
+               "  --field hu|height --medical-mode "
+               "mapper|merge|split|reeb-preview|contour\n"
+               "  --select-node N           Select a visible CT graph node\n"
+               "  --frames N                 Render N frames in a hidden "
+               "window\n"
+               "  --screenshot output.ppm    Save the last frame (first if "
+               "interactive)\n"
+               "  --smoke-test               Exercise all surfaces and both "
+               "graph modes\n";
+        return 0;
+      } else
+        throw std::invalid_argument("Unknown option: " + argument);
     }
+    if (options.contour && options.shape != topology::Shape::Sphere &&
+        options.shape != topology::Shape::TwinPeaks)
+      throw std::invalid_argument(
+          "Contour reference requires --shape sphere or twin-peaks");
+    if (options.smokeTest && options.medical)
+      throw std::invalid_argument(
+          "Use --ct --frames N for medical smoke rendering");
+    if (options.intensityExample && (options.medical || options.smokeTest))
+      throw std::invalid_argument(
+          "Use --hu-example separately from --ct and --smoke-test");
+    return topology::Application(options).run();
+  } catch (const std::exception &error) {
+    std::cerr << "Topology Lab: " << error.what() << '\n';
+    return 1;
+  }
 }

@@ -2,35 +2,48 @@
 #include "topology/graphics/Buffer.hpp"
 #include "topology/graphics/Shader.hpp"
 #include "topology/topology/Graph.hpp"
+#include "topology/topology/GraphLayout.hpp"
 #include "topology/topology/LevelSet.hpp"
 
 namespace topology {
 
-struct Viewport { int x, y, width, height; };
+struct Viewport {
+  int x, y, width, height;
+};
 struct Camera {
-    float yaw = 0.30f;
-    float pitch = 0.23f;
-    float distance = 6.4f;
-    glm::mat4 matrix(float aspect) const;
+  float yaw = 0.30f;
+  float pitch = 0.23f;
+  float distance = 6.4f;
+  glm::mat4 matrix(float aspect) const;
 };
 
 glm::vec3 heightColor(float normalizedHeight);
 
 class Renderer {
 public:
-    Renderer();
-    void setSurface(const SurfaceMesh& mesh, const std::vector<unsigned>* highlighted = nullptr);
-    void drawSurface(Viewport viewport, const Camera& camera, const LevelSet& level,
-        float height, bool plane, bool wireframe, bool dimFuture);
-    void drawGraph(Viewport viewport, const Graph& graph, float minHeight, float maxHeight,
-        float height, bool progressive, int selected, bool mapper);
-    static glm::vec2 graphPosition(glm::vec2 pixel, glm::vec2 size, float minimum, float maximum);
+  Renderer();
+  void setSurface(const SurfaceMesh &mesh,
+                  const std::vector<unsigned> *highlighted = nullptr);
+  void drawSurface(Viewport viewport, const Camera &camera,
+                   const LevelSet &level, float height, bool plane,
+                   bool wireframe, bool dimFuture);
+  void drawGraph(Viewport viewport, const Graph &graph, float minHeight,
+                 float maxHeight, float height, bool progressive, int selected,
+                 bool mapper, const GraphView2D &view = {});
+  static glm::vec2 graphPosition(glm::vec2 pixel, glm::vec2 size, float minimum,
+                                 float maximum);
+  void drawGraph3D(Viewport viewport, const Graph &graph,
+                   const std::vector<glm::vec3> &positions,
+                   const Camera &camera, float minimum, float maximum,
+                   float height, int selected);
+
 private:
-    void begin(Viewport viewport, const glm::mat4& matrix);
-    void draw(const std::vector<RenderVertex>& vertices, GLenum primitive);
-    Shader shader_;
-    Buffer surface_;
-    Buffer dynamic_;
+  void begin(Viewport viewport, const glm::mat4 &matrix);
+  void draw(const std::vector<RenderVertex> &vertices, GLenum primitive);
+  Shader shader_;
+  Shader graphNodeShader_;
+  Buffer surface_;
+  Buffer dynamic_;
 };
 
 } // namespace topology

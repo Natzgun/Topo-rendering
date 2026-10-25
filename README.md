@@ -1,11 +1,12 @@
 # Topology Lab
 
-An educational C++ / OpenGL application for exploring **Reeb graphs and Mapper**.
-The left view shows a surface and its horizontal level set; the right view shows
-the corresponding graph. Both views are drawn with OpenGL 3.3 core. Dear ImGui
-provides the controls and explanatory text.
+C++ / OpenGL viewer for surface topology and segmented CT organs, with linked
+graphs, direct volume rendering (DVR), and CT slices.
 
-## Run
+## Build and run
+
+Requires C++17, CMake 3.20+, OpenGL, GLFW 3, GLM, zlib, and pkg-config.
+Dear ImGui is bundled in `vendor/imgui`.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
@@ -13,171 +14,109 @@ cmake --build build -j 4
 ./build/topology_lab
 ```
 
-Dependencies: Linux desktop OpenGL development headers/libraries, GLFW 3,
-GLM headers, pkg-config, CMake 3.20+, and a C++17 compiler. Dear ImGui is already
-provided in `vendor/imgui`. There are no network downloads at configure time.
-CGAL is not needed for these explicit educational examples.
+Shader paths are resolved at build time. Keep `shaders/` available and
+reconfigure after moving the project.
 
-The shader directory is resolved from the source tree at build time: keep
-`shaders/` available, and reconfigure CMake if you move the project.
+## Teaching surfaces
 
-## First experiment: a torus
+The scalar field is `f(x,y,z) = y`, independent of the camera.
 
-1. Keep **Vertical torus** and **Reeb graph** selected.
-2. Press **Reset**, then **Play**. Watch the gold horizontal cut rise.
-3. Near the bottom, the cut has **one connected loop**. Through the hole it has
-   **two**, and near the top it has **one** again.
-4. Compare those loops with the gold points on the graph. The split and merge
-   explain its cycle. **Next event** jumps to a critical height.
-5. Select **Branched torus** to see the handle's cycle followed by a short side
-   branch and two higher peaks, as in the sketch. Move the sweep past each fork.
-6. Switch to **Mapper**. Change the number of intervals and their overlap.
-   Click a graph node: the surface vertices belonging to that cluster turn gold.
-
-The surface uses a blue–turquoise–orange height palette. Gold contours are drawn
-in **x-ray mode** so their hidden sides remain visible. Future graph portions are
-dimmed when **Progressive graph** is enabled; this is a sweep visualization of a
-graph already built in memory, not an online Reeb computation.
-
-| Control | Action |
+| Surface | Reference graph |
 |---|---|
-| Drag in the surface view | Orbit the camera |
-| Scroll in the surface view | Zoom |
-| Height slider | Move the horizontal cutting plane |
-| Play / Pause or Space | Animate / pause the sweep |
-| Reset or R | Return to the minimum height |
-| Next event | Jump to the next reference critical height (approximate for the branched torus) |
-| Click a Mapper node | Highlight its mesh-vertex cluster |
-| Click empty graph space / Clear | Clear the selection |
-| Escape | Close the viewer |
+| Vertical torus | One cycle with two tails |
+| Sphere | An interval |
+| Horizontal torus | One cycle; parallel edges must remain distinct |
+| Branched torus | One cycle with upper branches; critical heights are approximate |
+| Twin peaks | Y-shaped contour tree on a deformed genus-zero sphere |
 
-Keyboard shortcuts apply when a GUI widget is not capturing keyboard input.
-Camera rotation changes only the viewpoint: the scalar field stays
-**f(x, y, z) = y** in world coordinates.
+Reeb and contour references are predefined, **not general mesh extraction**.
+Level-set cuts and Mapper are computed from the mesh. Mapper edges require
+shared member vertices; narrow intervals can disconnect the sampled cover.
+Overlap is a fraction of interval width, not the full scalar range.
 
-## What is exact, and what is sampled?
+```bash
+./build/topology_lab --shape twin-peaks --mode contour
+```
 
-### Reeb: reference examples
+## Learn HU before real CT
 
-The Reeb graph identifies two surface points when they have the same scalar
-value **and belong to the same connected component of that level set**.
-It does not collapse all points of the same height into a single point.
+Choose **HU pockets (volume)** in the same **Example** selector as the tori,
+or run `./build/topology_lab --hu-example`. No CT files are needed.
 
-`analyticReebGraph()` constructs reference graphs for the explicit surfaces:
+Reveal native voxels with `HU <= t`: **24 HU** shows one region, **40 HU** two,
+and **60 HU** their joining bridge. **90 HU** reveals the entire synthetic domain.
+The computed merge tree, volume and CT-like slice share the sweep. Click a tree
+node to inspect its event and voxel region; **Real CT organs** continues to CT.
+These are illustrative intensities, not tissue labels. `--hu-threshold` sets
+the starting threshold (19–90) for reproducible renders.
 
-| Surface and height field | Regular level sets | Reeb graph |
-|---|---|---|
-| Vertical torus, `f = y` | One → two → one circles | One cycle with two tails |
-| Sphere, `f = y` | One circle | An interval |
-| Horizontal torus, `f = y` | Two concentric circles | One cycle without tails |
-| Branched torus, `f = y` | One → two → one → two → three loops | One cycle, a side peak and two upper peaks |
+## CT organs
 
-The vertical torus has major radius `R = 1.25`, minor radius `r = 0.48`, and
-critical heights `-(R+r), -(R-r), R-r, R+r`.
-The horizontal torus has **critical circles** at `y = -r` and `y = r`
-(a Morse–Bott example), rather than isolated minimum/maximum points.
-Its two graph edges connect the same pair of nodes: keeping both edges matters.
+Place matching `volume-0.nii.gz` and `labels-0.nii.gz` in `ct-org/`, or use
+`--ct-dir`. Present labels in case 0: liver (1), bladder (2), lungs (3),
+kidneys (4), and bone (5).
 
-These graphs are **not extracted from arbitrary triangle meshes**. This first
-version intentionally separates the mathematical reference model from the
-sampled algorithms. The displayed gold contours *are* computed by intersecting
-the triangle mesh with the plane. Critical cuts can degenerate; the UI labels
-those levels instead of treating their segment count as a regular-loop count.
+```bash
+./build/topology_lab --ct --organ 1 --field hu --medical-mode mapper
+./build/topology_lab --ct --organ 2 --field height --medical-mode contour
+```
 
-The **branched torus** is a height-deformed, genus-one torus. Its localized
-upper lifts create three distinct peaks without adding another handle. Its
-reference graph encodes the checked branching structure, but the displayed
-critical heights are *approximate* for this procedural model, not an analytic
-Morse calculation. At regular heights near `1.30`, `1.65`, `1.85`, `2.00` and
-`2.12`, the sampled cut contains `1`, `2`, `3`, `2` and `1` loops respectively.
-This is an example inspired by the sketch, not a reconstruction of its exact
-hand-drawn geometry. The original three examples retain their analytic models.
+Select **HU** or **Superior height (mm)**; height uses patient Z from the NIfTI
+affine. Window/level and opacity affect rendering only. Apply cover changes
+with **Recompute**.
 
-### Mapper: computed from mesh samples
+| Method | Domain and meaning |
+|---|---|
+| Mapper | Overlapping intervals on native 6-neighbor voxels; shared-voxel edges |
+| Merge / split | Discrete sublevel / superlevel component forests; simultaneous equal values |
+| Reeb preview | Finite-band adjacency approximation, not exact Reeb extraction |
+| Contour tree (PL) | Continuous tetrahedral interpolant; rejects masks with tunnels |
 
-`MapperBuilder` implements graph-based Mapper:
+Contour interpolation retains voxel-center samples, averages HU at shared cube
+corners, and evaluates height in physical coordinates. It can differ from the
+6-neighbor graph. Bladder supports extraction; local liver is rejected with two
+tunnels. See [architecture](docs/architecture.md) for domain and ROI details.
 
-1. Evaluate height at each mesh vertex.
-2. Cover the height range by overlapping, equal-width intervals.
-3. For each interval, keep the vertices whose heights lie inside it.
-4. Find connected components using mesh edges **with both endpoints in that
-   interval**. Each component becomes a node.
-5. Connect nodes when their clusters share at least one original vertex ID.
+**Display min. voxels** hides nodes and incident edges without changing the
+computed graph or statistics. Hidden nodes and sparse Mapper overlap can make
+the drawing disconnected. Graph cycles are not anatomical-handle estimates.
 
-The UI shows the overlapping cover as alternating vertical bars beside the graph.
-The overlap control is a fraction of **interval width**, not of the full range.
-It stays below `0.5`, avoiding triple overlap in this equal-step cover. We draw
-the nerve's graph (its 1-skeleton). Node height is the cluster's mean scalar value;
-horizontal node position is just a layout choice, not part of the topology.
+## Controls
 
-This is clustering by **mesh adjacency**, not DBSCAN or distance-based clustering
-of an unstructured point cloud. Vertices are sampled: narrow intervals or small
-overlap may miss shared samples and disconnect Mapper even on a connected
-surface. Try increasing mesh density or overlap and observe the effect.
-Matching the analytic graph is not guaranteed for arbitrary settings.
+| Action | Input |
+|---|---|
+| Pan / zoom the default 2D graph | Drag / scroll; zoom follows the cursor |
+| Orbit / zoom the surface, DVR, or optional 3D graph | Drag / scroll |
+| Select linked region | Click a Mapper or CT graph node |
+| Browse CT slices | Scroll over the native slice |
+| Center selected region / reset graph view | **Focus ROI** / **Reset view** |
+| Explore graph depth | Enable **3D graph** |
+| Play / reset surface sweep | Space / R, unless a widget captures input |
+| Close | Escape |
 
-Gold centers in Mapper indicate cover intervals containing the current height;
-their count is **not** the number of components of an exact level set.
-The displayed cycle count is the graph invariant `E - V + C`, not a general
-estimator of surface genus or a guarantee about arbitrary datasets.
-
-## Read the code in this order
-
-| Area | Responsibility | Starting file |
-|---|---|---|
-| Geometry | Abstract surface, sphere/torus generation, welded mesh connectivity | `include/topology/geometry/Surface.hpp` |
-| Level sets | Triangle/plane intersections and contour connectivity | `src/topology/LevelSet.cpp` |
-| Reeb models | Graph structure and explicit reference examples | `src/topology/Graph.cpp` |
-| Mapper | Interval cover, BFS clusters, shared-membership edges | `src/topology/Mapper.cpp` |
-| OpenGL resources | Window/context, shader program, VAO/VBO/EBO ownership | `src/graphics/` |
-| Rendering | 3D surface and 2D graph in separate viewports | `src/graphics/Renderer.cpp` |
-| GLSL | Position transformation, lighting, sweep dimming | `shaders/color.vert`, `shaders/color.frag` |
-| Application | State, controls, input, frame orchestration | `src/app/Application.cpp` |
-
-For an OpenGL learning path, see [docs/architecture.md](docs/architecture.md).
-`Surface` is the mathematical abstraction; the renderer consumes a plain
-`SurfaceMesh`. Geometry and topology code do not include OpenGL or ImGui.
+Graph depth and horizontal position are layout coordinates, not anatomy.
+The 2D layout separates subtree lanes and retains full-graph positions when
+filtering; dense networks may still overlap. Vertical ticks show HU or mm.
+The CT slice follows native index axes, not anatomical MPR or a radiological
+left/right convention. Selected regions are algorithm memberships, not lesions.
 
 ## Verify
 
 ```bash
 ctest --test-dir build --output-on-failure
 ./build/topology_lab --smoke-test
+./build/medical_tests ct-org
+./build/contour_tests ct-org 2
 ```
 
-The CPU tests check closed mesh seams, Euler characteristics, Reeb cycle counts,
-Mapper cover membership, connected clusters, exact edge/shared-vertex
-correspondence, default Mapper topology, and regular/zero-height slices.
-They also check the branched model's graph degrees and level-set components at
-multiple heights and mesh densities. Sparse overlaps may produce disconnected graphs.
-Checks remain active in Release builds.
+Rendering requires a display and driver, even for hidden windows. For CPU-only
+tests, configure with `-DTOPOLOGY_BUILD_VIEWER=OFF`. Use `--frames N` and
+`--screenshot output.ppm` for reproducible renders; `--help` lists CLI options.
 
-The smoke test creates a hidden OpenGL window, renders all four surfaces in
-both modes, exercises selection and wireframe, and checks OpenGL errors across
-32 frames. It requires a working display and OpenGL driver, even though its
-window is hidden.
+Supports CT-ORG NIfTI case 0, not DICOM or exact general Reeb extraction.
+Loading scales both CT and labels and rejects misaligned dimensions/affines.
+Memory use scales with the organ crop; this is not an out-of-core pipeline.
 
-To test the mathematical core without OpenGL or a display:
-
-```bash
-cmake -S . -B build-core -DTOPOLOGY_BUILD_VIEWER=OFF
-cmake --build build-core -j 4
-ctest --test-dir build-core --output-on-failure
-```
-
-For a reproducible render:
-
-```bash
-./build/topology_lab --shape torus --mode mapper --frames 3 --screenshot build/mapper.ppm
-```
-
-`--shape` accepts `torus`, `sphere`, `horizontal`, or `branched`; `--mode` accepts `reeb` or
-`mapper`. Screenshot output is binary PPM. `--help` lists all options.
-
-## Scope
-
-This is a learning viewer for explicit surfaces and a fixed height function.
-General mesh Reeb extraction, point-cloud clustering methods, CT/DICOM loading,
-and contour trees are not implemented. A useful next step is to compare the
-reference Reeb graph with Mapper while varying one sampling/cover parameter
-at a time and recording when the graph changes.
+Dataset: [CT-ORG, Rister et al.](https://doi.org/10.7937/tcia.2019.tt7f4v7o).
+DVR design adapted from the sibling `topology-medical-image` project;
+[medical volume-rendering background](https://pmc.ncbi.nlm.nih.gov/articles/PMC3138940/).
