@@ -117,6 +117,9 @@ Supports CT-ORG NIfTI case 0, not DICOM or exact general Reeb extraction.
 Loading scales both CT and labels and rejects misaligned dimensions/affines.
 Memory use scales with the organ crop; this is not an out-of-core pipeline.
 
+[Topology-controlled rendering status](docs/topology-controlled-rendering.md)
+documents the native-center partition API and pending Weber-based stages.
+
 Dataset: [CT-ORG, Rister et al.](https://doi.org/10.7937/tcia.2019.tt7f4v7o).
 DVR design adapted from the sibling `topology-medical-image` project;
 [medical volume-rendering background](https://pmc.ncbi.nlm.nih.gov/articles/PMC3138940/).

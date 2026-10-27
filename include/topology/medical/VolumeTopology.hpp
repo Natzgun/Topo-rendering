@@ -1,6 +1,7 @@
 #pragma once
 #include "topology/medical/Volume.hpp"
 #include "topology/topology/Graph.hpp"
+#include "topology/medical/ContourSegmentation.hpp"
 
 namespace topology {
 // Memberships are crop indices; sourceIds maps them back to the original CT.

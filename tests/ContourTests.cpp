@@ -27,8 +27,44 @@ OrganVolume grid(glm::ivec3 dims) {
 Graph check(OrganVolume &v, ScalarField field) {
   v.count = std::count(v.mask.begin(), v.mask.end(), 1);
   v.setField(field);
-  const auto graph = volumeContourTree(v, field);
+  const auto segmentation = volumeContourSegmentation(v, field);
+  const auto &graph = segmentation.graph;
   require(graph.cycleRank() == 0, "Contour output contains cycles");
+  require(segmentation.field == field &&
+              segmentation.voxelRegions.size() == v.mask.size() &&
+              segmentation.nodeVoxels.size() == graph.nodes.size() &&
+              segmentation.arcVoxels.size() == graph.edges.size(),
+          "Contour partition metadata does not match the field/graph");
+  std::vector<unsigned> ownership(v.mask.size());
+  const auto verify = [&](const auto &regions, ContourRegion::Kind kind) {
+    for (unsigned r = 0; r < regions.size(); ++r)
+      for (unsigned id : regions[r]) {
+        require(id < v.mask.size() && v.mask[id], "Partition escaped organ");
+        const auto owner = segmentation.voxelRegions[id];
+        require(owner.kind == kind && owner.index == r,
+                "Region lists and voxel lookup disagree");
+        ++ownership[id];
+        if (kind == ContourRegion::Kind::Node)
+          require(v.scalar[id] == graph.nodes[r].position.y,
+                  "Critical plateau assigned to a different scalar value");
+        else {
+          const auto &edge = graph.edges[r];
+          require(graph.nodes[edge.from].position.y < v.scalar[id] &&
+                      v.scalar[id] < graph.nodes[edge.to].position.y,
+                  "Open arc owns a critical or out-of-range voxel");
+        }
+      }
+  };
+  verify(segmentation.nodeVoxels, ContourRegion::Kind::Node);
+  verify(segmentation.arcVoxels, ContourRegion::Kind::Arc);
+  for (unsigned i = 0; i < v.mask.size(); ++i) {
+    require(
+        ownership[i] == (v.mask[i] ? 1u : 0u),
+        "Contour center ownership must be an exhaustive disjoint partition");
+    require((segmentation.voxelRegions[i].kind ==
+             ContourRegion::Kind::Outside) == !v.mask[i],
+            "Background must not have contour ownership");
+  }
   std::vector<bool> covered(v.mask.size(), false);
   for (const auto &node : graph.nodes)
     for (unsigned id : node.members) {
@@ -147,6 +183,47 @@ int main(int argc, char **argv) {
     require(branched.componentCount() == 1 && branched.nodes.size() == 4 &&
                 branched.edges.size() == 3,
             "Height contour tree should split into two upper leaves");
+    const auto beforeMask = fork.mask;
+    const auto beforeDensity = fork.density;
+    const auto beforeScalar = fork.scalar;
+    const auto beforeSourceIds = fork.sourceIds;
+    const auto partition =
+        volumeContourSegmentation(fork, ScalarField::SuperiorHeight);
+    const auto repeated =
+        volumeContourSegmentation(fork, ScalarField::SuperiorHeight);
+    const auto left = partition.voxelRegions[fork.index({0, 0, 2})];
+    const auto right = partition.voxelRegions[fork.index({4, 0, 2})];
+    require(left.kind == ContourRegion::Kind::Arc &&
+                right.kind == ContourRegion::Kind::Arc &&
+                left.index != right.index,
+            "Disconnected contours at the same scalar must have distinct "
+            "ownership");
+    require(partition.arcVoxels == repeated.arcVoxels &&
+                partition.nodeVoxels == repeated.nodeVoxels,
+            "Contour ownership must be deterministic for identical input");
+    for (unsigned i = 0; i < fork.mask.size(); ++i)
+      require(partition.voxelRegions[i].kind == repeated.voxelRegions[i].kind &&
+                  partition.voxelRegions[i].index ==
+                      repeated.voxelRegions[i].index,
+              "Repeated contour lookup changed IDs");
+    const auto legacy = volumeContourTree(fork, ScalarField::SuperiorHeight);
+    require(legacy.nodes.size() == partition.graph.nodes.size() &&
+                legacy.edges.size() == partition.graph.edges.size(),
+            "Legacy contour API changed graph structure");
+    bool overlappingSelection = false;
+    std::vector<unsigned> selectionCount(fork.mask.size());
+    for (unsigned i = 0; i < legacy.nodes.size(); ++i) {
+      require(legacy.nodes[i].members == partition.graph.nodes[i].members,
+              "Legacy selection ROI changed");
+      for (unsigned id : legacy.nodes[i].members)
+        overlappingSelection |= ++selectionCount[id] > 1;
+    }
+    require(overlappingSelection,
+            "Fixture must distinguish selection ROIs from ownership");
+    require(fork.mask == beforeMask && fork.density == beforeDensity &&
+                fork.scalar == beforeScalar &&
+                fork.sourceIds == beforeSourceIds,
+            "Contour ownership modified native data or provenance");
     // Closed cube unions use geometric contacts, not the six-neighbor center
     // graph.
     auto islands = grid({5, 1, 1});

@@ -259,7 +259,8 @@ Tree sweep(const Domain &domain, const std::vector<unsigned> &order,
 }
 } // namespace
 
-Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {
+ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
+                                              ScalarField field) {
   if (!volume.count || volume.scalar.size() != volume.mask.size())
     throw std::invalid_argument(
         "Contour tree requires a nonempty scalar field");
@@ -341,7 +342,10 @@ Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {
     }
   }
   std::vector<int> nodeId(n, -1);
-  Graph graph;
+  ContourSegmentation segmentation;
+  segmentation.field = field;
+  segmentation.voxelRegions.resize(volume.mask.size());
+  auto &graph = segmentation.graph;
   const auto regular = [&](unsigned u) {
     if (neighbors[u].size() != 2)
       return false;
@@ -355,6 +359,7 @@ Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {
       node.position.y = node.lower = node.upper = domain.values[i];
       node.label = neighbors[i].size() <= 1 ? "Extremum" : "Contour saddle";
       node.members = members[i];
+      segmentation.nodeVoxels.push_back(members[i]);
       nodeId[i] = static_cast<int>(graph.nodes.size());
       graph.nodes.push_back(std::move(node));
     }
@@ -362,10 +367,10 @@ Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {
     if (nodeId[u] >= 0)
       for (unsigned start : neighbors[u]) {
         unsigned previous = u, current = start;
-        std::vector<unsigned> region = members[u];
+        std::vector<unsigned> interior;
         while (nodeId[current] < 0) {
-          region.insert(region.end(), members[current].begin(),
-                        members[current].end());
+          interior.insert(interior.end(), members[current].begin(),
+                          members[current].end());
           const auto &adjacent = neighbors[current];
           const unsigned next =
               adjacent[0] == previous ? adjacent[1] : adjacent[0];
@@ -374,8 +379,12 @@ Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {
         }
         if (nodeId[u] >= nodeId[current])
           continue;
+        // Keep exact open-arc ownership separate from legacy endpoint ROIs.
+        std::vector<unsigned> region = members[u];
+        region.insert(region.end(), interior.begin(), interior.end());
         region.insert(region.end(), members[current].begin(),
                       members[current].end());
+        segmentation.arcVoxels.push_back(std::move(interior));
         graph.edges.push_back({static_cast<unsigned>(nodeId[u]),
                                static_cast<unsigned>(nodeId[current]),
                                {}});
@@ -409,6 +418,26 @@ Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {
   }
   if (graph.cycleRank() != 0 || graph.componentCount() != components)
     throw std::runtime_error("Contour forest invariant failed");
-  return graph;
+  const auto assign = [&](const auto &regions, ContourRegion::Kind kind) {
+    for (unsigned r = 0; r < regions.size(); ++r)
+      for (unsigned id : regions[r]) {
+        auto &owner = segmentation.voxelRegions.at(id);
+        if (!volume.mask[id] || owner.kind != ContourRegion::Kind::Outside)
+          throw std::runtime_error(
+              "Contour region ownership is not a partition");
+        owner = {kind, r};
+      }
+  };
+  assign(segmentation.nodeVoxels, ContourRegion::Kind::Node);
+  assign(segmentation.arcVoxels, ContourRegion::Kind::Arc);
+  for (unsigned i = 0; i < volume.mask.size(); ++i)
+    if (volume.mask[i] &&
+        segmentation.voxelRegions[i].kind == ContourRegion::Kind::Outside)
+      throw std::runtime_error("Contour partition lost a native center");
+  return segmentation;
+}
+
+Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {
+  return volumeContourSegmentation(volume, field).graph;
 }
 } // namespace topology
