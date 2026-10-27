@@ -82,6 +82,15 @@ Graph check(OrganVolume &v, ScalarField field) {
 // connected intersection polygons by shared mesh edges at each regular level.
 void checkLevelSets(OrganVolume &v) {
   const auto graph = check(v, ScalarField::Hounsfield);
+  const auto continuous =
+      volumeContourSegmentation(v, ScalarField::Hounsfield, true);
+  for (unsigned i = 0; i < v.mask.size(); ++i) {
+    const auto center = continuous.sample(glm::vec3(v.coordinates(i)));
+    require(center.value == v.scalar[i] &&
+                center.region.kind == continuous.voxelRegions[i].kind &&
+                center.region.index == continuous.voxelRegions[i].index,
+            "Continuous lookup disagrees with native center ownership");
+  }
   const glm::ivec3 dims = v.dimensions + 1;
   const unsigned cornerCount = dims.x * dims.y * dims.z;
   const auto index = [&](glm::ivec3 p) {
@@ -159,6 +168,29 @@ void checkLevelSets(OrganVolume &v) {
     require(arcs == components,
             "Contour arcs disagree with independent tetrahedral level sets");
   }
+  // Barycentric interior samples in every explicit tetrahedron use an
+  // independently assembled field, including cells crossing critical values.
+  const auto position = [&](unsigned id) {
+    if (id >= cornerCount)
+      return glm::vec3(v.coordinates(id - cornerCount));
+    return glm::vec3(id % dims.x, (id / dims.x) % dims.y,
+                     id / (dims.x * dims.y)) -
+           0.5f;
+  };
+  for (const auto &tet : tetrahedra) {
+    const auto p = (position(tet[0]) + position(tet[1]) + position(tet[2]) +
+                    position(tet[3])) *
+                   0.25f;
+    const float expected =
+        (values[tet[0]] + values[tet[1]] + values[tet[2]] + values[tet[3]]) *
+        0.25f;
+    const auto sampled = continuous.sample(p);
+    require(
+        std::abs(sampled.value - expected) < 1e-5f,
+        "Continuous sample differs from independent barycentric interpolation");
+    require(sampled.region.kind != ContourRegion::Kind::Outside,
+            "Interior tetrahedron sample has no contour region");
+  }
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -169,6 +201,27 @@ int main(int argc, char **argv) {
                 constant.nodes[0].members.size() == 27,
             "Constant plateau should collapse to one contour node");
     auto height = check(cube, ScalarField::SuperiorHeight);
+    bool missingDataRejected = false;
+    try {
+      volumeContourSegmentation(cube, ScalarField::SuperiorHeight)
+          .sample({0, 0, 0});
+    } catch (const std::logic_error &) {
+      missingDataRejected = true;
+    }
+    require(missingDataRejected,
+            "Continuous query without retained data must fail explicitly");
+    const auto continuousHeight =
+        volumeContourSegmentation(cube, ScalarField::SuperiorHeight, true);
+    for (float z : {-0.5f, -0.25f, 0.f, 0.5f, 1.25f, 2.5f}) {
+      const auto sample = continuousHeight.sample({0.5f, 1.f, z});
+      require(std::abs(sample.value - z) < 1e-6f &&
+                  sample.region.kind != ContourRegion::Kind::Outside,
+              "Continuous height must reproduce affine field at boundaries and "
+              "interiors");
+    }
+    require(continuousHeight.sample({-0.51f, 0, 0}).region.kind ==
+                ContourRegion::Kind::Outside,
+            "Outside sample classified inside domain");
     require(height.nodes.size() == 2 && height.edges.size() == 1,
             "Linear height on a cube must have one contour arc");
     require(height.nodes.front().position.y != height.nodes.back().position.y,
@@ -198,6 +251,17 @@ int main(int argc, char **argv) {
                 left.index != right.index,
             "Disconnected contours at the same scalar must have distinct "
             "ownership");
+    const auto continuousFork =
+        volumeContourSegmentation(fork, ScalarField::SuperiorHeight, true);
+    const auto leftSample = continuousFork.sample({0.2f, 0.2f, 2.2f});
+    const auto rightSample = continuousFork.sample({3.8f, 0.2f, 2.2f});
+    require(leftSample.region.kind == ContourRegion::Kind::Arc &&
+                rightSample.region.kind == ContourRegion::Kind::Arc &&
+                leftSample.region.index != rightSample.region.index,
+            "Continuous same-valued disconnected contours were merged");
+    require(continuousFork.sample({2.f, 0.2f, 2.2f}).region.kind ==
+                ContourRegion::Kind::Outside,
+            "Continuous lookup filled a masked-out cube");
     require(partition.arcVoxels == repeated.arcVoxels &&
                 partition.nodeVoxels == repeated.nodeVoxels,
             "Contour ownership must be deterministic for identical input");

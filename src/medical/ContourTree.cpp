@@ -260,7 +260,8 @@ Tree sweep(const Domain &domain, const std::vector<unsigned> &order,
 } // namespace
 
 ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
-                                              ScalarField field) {
+                                              ScalarField field,
+                                              bool retainSamples) {
   if (!volume.count || volume.scalar.size() != volume.mask.size())
     throw std::invalid_argument(
         "Contour tree requires a nonempty scalar field");
@@ -346,6 +347,7 @@ ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
   segmentation.field = field;
   segmentation.voxelRegions.resize(volume.mask.size());
   auto &graph = segmentation.graph;
+  std::vector<ContourRegion> vertexRegions(retainSamples ? n : 0);
   const auto regular = [&](unsigned u) {
     if (neighbors[u].size() != 2)
       return false;
@@ -361,6 +363,9 @@ ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
       node.members = members[i];
       segmentation.nodeVoxels.push_back(members[i]);
       nodeId[i] = static_cast<int>(graph.nodes.size());
+      if (retainSamples)
+        vertexRegions[i] = {ContourRegion::Kind::Node,
+                            static_cast<unsigned>(nodeId[i])};
       graph.nodes.push_back(std::move(node));
     }
   for (unsigned u = 0; u < n; ++u)
@@ -368,7 +373,10 @@ ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
       for (unsigned start : neighbors[u]) {
         unsigned previous = u, current = start;
         std::vector<unsigned> interior;
+        std::vector<unsigned> regularVertices;
         while (nodeId[current] < 0) {
+          if (retainSamples)
+            regularVertices.push_back(current);
           interior.insert(interior.end(), members[current].begin(),
                           members[current].end());
           const auto &adjacent = neighbors[current];
@@ -379,6 +387,9 @@ ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
         }
         if (nodeId[u] >= nodeId[current])
           continue;
+        for (unsigned id : regularVertices)
+          vertexRegions[id] = {ContourRegion::Kind::Arc,
+                               static_cast<unsigned>(graph.edges.size())};
         // Keep exact open-arc ownership separate from legacy endpoint ROIs.
         std::vector<unsigned> region = members[u];
         region.insert(region.end(), interior.begin(), interior.end());
@@ -434,7 +445,119 @@ ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
     if (volume.mask[i] &&
         segmentation.voxelRegions[i].kind == ContourRegion::Kind::Outside)
       throw std::runtime_error("Contour partition lost a native center");
+  if (retainSamples) {
+    for (unsigned i = 0; i < n; ++i)
+      vertexRegions[i] = vertexRegions[root(plateau, i)];
+    segmentation.dimensions = volume.dimensions;
+    segmentation.corners = std::move(domain.corners);
+    segmentation.centers = std::move(domain.centers);
+    segmentation.values = std::move(domain.values);
+    segmentation.vertexRegions = std::move(vertexRegions);
+  }
   return segmentation;
+}
+
+ContourSegmentation::Sample ContourSegmentation::sample(glm::vec3 p) const {
+  if (centers.empty())
+    throw std::logic_error("Continuous contour lookup data was not retained");
+  for (int a = 0; a < 3; ++a)
+    if (!std::isfinite(p[a]) || p[a] < -0.5f || p[a] > dimensions[a] - 0.5f)
+      return {};
+  // Boundary points use the first incident occupied cube in index order.
+  glm::ivec3 cell(-1);
+  const glm::ivec3 high = glm::ivec3(glm::floor(p + 0.5f));
+  const glm::ivec3 low = glm::ivec3(glm::ceil(p - 0.5f));
+  const auto index = [](glm::ivec3 q, glm::ivec3 dims) {
+    return (q.z * dims.y + q.y) * dims.x + q.x;
+  };
+  for (int z = low.z; z <= high.z && cell.x < 0; ++z)
+    for (int y = low.y; y <= high.y && cell.x < 0; ++y)
+      for (int x = low.x; x <= high.x; ++x) {
+        const glm::ivec3 q(x, y, z);
+        if (x >= 0 && y >= 0 && z >= 0 && x < dimensions.x &&
+            y < dimensions.y && z < dimensions.z &&
+            centers[index(q, dimensions)] >= 0) {
+          cell = q;
+          break;
+        }
+      }
+  if (cell.x < 0)
+    return {};
+  const glm::dvec3 local = glm::dvec3(p) - glm::dvec3(cell);
+  int axis = 0;
+  for (int a = 1; a < 3; ++a)
+    if (std::abs(local[a]) > std::abs(local[axis]))
+      axis = a;
+  const int b = (axis + 1) % 3, c = (axis + 2) % 3;
+  auto q = cell;
+  q[axis] += local[axis] >= 0 ? 1 : 0;
+  auto middle = q, end = q;
+  ++middle[local[b] >= local[c] ? b : c];
+  ++end[b];
+  ++end[c];
+  const std::array<unsigned, 4> ids{
+      static_cast<unsigned>(centers[index(cell, dimensions)]),
+      static_cast<unsigned>(corners[index(q, dimensions + 1)]),
+      static_cast<unsigned>(corners[index(middle, dimensions + 1)]),
+      static_cast<unsigned>(corners[index(end, dimensions + 1)])};
+  const glm::dvec3 a = glm::dvec3(q - cell) - 0.5;
+  const glm::dvec3 d = glm::dvec3(middle - cell) - 0.5;
+  const glm::dvec3 e = glm::dvec3(end - cell) - 0.5;
+  const auto w = glm::inverse(glm::dmat3(a, d, e)) * local;
+  const float value = static_cast<float>(
+      (1 - w.x - w.y - w.z) * values[ids[0]] + w.x * values[ids[1]] +
+      w.y * values[ids[2]] + w.z * values[ids[3]]);
+  unsigned lo = ids[0], hi = lo;
+  for (unsigned id : ids) {
+    if (values[id] < values[lo])
+      lo = id;
+    if (values[id] > values[hi])
+      hi = id;
+  }
+  if (value == values[lo])
+    return {vertexRegions[lo], value};
+  if (value == values[hi])
+    return {vertexRegions[hi], value};
+  const unsigned nodes = graph.nodes.size();
+  const auto key = [&](ContourRegion r) {
+    return r.kind == ContourRegion::Kind::Node ? r.index : nodes + r.index;
+  };
+  const unsigned from = key(vertexRegions[lo]), to = key(vertexRegions[hi]);
+  // Subdivide each arc by a virtual vertex: endpoints may themselves lie on
+  // arcs.
+  std::vector<std::vector<unsigned>> adjacent(nodes + graph.edges.size());
+  for (unsigned i = 0; i < graph.edges.size(); ++i)
+    for (unsigned endpoint : {graph.edges[i].from, graph.edges[i].to}) {
+      adjacent[endpoint].push_back(nodes + i);
+      adjacent[nodes + i].push_back(endpoint);
+    }
+  std::vector<int> previous(adjacent.size(), -1);
+  std::vector<unsigned> pending{from};
+  previous[from] = static_cast<int>(from);
+  for (size_t i = 0; i < pending.size() && previous[to] < 0; ++i)
+    for (unsigned next : adjacent[pending[i]])
+      if (previous[next] < 0) {
+        previous[next] = static_cast<int>(pending[i]);
+        pending.push_back(next);
+      }
+  if (previous[to] < 0)
+    throw std::runtime_error(
+        "Tetrahedron spans disconnected contour components");
+  for (unsigned current = to;;
+       current = static_cast<unsigned>(previous[current])) {
+    if (current < nodes) {
+      if (graph.nodes[current].position.y == value)
+        return {{ContourRegion::Kind::Node, current}, value};
+    } else {
+      const auto &edge = graph.edges[current - nodes];
+      if (graph.nodes[edge.from].position.y < value &&
+          value < graph.nodes[edge.to].position.y)
+        return {{ContourRegion::Kind::Arc, current - nodes}, value};
+    }
+    if (current == from)
+      break;
+  }
+  throw std::runtime_error("No contour region for interpolated PL sample");
 }
 
 Graph volumeContourTree(const OrganVolume &volume, ScalarField field) {

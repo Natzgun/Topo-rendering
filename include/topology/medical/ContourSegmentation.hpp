@@ -18,10 +18,23 @@ struct ContourSegmentation {
   std::vector<ContourRegion>
       voxelRegions; // Crop IDs; outside mask stays Outside.
   std::vector<std::vector<unsigned>> nodeVoxels, arcVoxels;
+  // Optional continuous PL lookup data; IDs address values and vertexRegions.
+  glm::ivec3 dimensions{};
+  std::vector<int> corners, centers;
+  std::vector<float> values;
+  std::vector<ContourRegion> vertexRegions;
+  struct Sample {
+    ContourRegion region;
+    float value = 0;
+  };
+  // Crop-index coordinates (integer positions are native centers).
+  // CPU reference, O(graph size) per query; not a production ray marcher.
+  Sample sample(glm::vec3 position) const;
 };
 
 // Uses the same PL tetrahedral model and tunnel guard as volumeContourTree.
 // The caller must have set volume.scalar to the specified field.
 ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
-                                              ScalarField field);
+                                              ScalarField field,
+                                              bool retainSamples = false);
 } // namespace topology
