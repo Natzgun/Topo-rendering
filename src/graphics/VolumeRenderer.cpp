@@ -9,10 +9,24 @@ VolumeRenderer::VolumeRenderer()
               std::string(TOPOLOGY_SHADER_DIR) + "/volume.frag") {
   glGenVertexArrays(1, &vao_);
   glGenTextures(3, textures_);
+  glGenTextures(1, &transferTexture_);
+  transferFunction(TransferFunction{});
 }
 VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(3, textures_);
+  glDeleteTextures(1, &transferTexture_);
   glDeleteVertexArrays(1, &vao_);
+}
+void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
+  const auto table = transfer.table();
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_1D, transferTexture_);
+  glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexImage1D(GL_TEXTURE_1D, 0, GL_RGBA32F, static_cast<GLsizei>(table.size()),
+               0, GL_RGBA, GL_FLOAT, table.data());
+  glActiveTexture(GL_TEXTURE0);
 }
 void VolumeRenderer::upload(const OrganVolume &volume) {
   dimensions_ = volume.dimensions;
@@ -115,6 +129,9 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   shader_.set("densityTexture", 0);
   shader_.set("maskTexture", 1);
   shader_.set("scalarTexture", 2);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_1D, transferTexture_);
+  shader_.set("transferTexture", 3);
   glBindVertexArray(vao_);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glBindVertexArray(0);

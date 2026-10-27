@@ -1,6 +1,7 @@
 #pragma once
 #include "topology/graphics/Renderer.hpp"
 #include "topology/medical/Volume.hpp"
+#include "topology/graphics/TransferFunction.hpp"
 
 namespace topology {
 class VolumeRenderer {
@@ -10,6 +11,7 @@ public:
   VolumeRenderer(const VolumeRenderer &) = delete;
   VolumeRenderer &operator=(const VolumeRenderer &) = delete;
   void upload(const OrganVolume &volume);
+  void transferFunction(const TransferFunction &transfer);
   void select(const OrganVolume &volume, const std::vector<unsigned> *members);
   void draw(Viewport viewport, const Camera &camera, float windowCenter,
             float windowWidth, float opacity, float threshold, float bandWidth,
@@ -17,7 +19,7 @@ public:
 
 private:
   Shader shader_;
-  GLuint textures_[3]{}, vao_ = 0;
+  GLuint textures_[3]{}, transferTexture_ = 0, vao_ = 0;
   glm::mat4 sceneToVoxel_{1};
   glm::mat4 voxelToPatient_{1};
   glm::ivec3 dimensions_{};

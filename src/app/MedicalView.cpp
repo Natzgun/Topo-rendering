@@ -353,10 +353,65 @@ bool MedicalView::frame(int fw, int fh) {
   ImGui::SetNextItemWidth(125);
   ImGui::SliderFloat("Level", &center_, -1000, 1500, "%.0f HU");
   ImGui::SetNextItemWidth(125);
-  ImGui::SliderFloat("Opacity", &opacity_, 0.01f, 1, "%.2f");
+  ImGui::SliderFloat("Opacity", &opacity_, 0, 1, "%.2f");
   ImGui::SameLine();
   ImGui::SetNextItemWidth(125);
   ImGui::SliderInt("Slice (k)", &slice_, 0, organ_.dimensions.z - 1);
+  if (ImGui::Button("Transfer function..."))
+    ImGui::OpenPopup("DVR transfer function");
+  if (ImGui::BeginPopup("DVR transfer function")) {
+    ImGui::TextUnformatted("HU -> color / extinction (1/mm)");
+    ImGui::TextDisabled("Exploration only, not tissue identification.");
+    bool changed = false;
+    if (ImGui::Button("Reset")) {
+      transfer_ = TransferFunction{};
+      changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Soft tissue")) {
+      center_ = 40;
+      width_ = 400;
+      transfer_ = TransferFunction{};
+      changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Bone")) {
+      center_ = 500;
+      width_ = 2000;
+      transfer_ = TransferFunction{};
+      transfer_.points[1].a = 0;
+      transfer_.points[2].a = 0.02f;
+      changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Lung")) {
+      center_ = -600;
+      width_ = 1500;
+      transfer_ = TransferFunction{};
+      changed = true;
+    }
+    for (std::size_t i = 0; i < transfer_.points.size(); ++i) {
+      ImGui::PushID(static_cast<int>(i));
+      ImGui::Text(
+          "%.0f HU",
+          center_ + width_ * (float(i) / (transfer_.points.size() - 1) - 0.5f));
+      ImGui::SameLine(100);
+      ImGui::SetNextItemWidth(180);
+      changed |= ImGui::ColorEdit3("Color", &transfer_.points[i].x);
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(140);
+      changed |= ImGui::SliderFloat("Extinction", &transfer_.points[i].w, 0, 1,
+                                    "%.3f");
+      ImGui::PopID();
+    }
+    ImGui::TextDisabled(
+        "Window/level moves all knots; CT slice stays grayscale.");
+    ImGui::TextDisabled(
+        "ROI/band overlays can reveal transparent HU; opacity 0 hides all.");
+    if (changed)
+      volumeRenderer_.transferFunction(transfer_);
+    ImGui::EndPopup();
+  }
   if (ImGui::CollapsingHeader("Method / limitations")) {
     ImGui::TextWrapped(
         "Mapper: overlapping scalar intervals. Merge/split: discrete component "

@@ -58,4 +58,18 @@ if(BUILD_TESTING)
     add_executable(intensity_tests tests/IntensityTests.cpp)
     target_link_libraries(intensity_tests PRIVATE topology_core)
     add_test(NAME intensity_example COMMAND intensity_tests)
+    add_executable(transfer_function_tests tests/TransferFunctionTests.cpp)
+    target_link_libraries(transfer_function_tests PRIVATE topology_core)
+    add_test(NAME transfer_function_invariants COMMAND transfer_function_tests)
+    option(TOPOLOGY_TEST_GPU "Run rendering tests (requires a display)" OFF)
+    if(TOPOLOGY_BUILD_VIEWER AND TOPOLOGY_TEST_GPU)
+        add_executable(transfer_rendering_tests tests/TransferRenderingTests.cpp
+            src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
+            src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp)
+        target_link_libraries(transfer_rendering_tests PRIVATE topology_core
+            PkgConfig::GLFW OpenGL::GL)
+        target_compile_definitions(transfer_rendering_tests PRIVATE
+            TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        add_test(NAME transfer_rendering COMMAND transfer_rendering_tests)
+    endif()
 endif()

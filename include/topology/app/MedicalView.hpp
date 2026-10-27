@@ -29,6 +29,7 @@ private:
   OrganVolume organ_;
   Graph graph_, visible_;
   VolumeRenderer volumeRenderer_;
+  TransferFunction transfer_;
   Renderer graphRenderer_;
   Camera camera_;
   Camera graphCamera_;
