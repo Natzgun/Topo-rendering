@@ -10,11 +10,13 @@ VolumeRenderer::VolumeRenderer()
   glGenVertexArrays(1, &vao_);
   glGenTextures(3, textures_);
   glGenTextures(1, &transferTexture_);
+  glGenTextures(1, &coverageTexture_);
   transferFunction(TransferFunction{});
 }
 VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(3, textures_);
   glDeleteTextures(1, &transferTexture_);
+  glDeleteTextures(1, &coverageTexture_);
   glDeleteVertexArrays(1, &vao_);
 }
 void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
@@ -31,6 +33,9 @@ void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
 void VolumeRenderer::upload(const OrganVolume &volume) {
   dimensions_ = volume.dimensions;
   voxelToPatient_ = volume.voxelToPatient;
+  minimumSpacing_ = std::min({glm::length(glm::vec3(voxelToPatient_[0])),
+                              glm::length(glm::vec3(voxelToPatient_[1])),
+                              glm::length(glm::vec3(voxelToPatient_[2]))});
   GLint maxSize = 0;
   glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &maxSize);
   for (int a = 0; a < 3; ++a)
@@ -75,6 +80,19 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
                : static_cast<const void *>(i == 0 ? volume.density.data()
                                                   : volume.scalar.data()));
   }
+  // Rendering coverage is independent of the discrete organ/ROI codes.
+  std::vector<uint8_t> coverage(volume.mask.size());
+  std::transform(volume.mask.begin(), volume.mask.end(), coverage.begin(),
+                 [](uint8_t value) { return value ? 255 : 0; });
+  glActiveTexture(GL_TEXTURE4);
+  glBindTexture(GL_TEXTURE_3D, coverageTexture_);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+    glTexParameteri(GL_TEXTURE_3D, axis, GL_CLAMP_TO_EDGE);
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, dimensions_.x, dimensions_.y,
+               dimensions_.z, 0, GL_RED, GL_UNSIGNED_BYTE, coverage.data());
+  glActiveTexture(GL_TEXTURE0);
   selected_ = false;
   if (glGetError() != GL_NO_ERROR)
     throw std::runtime_error("Cannot allocate CT textures");
@@ -97,8 +115,8 @@ void VolumeRenderer::select(const OrganVolume &v,
 }
 void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
                           float width, float opacity, float threshold,
-                          float bandWidth, bool band, int slice,
-                          bool sublevel) {
+                          float bandWidth, bool band, int slice, bool sublevel,
+                          const VolumeRenderSettings &settings) {
   glViewport(vp.x, vp.y, vp.width, vp.height);
   glEnable(GL_SCISSOR_TEST);
   glScissor(vp.x, vp.y, vp.width, vp.height);
@@ -110,6 +128,13 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
                                  static_cast<float>(vp.width) / vp.height)));
   shader_.set("sceneToVoxel", sceneToVoxel_);
   shader_.set("voxelToPatient", voxelToPatient_);
+  shader_.set("gradientToPatient",
+              glm::transpose(glm::inverse(voxelToPatient_)));
+  shader_.set("shading", settings.shading);
+  shader_.set("jitter", settings.jitter);
+  shader_.set("smoothMask", settings.smoothMask);
+  shader_.set("sampleStepMm",
+              minimumSpacing_ * std::clamp(settings.stepVoxels, 0.1f, 1.f));
   shader_.set("dimensions", glm::vec3(dimensions_));
   shader_.set("windowCenter", center);
   shader_.set("windowWidth", width);
@@ -132,6 +157,9 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_1D, transferTexture_);
   shader_.set("transferTexture", 3);
+  glActiveTexture(GL_TEXTURE4);
+  glBindTexture(GL_TEXTURE_3D, coverageTexture_);
+  shader_.set("coverageTexture", 4);
   glBindVertexArray(vao_);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glBindVertexArray(0);

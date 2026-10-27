@@ -412,6 +412,22 @@ bool MedicalView::frame(int fw, int fh) {
       volumeRenderer_.transferFunction(transfer_);
     ImGui::EndPopup();
   }
+  ImGui::SameLine();
+  if (ImGui::Button("DVR quality..."))
+    ImGui::OpenPopup("DVR quality");
+  if (ImGui::BeginPopup("DVR quality")) {
+    ImGui::Checkbox("Gradient lighting", &renderSettings_.shading);
+    ImGui::Checkbox("Ray jitter", &renderSettings_.jitter);
+    ImGui::Checkbox("Smooth organ boundary", &renderSettings_.smoothMask);
+    bool fine = renderSettings_.stepVoxels < 0.5f;
+    if (ImGui::Checkbox("Fine sampling (slower)", &fine))
+      renderSettings_.stepVoxels = fine ? 0.25f : 0.5f;
+    ImGui::TextDisabled(
+        "Display only; native CT, topology and ROI stay unchanged.");
+    ImGui::TextDisabled(
+        "Jitter reduces coherent bands but may add fine grain.");
+    ImGui::EndPopup();
+  }
   if (ImGui::CollapsingHeader("Method / limitations")) {
     ImGui::TextWrapped(
         "Mapper: overlapping scalar intervals. Merge/split: discrete component "
@@ -439,7 +455,8 @@ bool MedicalView::frame(int fw, int fh) {
   };
   const float bandWidth = range / intervals_ * 0.15f;
   volumeRenderer_.draw(vp(volumePos, volumeSize), camera_, center_, width_,
-                       opacity_, threshold, bandWidth, band_);
+                       opacity_, threshold, bandWidth, band_, -1, false,
+                       renderSettings_);
   volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, center_, width_,
                        opacity_, threshold, bandWidth, band_, slice_);
   if (graph3D_)

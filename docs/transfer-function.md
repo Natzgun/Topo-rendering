@@ -12,12 +12,37 @@ the selected topological field never changes the HU transfer function.
 
 For each segment, opacity is `1 - exp(-extinction * opacityScale * lengthMm)`.
 Length includes the physical affine and the actual final partial segment.
-Front-to-back composition and early termination remain unchanged. Sampling is
-still bounded to 1024 steps; narrow transfer features can be undersampled.
+Front-to-back composition and early termination remain unchanged.
 
 ROI and scalar-band overlays may introduce nonzero extinction even where the
 base curve is transparent, so selected regions remain discoverable. Global
 opacity scales these overlays too: zero hides the whole DVR.
+
+## DVR quality
+
+Open **DISPLAY → DVR quality...** to compare these independently enabled defaults:
+
+- **Gradient lighting:** ambient/diffuse/specular local shading. Central HU
+  differences and the smooth coverage boundary define normals, transformed by
+  the inverse-transpose affine into patient space. Flat regions remain unlit.
+  This adds depth cues, not shadows or physically based light transport.
+- **Ray jitter:** a deterministic per-pixel phase inside each integration segment
+  breaks coherent sampling bands. It can introduce fine grain; no temporal
+  accumulation or denoising is performed.
+- **Smooth organ boundary:** a separate, trilinearly interpolated occupancy
+  texture fades extinction at the organ edge. It is a visual approximation, not
+  a corrected segmentation; it may contribute just outside native membership.
+  Original ROI codes, scalar filters, graph membership and CT slices stay discrete.
+
+Sampling uses half the smallest physical voxel spacing, or one quarter with
+**Fine sampling (slower)**. A 4096-segment cap can enlarge the requested step on
+long rays. This is fixed-distance sampling, not TF-adaptive sampling; narrow
+transfer features may still be missed. No resampling of the CT or topology is
+performed, and smoothing does not recover detail absent between acquired slices.
+
+The comparison controls follow techniques documented in
+[3D Slicer volume rendering](https://slicer.readthedocs.io/en/latest/user_guide/modules/volumerendering.html),
+not a reproduction of its renderer or presets.
 
 ## Basis and scope
 
@@ -33,5 +58,14 @@ empty-space traversal, adaptive sampling, preintegration or path tracing.
 
 `ctest --test-dir build --output-on-failure` runs the CPU invariants. To include
 GPU pixel readback checks, configure with `-DTOPOLOGY_TEST_GPU=ON` and a working
-display. These check LUT updates, transparency, unchanged slice appearance and
-ROI/band behavior at zero global opacity.
+display. These check LUT updates, transparency, unchanged slice appearance,
+ROI/band behavior at zero global opacity, isolated quality controls, stationary
+jitter and homogeneous opacity under anisotropic step subdivision. For optional
+same-data bone comparison images with quality controls off/on:
+
+```bash
+./build/transfer_rendering_tests ct-org /path/to/comparison-prefix
+```
+
+The output is `comparison-prefix-unlit-hard.ppm` and `comparison-prefix-quality.ppm`.
+Both use physical sampling and the same transfer function and camera.
