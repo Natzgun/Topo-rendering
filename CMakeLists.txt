@@ -25,6 +25,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearCellGraph.cpp
     src/medical/TrilinearConnectivity.cpp
     src/medical/TrilinearLevelSet.cpp
+    src/medical/TrilinearLevelComponents.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -84,6 +85,9 @@ if(BUILD_TESTING)
     add_executable(trilinear_level_tests tests/TrilinearLevelSetTests.cpp)
     target_link_libraries(trilinear_level_tests PRIVATE topology_core)
     add_test(NAME trilinear_level_connectivity COMMAND trilinear_level_tests)
+    add_executable(trilinear_level_components_tests tests/TrilinearLevelComponentsTests.cpp)
+    target_link_libraries(trilinear_level_components_tests PRIVATE topology_core)
+    add_test(NAME trilinear_global_level_components COMMAND trilinear_level_components_tests)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)

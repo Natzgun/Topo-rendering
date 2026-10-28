@@ -38,11 +38,30 @@ discarding unrepresented components.
 
 ## Verification and limits
 
+`trilinearLevelComponents(field,t,maxEdgeTableBytes)` assembles the complete
+rectangular grid, gluing local edge anchors by native grid-edge IDs. Shared-face
+bilinear contours always reach face edges, so every cross-cell connection has a
+shared anchor (including whole level faces/edges and vertex-only touching).
+The returned dense table labels each intersected native grid edge by the smallest
+edge in its global component. Labels never restrict the domain. This correspondence
+is for level-edge anchors, **not yet arbitrary positions or contour arcs**.
+
+The output/union table costs `sizeof(size_t)*numberOfGridEdges` bytes. A default
+256 MiB table budget is checked before allocation; temporary exact arithmetic is
+additional. Cells outside the corner range are skipped exactly; constant level
+cells need no rational solver. All other intersected cells use the exact local
+query. This is a CPU reference, not a full-CT preprocessing performance claim.
+The function reports visited and exact-solved cells and never silently crops or
+subsamples to meet its budget.
+
 Run `ctest --test-dir build -R trilinear_level --output-on-failure`.
 Analytical fixtures cover planes, two hyperbola sheets, four product sheets,
 critical cone touching, stationary continua, subnormal offsets and plateaus.
 All 6,561 ternary corner configurations at level zero are checked in three
 projection directions. Agreement is a regression check, not the proof above.
+Global tests additionally cover shared-face planes, four disjoint sheets,
+critical intersections, disconnected bubbles, native vertex extrema, label
+independence, canonical native edge IDs and explicit memory-budget rejection.
 
 This finite-level oracle does **not** enumerate critical events, construct or
 combine join/split trees, assign arbitrary CT positions to contour arcs, or
