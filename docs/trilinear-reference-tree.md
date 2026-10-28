@@ -73,4 +73,6 @@ contains no critical height and identifies exactly one arc. Equal-valued points
 on disconnected contours remain separate. Out-of-domain positions stay outside;
 there is no half-voxel padding. The source must remain unchanged after building
 the tree. Lookup deliberately costs a complete band query and is **not** suitable
-for per-ray samples. Branch metrics are subsequent work.
+for per-ray samples. The [branch exploration layer](trilinear-branch-exploration.md)
+now supplies a hierarchy, explicit native-support metrics, display grouping,
+parent selection and inherited TF compatibility without scalar simplification.

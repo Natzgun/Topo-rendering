@@ -1,5 +1,6 @@
 #pragma once
 #include "topology/medical/ContourSegmentation.hpp"
+#include <functional>
 
 namespace topology {
 struct ContourBranch {
@@ -16,6 +17,9 @@ struct ContourBranches {
   std::vector<ContourBranch> branches;
   std::vector<unsigned> arcBranch, nodeBranch;
   explicit ContourBranches(const Graph &graph);
+  // Separate scalar persistence from graph ordering (e.g. exact-height ranks).
+  ContourBranches(const Graph &graph,
+      const std::function<long double(unsigned, unsigned)> &persistenceBetween);
   unsigned owner(ContourRegion region) const;
   unsigned locate(unsigned low, unsigned high, float value,
                   const Graph &graph) const;

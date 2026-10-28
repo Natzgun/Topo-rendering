@@ -32,6 +32,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearContourTree.cpp
     src/medical/TrilinearTreeReduction.cpp
     src/medical/TrilinearTreeSample.cpp
+    src/medical/TrilinearExploration.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -107,6 +108,9 @@ if(BUILD_TESTING)
     add_executable(trilinear_tree_tests tests/TrilinearContourTreeTests.cpp)
     target_link_libraries(trilinear_tree_tests PRIVATE topology_core)
     add_test(NAME trilinear_contour_tree COMMAND trilinear_tree_tests)
+    add_executable(trilinear_exploration_tests tests/TrilinearExplorationTests.cpp)
+    target_link_libraries(trilinear_exploration_tests PRIVATE topology_core)
+    add_test(NAME trilinear_branch_exploration COMMAND trilinear_exploration_tests)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)

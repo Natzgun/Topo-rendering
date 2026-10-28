@@ -9,6 +9,11 @@
 
 namespace topology {
 ContourBranches::ContourBranches(const Graph &g)
+    : ContourBranches(g, [&](unsigned a, unsigned b) {
+        return std::abs(g.nodes[a].position.y - g.nodes[b].position.y);
+      }) {}
+ContourBranches::ContourBranches(const Graph &g,
+    const std::function<long double(unsigned, unsigned)> &persistenceBetween)
     : arcBranch(g.edges.size(), std::numeric_limits<unsigned>::max()),
       nodeBranch(g.nodes.size(), std::numeric_limits<unsigned>::max()) {
   if (g.cycleRank() != 0)
@@ -30,14 +35,17 @@ ContourBranches::ContourBranches(const Graph &g)
     adjacent[e.from].insert(i);
     adjacent[e.to].insert(i);
   }
-  using Candidate = std::tuple<float, unsigned, unsigned>;
+  using Candidate = std::tuple<long double, unsigned, unsigned>;
   std::priority_queue<Candidate, std::vector<Candidate>,
                       std::greater<Candidate>>
       queue;
   const auto enqueue = [&](unsigned n) {
     if (adjacent[n].size() == 1) {
       const unsigned e = *adjacent[n].begin();
-      queue.emplace(std::abs(value(n) - value(other(e, n))), n, e);
+      const long double persistence = persistenceBetween(n, other(e, n));
+      if (!std::isfinite(persistence) || persistence < 0)
+        throw std::invalid_argument("Branch persistence must be finite and nonnegative");
+      queue.emplace(persistence, n, e);
     }
   };
   const auto collapse = [&](unsigned saddle) {
@@ -100,7 +108,7 @@ ContourBranches::ContourBranches(const Graph &g)
         ((value(leaf) < value(saddle) && below == 1) ||
          (value(leaf) > value(saddle) && above == 1)))
       continue;
-    branches.push_back({-1, 0, leaf, saddle, priority, std::move(edge.arcs)});
+    branches.push_back({-1, 0, leaf, saddle, static_cast<float>(priority), std::move(edge.arcs)});
     nodeBranch[leaf] = branch;
     for (unsigned n : edge.nodes)
       nodeBranch[n] = branch;
