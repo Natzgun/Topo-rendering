@@ -55,6 +55,26 @@ int main() {
     require(interval.nodes.size() == 2 && interval.arcs.size() == 1 &&
                 interval.vertexRegions[1].kind == ContourRegion::Kind::Arc,
             "Regular native sample did not become open-arc ownership");
+    const auto inside = trilinearTreeSample(interval, TrilinearField(linear), {.375, .75, .25});
+    require(inside.region.kind == ContourRegion::Kind::Arc && inside.value == TrilinearRational(3, 8),
+            "Continuous trilinear lookup changed value/region");
+    require(trilinearTreeSample(interval, TrilinearField(linear), {-1, 0, 0}).region.kind ==
+                ContourRegion::Kind::Outside, "Lookup extrapolated outside the CT");
+    const auto peaks = volume({5, 3, 3}, [](glm::dvec3 p) {
+      return p.y == 1 && p.z == 1 && (p.x == 1 || p.x == 3) ? 1. : 0.;
+    });
+    const auto fork = trilinearContourTree(TrilinearField(peaks));
+    const auto left = trilinearTreeSample(fork, TrilinearField(peaks), {1, .5, 1});
+    const auto right = trilinearTreeSample(fork, TrilinearField(peaks), {3, .5, 1});
+    require(left.value == right.value && left.region.kind == ContourRegion::Kind::Arc &&
+                right.region.kind == ContourRegion::Kind::Arc && left.region.index != right.region.index,
+            "Same-valued disconnected contours received one owner");
+    for (unsigned x = 0; x < 5; ++x) {
+      const auto sample = trilinearTreeSample(fork, TrilinearField(peaks), {double(x), 1, 1});
+      const auto native = fork.vertexRegions[(1*3 + 1)*5 + x];
+      require(sample.region.kind == native.kind && sample.region.index == native.index,
+              "Continuous and native ownership disagree");
+    }
     TrilinearTreeLimits limits;
     limits.maxCellVisits = 0;
     bool refused = false;

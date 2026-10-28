@@ -38,4 +38,12 @@ struct TrilinearContourTree {
 // with band incidence, then suppress regular nodes while retaining ownership.
 TrilinearContourTree trilinearContourTree(const TrilinearField &field,
     const TrilinearTreeLimits &limits = {});
+struct TrilinearReferenceSample {
+  ContourRegion region;
+  TrilinearRational value = 0;
+};
+// Exact binary64 index-position query. Source must be the unchanged field used
+// to build tree. This CPU reference recomputes a global band, NOT a ray marcher.
+TrilinearReferenceSample trilinearTreeSample(const TrilinearContourTree &tree,
+    const TrilinearField &field, glm::dvec3 position);
 } // namespace topology

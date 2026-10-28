@@ -66,4 +66,11 @@ propagated to the reduced node/open-arc partition. Equal-height provenance order
 never changes field values or introduces an output zero-height edge.
 All 256 binary one-cell fields exercise construction, join/split combination and
 reduction, in addition to analytical irrational/tied/multi-cell fixtures.
-Continuous correspondence and branch metrics are subsequent work.
+`trilinearTreeSample` evaluates the tensor interpolant exactly at binary64 index
+coordinates, then locates the point through a global rational band. At an event
+height it uses that event band; otherwise a band to the intervening regular cut
+contains no critical height and identifies exactly one arc. Equal-valued points
+on disconnected contours remain separate. Out-of-domain positions stay outside;
+there is no half-voxel padding. The source must remain unchanged after building
+the tree. Lookup deliberately costs a complete band query and is **not** suitable
+for per-ray samples. Branch metrics are subsequent work.
