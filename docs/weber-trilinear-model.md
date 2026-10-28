@@ -117,6 +117,15 @@ required. Native HU remain unchanged, and the viewer is still PL.
 
 ## Verification and references
 
+Exact local predicates use the header-only Boost.Multiprecision `cpp_rational`
+type (`boost/multiprecision/cpp_int.hpp`, required at configure time). Binary64
+inputs are converted explicitly to their exact dyadic rational values, including
+subnormals. Polynomial roots have the form `a+b*sqrt(d)`. Signs, equality and
+ordering use rational arithmetic and sign-aware squaring, not approximate roots
+or a numerical epsilon. Tests include different radical representations of the
+same number and adjacent/subnormal double inputs. These primitives support the
+exact local connectivity implementation; they do not modify native data.
+
 Run `ctest --test-dir build -R trilinear_field --output-on-failure`.
 Optional native-data check: `./build/trilinear_field_tests ct-org`.
 Local event/graph tests: `ctest --test-dir build -R trilinear --output-on-failure`.
