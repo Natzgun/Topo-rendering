@@ -49,6 +49,14 @@ void fixtures() {
   require(sheets.count == 4, "Global product field should have four disjoint sheets");
   require(trilinearLevelComponents(TrilinearField(source), 0).count == 1,
           "Stationary planes should connect at their intersections");
+  const auto band = trilinearBandComponents(TrilinearField(source),
+      TrilinearRational(1, 8), TrilinearRational(3, 8));
+  require(band.count == 4 && trilinearBandComponents(TrilinearField(source),
+      TrilinearRational(-1, 8), TrilinearRational(1, 8)).count == 1,
+      "Global rational bands lost component incidence");
+  const auto point = trilinearBandConnectivity(TrilinearField(source).cell({1, 1, 1}),
+      TrilinearRational(1, 8), TrilinearRational(3, 8), 2, glm::dvec3(.75, .75, .5));
+  require(point.pointEdge >= 0, "Interior band point has no edge anchor");
   source.labels.assign(source.labels.size(), 6);
   require(trilinearLevelComponents(TrilinearField(source), .25).component == sheets.component &&
               source.density == before, "Labels changed topology or native samples were modified");

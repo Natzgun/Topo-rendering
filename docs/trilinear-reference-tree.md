@@ -30,5 +30,8 @@ nonzero rational bands in three projections, and check point ownership.
 
 ## Delivery status
 
-Local band predicates are implemented. Global band incidence, contour-tree
-assembly, continuous correspondence and branch metrics are subsequent work.
+Local band predicates and global rational-band component assembly are implemented.
+`trilinearBandComponents` uses the same canonical native grid edges and explicit
+edge-table budget as the global level oracle. Boundary/plateau touching is retained;
+no mask crop or level subsampling occurs. Contour-tree assembly, continuous
+correspondence and branch metrics are subsequent work.

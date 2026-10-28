@@ -1,4 +1,5 @@
 #include "topology/medical/TrilinearLevelComponents.hpp"
+#include "TrilinearExact.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -44,13 +45,13 @@ std::size_t trilinearGridEdgeIndex(glm::ivec3 dimensions, int axis, glm::ivec3 l
     offset += blockSize(dimensions, a);
   return offset + (static_cast<std::size_t>(low.z)*extents.y + low.y)*extents.x + low.x;
 }
-TrilinearLevelComponents trilinearLevelComponents(const TrilinearField &field,
-    double level, std::size_t maxEdgeTableBytes) {
-  if (!std::isfinite(level))
-    throw std::invalid_argument("Global trilinear level must be finite");
-  TrilinearLevelComponents result;
+TrilinearGridComponents trilinearBandComponents(const TrilinearField &field,
+    const TrilinearRational &low, const TrilinearRational &high,
+    std::size_t maxEdgeTableBytes) {
+  if (low > high)
+    throw std::invalid_argument("Global trilinear band bounds are reversed");
+  TrilinearGridComponents result;
   result.dimensions = field.dimensions();
-  result.level = level;
   const auto edges = trilinearGridEdgeCount(result.dimensions);
   if (edges > maxEdgeTableBytes / sizeof(std::size_t))
     throw std::length_error("Exact level-component edge table exceeds memory budget");
@@ -73,14 +74,14 @@ TrilinearLevelComponents trilinearLevelComponents(const TrilinearField &field,
         for (int i = 0; i < 8; ++i)
           values[i] = cell.value({i & 1, (i >> 1) & 1, (i >> 2) & 1});
         const auto bounds = std::minmax_element(values.begin(), values.end());
-        if (level < *bounds.first || level > *bounds.second)
+        if (high < detail::binary(*bounds.first) || low > detail::binary(*bounds.second))
           continue; // Multi-affinity puts the entire cell in its corner range.
-        TrilinearLevelConnectivity local;
+        TrilinearBandConnectivity local;
         if (*bounds.first == *bounds.second) {
           local.component.fill(0);
           local.count = 1;
         } else {
-          local = trilinearLevelConnectivity(cell, level);
+          local = trilinearBandConnectivity(cell, low, high);
           ++result.exactCells;
         }
         std::array<std::size_t, 12> ids{};
@@ -105,6 +106,15 @@ TrilinearLevelComponents trilinearLevelComponents(const TrilinearField &field,
       parent[edge] = root(edge);
       result.count += parent[edge] == edge;
     }
+  return result;
+}
+TrilinearLevelComponents trilinearLevelComponents(const TrilinearField &field,
+    double level, std::size_t maxEdgeTableBytes) {
+  const auto exact = detail::binary(level);
+  TrilinearLevelComponents result;
+  static_cast<TrilinearGridComponents &>(result) =
+      trilinearBandComponents(field, exact, exact, maxEdgeTableBytes);
+  result.level = level;
   return result;
 }
 } // namespace topology
