@@ -2,8 +2,9 @@
 
 The target is Weber et al.'s trilinear topology on the complete CT box, with organ
 labels retained as annotations, not used to cut the analysis domain. The existing
-**Contour tree (PL)** viewer remains unchanged. The CPU field and exact local
-connectivity are implemented, **not yet a global trilinear tree or viewer mode**.
+**Contour tree (PL)** viewer remains unchanged. An exact CPU reference now builds
+trilinear trees and branch measures on bounded inputs; **scalable full-CT
+preprocessing and a trilinear viewer mode are not implemented**.
 
 ## Scalar-field contract
 
@@ -31,25 +32,28 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
 2. **Implemented:** local closed sublevel/superlevel connectivity, including
    degenerate critical sets and shared faces, with exact predicates. The guarded
    saddle detectors/candidate graph are diagnostics, not the topology authority.
-3. Construct the globally ordered critical-event schedule, full tree and
-   vertex/region map, then the branch hierarchy. Keep symbolic tie handling
-   distinct from intentional feature simplification; do not alter native HU.
-   **In progress:** an exact [isosurface-component reference](trilinear-level-components.md)
-   now complements the stage-2 sublevel/superlevel queries for tree validation.
-   [Interior stationary values](trilinear-stationary-values.md) are now enumerated
-   and ordered exactly, including irrational values and stationary continua.
-   The [global event-height schedule](trilinear-event-schedule.md) now collects
-   canonical vertex/face/body occurrences in exact equal-height batches; event
-   incidence, tree construction and branch hierarchy are still pending.
-4. Add measured branch volume/priority and linked selection. Persistence is scalar
-   amplitude, not spatial size; report whether measures include descendants and
-   whether continuous volume is estimated. Preserve small features on demand.
+3. **CPU reference implemented:** exact event schedule, rational-band incidence,
+   join/split construction and combination, regular-node suppression, native and
+   continuous position/region correspondence, and branch hierarchy. See the
+   [reference construction](trilinear-reference-tree.md). The reference makes
+   complete-grid passes per height; production full-CT scalability is pending.
+4. **CPU exploration implemented:** HU persistence, explicit native-support
+   estimates, [continuous volume/hypervolume bounds](trilinear-continuous-measures.md),
+   criterion-based detail, parent selection and inherited TF compatibility.
+   Uncertain branches are preserved by continuous-bound filtering. The interactive
+   trilinear tree/selection UI is not wired into the current PL viewer.
 5. Integrate GPU lookup using the same field and verify CPU/GPU agreement before
    exposing the new mode. Scalar cancellation tubes remain a separate feature.
 
 A critical node is not an anatomical volume. A small selected region may be real,
 noise, a selection-scale issue, or optical occlusion. Changing interpolants is not
 evidence that any particular historic selection is fixed.
+
+Run `./build/trilinear_reference --criterion volume --threshold 9 --select 0`
+for a bounded two-peak example. It prints exact continuous measure intervals and
+selection parents. `--max-boxes 0` demonstrates conservative unresolved bounds.
+`--ct-dir DIR` uses the current medical loader without organ cropping, but large
+inputs are deliberately refused by reference budgets, not silently downsampled.
 
 ## Diagnostic face events
 

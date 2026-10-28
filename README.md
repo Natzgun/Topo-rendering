@@ -18,6 +18,19 @@ cmake --build build -j 4
 Shader paths are resolved at build time. Keep `shaders/` available and
 reconfigure after moving the project.
 
+### Trilinear research reference
+
+```bash
+./build/trilinear_reference --criterion volume --threshold 9 --select 0
+./build/trilinear_reference --criterion volume --threshold 9 --max-boxes 0
+```
+
+These run an analytical two-peak example: exact contour tree, branch hierarchy,
+continuous volume/integral bounds, detail criterion and parent selection.
+The second command preserves unresolved branches rather than hiding them.
+This is a CPU correctness reference, **not a new viewer mode or a scalable full-CT
+preprocessor**. See [delivery boundaries](docs/weber-trilinear-model.md).
+
 ## Teaching surfaces
 
 The scalar field is `f(x,y,z) = y`, independent of the camera.

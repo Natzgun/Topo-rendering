@@ -70,6 +70,7 @@ finds a rational strictly between distinct roots, using exact comparisons.
 The solver gives **local sublevel/superlevel connectivity at a supplied finite
 level**, including at degeneracies. It does not enumerate an algebraically ordered
 global critical-event schedule, materialize a full-volume contour tree, recover
-genus, or integrate rendering. Those remain later stages. The guarded isolated
+genus, or integrate rendering. A separate [bounded reference tree](trilinear-reference-tree.md)
+now provides tree construction; scalable CT/GPU integration remains later work. The guarded isolated
 saddle detector and candidate graph are diagnostics, not fallback authorities.
 This exact implementation prioritizes reference correctness over interactive speed.

@@ -1,4 +1,5 @@
 #include "topology/medical/TrilinearContourTree.hpp"
+#include "../src/medical/TrilinearExact.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace topology;
@@ -20,12 +21,27 @@ void validate(const MedicalVolume &volume, const TrilinearContourComplex &tree) 
   require(tree.vertexNodes.size() == volume.density.size(), "Native vertices lost");
   for (std::size_t i = 0; i < volume.density.size(); ++i)
     require(compareTrilinearCriticalValues(tree.nodes[tree.vertexNodes[i]].value,
-        {TrilinearRational(volume.density[i]), 0, 0}) == 0, "Native HU ownership changed height");
+        {detail::binary(volume.density[i]), 0, 0}) == 0, "Native HU ownership changed height");
   for (std::size_t cut = 1; cut + 1 < tree.cuts.size(); ++cut) {
     unsigned crossings = 0;
     for (const auto &arc : tree.arcs) crossings += arc.cut == cut;
     const auto exact = trilinearBandComponents(TrilinearField(volume), tree.cuts[cut], tree.cuts[cut]);
     require(crossings == exact.count, "Arc crossings do not match contour components");
+  }
+}
+void independentCuts(const MedicalVolume &volume, const TrilinearContourTree &tree) {
+  for (double level : {-.625, -.125, .125, .625}) {
+    const TrilinearCriticalValue value{detail::binary(level), 0, 0};
+    bool critical = false;
+    for (const auto &height : tree.complex.heights)
+      critical |= compareTrilinearCriticalValues(height, value) == 0;
+    if (critical) continue;
+    unsigned crossings = 0;
+    for (const auto &arc : tree.arcs)
+      crossings += compareTrilinearCriticalValues(tree.nodes[arc.from].value, value) < 0 &&
+                   compareTrilinearCriticalValues(value, tree.nodes[arc.to].value) < 0;
+    const auto exact = trilinearLevelConnectivity(TrilinearField(volume).cell({0, 0, 0}), level);
+    require(crossings == exact.count, "Reduced arcs disagree with independent isosurface solver");
   }
 }
 } // namespace
@@ -88,6 +104,17 @@ int main() {
       const auto tree = trilinearContourTree(TrilinearField(binary));
       validate(binary, tree.complex);
       require(tree.arcs.size() + 1 == tree.nodes.size(), "Binary corpus reduction is not a tree");
+      independentCuts(binary, tree);
+    }
+    unsigned state = 2806;
+    for (unsigned trial = 0; trial < 8; ++trial) {
+      MedicalVolume source; source.dimensions = {2, 2, 2};
+      for (int i = 0; i < 8; ++i) {
+        state = state*1664525u + 1013904223u;
+        source.density.push_back(int((state >> 16) % 7) - 3);
+      }
+      const auto tree = trilinearContourTree(TrilinearField(source));
+      validate(source, tree.complex); independentCuts(source, tree);
     }
     std::cout << "PASS exact augmented trilinear tree, irrational events and native ownership\n";
   } catch (const std::exception &error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }

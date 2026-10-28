@@ -65,5 +65,5 @@ independence, canonical native edge IDs and explicit memory-budget rejection.
 
 This finite-level oracle does **not** enumerate critical events, construct or
 combine join/split trees, assign arbitrary CT positions to contour arcs, or
-build the branch hierarchy. Stage 3 remains incomplete until those operations
-and the tree-versus-isosurface validation are implemented.
+build the branch hierarchy. Those operations are now provided separately by the
+[bounded CPU reference](trilinear-reference-tree.md), not by this finite-level API.

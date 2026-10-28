@@ -5,7 +5,7 @@ and inherited local transfer functions. This implements the exploration pipeline
 of Weber et al., Sections III, V–VII, **adapted to our PL tetrahedral field**.
 
 The separate [full-CT trilinear model](weber-trilinear-model.md) documents the
-native-field foundation and remaining construction stages. It is not yet a
+exact CPU reference tree, bounded branch measures and remaining scaling work. It is not yet a
 trilinear contour-tree viewer mode and does not replace this PL pipeline.
 
 ## Explore branches

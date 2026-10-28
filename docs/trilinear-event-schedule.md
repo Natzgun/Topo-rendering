@@ -37,8 +37,7 @@ reference implementation materializes multiprecision values and does not claim
 production-scale CT preprocessing performance. Raising the budget requires memory
 measurement; a large CT may intentionally exceed the default before allocation.
 
-**Still pending:** resolve connectivity/incidence of each equal-height event set,
-evaluate the necessary algebraic thresholds without binary64 rounding, construct
-and combine join/split trees, preserve position-to-region ownership, and build the
-branch hierarchy. The isosurface-component reference is ready for tree acceptance,
-but no full trilinear contour tree or viewer integration is claimed yet.
+The [CPU reference tree](trilinear-reference-tree.md) now supplies incidence,
+join/split combination, position ownership and branch hierarchy using rational
+bands around exact heights. This avoids rounded algebraic thresholds. Scalable
+full-CT processing and trilinear viewer integration remain pending.

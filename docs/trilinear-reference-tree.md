@@ -66,6 +66,8 @@ propagated to the reduced node/open-arc partition. Equal-height provenance order
 never changes field values or introduces an output zero-height edge.
 All 256 binary one-cell fields exercise construction, join/split combination and
 reduction, in addition to analytical irrational/tied/multi-cell fixtures.
+Additional regular levels, different from construction cuts, are checked against
+the independent local isosurface solver on that corpus and eight seeded fields.
 `trilinearTreeSample` evaluates the tensor interpolant exactly at binary64 index
 coordinates, then locates the point through a global rational band. At an event
 height it uses that event band; otherwise a band to the intervening regular cut
@@ -76,3 +78,16 @@ the tree. Lookup deliberately costs a complete band query and is **not** suitabl
 for per-ray samples. The [branch exploration layer](trilinear-branch-exploration.md)
 now supplies a hierarchy, explicit native-support metrics, display grouping,
 parent selection and inherited TF compatibility without scalar simplification.
+
+## End-to-end reference harness
+
+Run `./build/trilinear_reference --criterion volume --threshold 9 --select 0`.
+The default two-peak fixture reports three contour nodes, two arcs and two
+branches, with exact continuous branch volumes. `--max-boxes 0` reports unresolved
+bounds and retains the potentially significant child. The CPU reference works
+without an OpenGL viewer build. Small NIfTI inputs may use `--ct-dir DIR`; the
+current loader's file/label contract applies. Reference work budgets are not
+automatically relaxed for large CTs.
+
+Acceptance includes Clang ASan/UBSan runs of the tree corpus, exploration,
+continuous measures and both CLI smoke cases (five tests, no sanitizer findings).

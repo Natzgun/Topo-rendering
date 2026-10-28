@@ -46,6 +46,6 @@ cube symmetries on eight seeded fields. The case argument above supplies
 completeness; symmetry agreement alone does not.
 
 The [global schedule](trilinear-event-schedule.md) adds face/vertex values and exact
-equal-height batches. Event incidence, join/split trees and their combination
-remain separate work. A binary64 threshold query cannot automatically evaluate
-topology at an irrational event height.
+equal-height batches. The [reference tree](trilinear-reference-tree.md) uses exact
+rational bands for incidence and join/split construction. A binary64 threshold
+query alone cannot evaluate topology at an irrational event height.
