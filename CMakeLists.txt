@@ -20,6 +20,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp
     src/medical/TrilinearField.cpp
     src/medical/TrilinearFaces.cpp
+    src/medical/TrilinearBody.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})

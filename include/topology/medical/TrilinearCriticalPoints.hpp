@@ -1,5 +1,6 @@
 #pragma once
 #include "topology/medical/TrilinearField.hpp"
+#include <vector>
 
 namespace topology {
 enum class CriticalPointStatus { Resolved, Degenerate, Uncertain };
@@ -24,4 +25,10 @@ struct TrilinearFaceKey {
 TrilinearFaceKey trilinearFaceKey(glm::ivec3 cell, int axis, int side);
 FaceSaddleResult trilinearFaceSaddle(const TrilinearCell &cell, int axis,
                                    int side);
+struct BodySaddleResult {
+  CriticalPointStatus status = CriticalPointStatus::Resolved;
+  std::vector<TrilinearSaddle> saddles;
+};
+// Analytic elimination of grad(f)=0. A non-resolved result is not an empty cell.
+BodySaddleResult trilinearBodySaddles(const TrilinearCell &cell);
 } // namespace topology
