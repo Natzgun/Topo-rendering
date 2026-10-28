@@ -28,9 +28,9 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
 
 1. **Implemented:** native full-CT field, analytical derivatives and Algorithm 1
    endpoints, with analytical polynomial, face/body saddle and native-data tests.
-2. **Next:** cell topology including face and interior saddles, degeneracies and
-   shared-face identity. Validate against known trilinear connectivity cases before
-   using the join/split combination. Six-neighbor sample edges are insufficient.
+2. **In progress:** face saddle detection and shared-face identity are implemented.
+   Interior saddles and validated cell connectivity still follow. Six-neighbor
+   sample edges are insufficient; unresolved predicates must not fabricate edges.
 3. Build the full tree and vertex/region map, then the branch hierarchy. Keep
    symbolic tie handling distinct from intentional feature simplification.
 4. Add measured branch volume/priority and linked selection. Persistence is scalar
@@ -42,6 +42,20 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
 A critical node is not an anatomical volume. A small selected region may be real,
 noise, a selection-scale issue, or optical occlusion. Changing interpolants is not
 evidence that any particular historic selection is fixed.
+
+## Local face events
+
+A face restricts the field to `a+b*u+c*v+d*u*v`. When `d != 0`, the only
+possible interior stationary point is `(u,v)=(-c/d,-b/d)`; its Hessian has
+eigenvalues of opposite sign. Only points strictly inside the face are retained.
+Affine and constant faces need no isolated saddle. Face identity is the global
+lower grid vertex plus normal axis, independent of which incident cell visits it.
+The same face's coefficients use the same four samples in the same order.
+
+`trilinearFaceSaddle` uses long-double arithmetic for the predicate and reports
+`Uncertain` for an interior candidate within `1e-12` of an edge, rather than
+snapping it. This is a floating-point guard, not an exact-arithmetic certificate.
+The API reports face events only; these alone are not complete cell topology.
 
 ## Verification and references
 
