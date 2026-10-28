@@ -16,6 +16,18 @@ struct TransferFunction {
       {0.98f, 0.94f, 0.85f, 0.28f},
   }};
 
+  // Illustrative soft-tissue appearance at level 40 / window 400 HU.
+  // Not a material classifier or a copy of a vendor's clinical preset.
+  static TransferFunction softTissue() {
+    TransferFunction tf;
+    tf.points = {{{0.35f, 0.16f, 0.12f, 0.f},
+                  {0.68f, 0.36f, 0.27f, 0.005f},
+                  {0.88f, 0.62f, 0.48f, 0.30f},
+                  {0.95f, 0.79f, 0.64f, 0.55f},
+                  {1.00f, 0.94f, 0.83f, 0.75f}}};
+    return tf;
+  }
+
   glm::vec4 sample(float value) const {
     const float x = std::clamp(value, 0.f, 1.f) * (points.size() - 1);
     const auto i = std::min(static_cast<std::size_t>(x), points.size() - 2);

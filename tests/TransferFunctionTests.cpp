@@ -40,5 +40,12 @@ int main() {
           "Partial final segment uses actual length");
   tf.points[1].a = 0;
   require(tf.sample(0.125f).a == 0, "Editable transparent interval");
+  const auto anatomical = TransferFunction::softTissue();
+  require(anatomical.points.front().a == 0 && anatomical.sample(.5f).a > .2f,
+          "Soft-tissue appearance must suppress low HU and reduce tissue haze");
+  for (const auto &entry : anatomical.table())
+    for (int c = 0; c < 4; ++c)
+      require(std::isfinite(entry[c]) && entry[c] >= 0 && entry[c] <= 1,
+              "Appearance preset must produce bounded finite material values");
   std::cout << "Transfer function invariants passed\n";
 }
