@@ -1,4 +1,5 @@
 #include "topology/medical/TrilinearCellGraph.hpp"
+#include "topology/medical/TrilinearConnectivity.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -54,6 +55,7 @@ void compareLattice(const TrilinearCell &cell, double level) {
     values[i] = cell.value(glm::dvec3(i % n, (i / n) % n, i / (n*n)) /
                            double(n - 1));
   for (bool upper : {false, true}) {
+    const auto exact = trilinearConnectivity(cell, level, upper);
     Components lattice(total), local(graph.vertices.size());
     const auto active = [&](double v) { return upper ? v >= level : v <= level; };
     for (unsigned i = 0; i < total; ++i)
@@ -73,8 +75,10 @@ void compareLattice(const TrilinearCell &cell, double level) {
         };
         if (active(values[index(a)]) && active(values[index(b)]))
           require((local.root(a) == local.root(b)) ==
+                      (lattice.root(index(a)) == lattice.root(index(b))) &&
+                      (exact.component[a] == exact.component[b]) ==
                       (lattice.root(index(a)) == lattice.root(index(b))),
-                  "Local graph and sampled field disagree on corner connectivity");
+                  "Local/exact graph and sampled field disagree on connectivity");
       }
   }
 }

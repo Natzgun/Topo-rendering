@@ -5,7 +5,8 @@ graphs, direct volume rendering (DVR), and CT slices.
 
 ## Build and run
 
-Requires C++17, CMake 3.20+, OpenGL, GLFW 3, GLM, zlib, and pkg-config.
+Requires C++17, CMake 3.20+, OpenGL, GLFW 3, GLM, zlib, pkg-config, and
+Boost.Multiprecision headers (no compiled Boost library is needed).
 Dear ImGui is bundled in `vendor/imgui`.
 
 ```bash

@@ -6,6 +6,10 @@
 #include <stdexcept>
 
 using namespace topology;
+namespace topology::tests {
+void connectivityCorpus();
+void auditExactConnectivity(const std::string &directory);
+}
 namespace {
 void require(bool condition, const char *message) {
   if (!condition)
@@ -99,11 +103,14 @@ void faceTests() {
   }
 }
 } // namespace
-int main() {
+int main(int argc, char **argv) {
   try {
     analyticTests();
     formerUnresolvedTests();
     faceTests();
+    tests::connectivityCorpus();
+    if (argc == 2)
+      tests::auditExactConnectivity(argv[1]);
     bool rejected = false;
     try {
       trilinearConnectivity(TrilinearCell({}),

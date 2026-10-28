@@ -2,8 +2,8 @@
 
 The target is Weber et al.'s trilinear topology on the complete CT box, with organ
 labels retained as annotations, not used to cut the analysis domain. The existing
-**Contour tree (PL)** viewer remains unchanged. The new CPU field is a foundation,
-**not yet a trilinear contour tree or a new viewer mode**.
+**Contour tree (PL)** viewer remains unchanged. The CPU field and exact local
+connectivity are implemented, **not yet a global trilinear tree or viewer mode**.
 
 ## Scalar-field contract
 
@@ -28,11 +28,12 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
 
 1. **Implemented:** native full-CT field, analytical derivatives and Algorithm 1
    endpoints, with analytical polynomial, face/body saddle and native-data tests.
-2. **Partial:** face/body events, shared-face identity and a candidate local
-   connectivity graph are implemented. General connectivity certification and
-   unresolved degeneracies remain a gate before global tree construction.
-3. Build the full tree and vertex/region map, then the branch hierarchy. Keep
-   symbolic tie handling distinct from intentional feature simplification.
+2. **Implemented:** local closed sublevel/superlevel connectivity, including
+   degenerate critical sets and shared faces, with exact predicates. The guarded
+   saddle detectors/candidate graph are diagnostics, not the topology authority.
+3. Construct the globally ordered critical-event schedule, full tree and
+   vertex/region map, then the branch hierarchy. Keep symbolic tie handling
+   distinct from intentional feature simplification; do not alter native HU.
 4. Add measured branch volume/priority and linked selection. Persistence is scalar
    amplitude, not spatial size; report whether measures include descendants and
    whether continuous volume is estimated. Preserve small features on demand.
@@ -43,7 +44,7 @@ A critical node is not an anatomical volume. A small selected region may be real
 noise, a selection-scale issue, or optical occlusion. Changing interpolants is not
 evidence that any particular historic selection is fixed.
 
-## Local face events
+## Diagnostic face events
 
 A face restricts the field to `a+b*u+c*v+d*u*v`. When `d != 0`, the only
 possible interior stationary point is `(u,v)=(-c/d,-b/d)`; its Hessian has
@@ -57,7 +58,7 @@ The same face's coefficients use the same four samples in the same order.
 snapping it. This is a floating-point guard, not an exact-arithmetic certificate.
 The API reports face events only; these alone are not complete cell topology.
 
-## Interior events and numerical limits
+## Diagnostic interior events and numerical limits
 
 Write `f=a+b*x+c*y+d*z+e*x*y+f*x*z+g*y*z+h*x*y*z`. With `U=e+h*z`, the first
 two gradient equations give `x=-(c+g*z)/U`, `y=-(b+f*z)/U`. The remaining
@@ -82,10 +83,10 @@ without an isolated event. Guards use `1e-12` in normalized coordinates/scalars;
 this is not an exact-predicate implementation. Critical-event detection by itself
 does not yet certify sublevel/superlevel connectivity or implement a contour tree.
 
-## Candidate local graph and acceptance gate
+## Exact authority versus the diagnostic candidate
 
-`trilinearConnectivity` now supplies a separate exact per-level local reference,
-including critical continua; see its [contract and argument](trilinear-connectivity-proof.md).
+`trilinearConnectivity` supplies exact per-level local connectivity, including
+critical continua; see its [contract and argument](trilinear-connectivity-proof.md).
 The guarded candidate below is retained only as a diagnostic. Its rejected cases
 do not justify dropping topology or perturbing samples; use the exact query.
 
@@ -104,8 +105,8 @@ a wrong tree. The graph is **not wired into global join/split construction**.
 Analytical tests check known face/body merge transitions; separate `33³` lattice
 tests compare corner connectivity of sublevels and superlevels on analytical and
 24 seeded generic fields, away from critical levels. Finite sampling is a sanity
-check, not an exact topology oracle. Near-critical behavior and completeness still
-need stronger independent validation before this candidate becomes authoritative.
+check, not an exact topology oracle. The separate exact method, rather than this
+candidate, supplies the local completeness/degeneracy contract.
 
 On the native `512×512×75` CT, a non-exhaustive stride-4093 audit sampled 4,721
 cells: 4,703 solver-resolved, 4 degenerate and 14 uncertain. These are solver
@@ -115,10 +116,25 @@ values, in `x+2y+4z` order, are retained as dataset-independent regressions:
 - `(310,496,0)`: `[-999,-999,-1003,-998,-995,-1000,-995,-1000]`;
 - `(495,281,1)`: `[-90,-88,-95,-89,-89,-93,-81,-93]`.
 
-An unresolved cell returns no vertices or edges; global assembly must reject it,
-not interpret it as an empty domain. **Stage 2 is not complete:** a justified
-degeneracy/exact-predicate policy and stronger connectivity validation are still
-required. Native HU remain unchanged, and the viewer is still PL.
+The candidate still returns no graph for unresolved cells; it must never be used
+as an empty-domain fallback. The exact method does not need an isolated saddle
+list and handles those same critical sets without perturbation. A second audit
+queried all 4,721 sampled cells at a midpoint level in both filtrations and all
+three projection directions. The 18 formerly rejected cells were additionally
+queried at their corner values, adjacent binary64 levels and intervening levels:
+**30,930 exact queries, zero projection disagreements**. This is not an exhaustive
+CT audit; correctness does not follow from axis agreement alone.
+
+The acceptance corpus also covers all `3^8=6,561` corner configurations from
+`{-1,0,1}` at level zero (both closed filtrations, all three projections), all 48
+cube symmetries on eight seeded cells, analytical critical transitions (including
+subnormal offsets), and independent lattice checks away from critical values.
+
+**Stage 2 is complete for local connected-component queries at a supplied finite
+level**, not for a globally ordered critical-event schedule or a materialized
+tree. No global tree was fabricated from the diagnostic graph. Native HU remain
+unchanged, and the viewer is still PL. The exact CPU query is a correctness
+reference, not an interactive-performance claim.
 
 ## Verification and references
 
@@ -135,6 +151,7 @@ Run `ctest --test-dir build -R trilinear_field --output-on-failure`.
 Optional native-data check: `./build/trilinear_field_tests ct-org`.
 Local event/graph tests: `ctest --test-dir build -R trilinear --output-on-failure`.
 Non-exhaustive cell audit: `./build/trilinear_cell_tests ct-org`.
+Exact acceptance corpus and CT audit: `./build/trilinear_connectivity_tests ct-org`.
 No viewer behavior changes in this stage; the real-data harness exercises the
 field directly. Memory for the complete tree must be measured before integration.
 

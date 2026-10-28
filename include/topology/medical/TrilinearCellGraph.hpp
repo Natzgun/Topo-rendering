@@ -5,6 +5,7 @@ namespace topology {
 // Local candidate for the join/split connectivity graph, not a contour tree.
 // Edges encode monotone paths, not straight spatial segments. A non-resolved
 // result is deliberately empty and must not be used as a topology fallback.
+// Use trilinearConnectivity for authoritative per-level local connectivity.
 struct TrilinearCellGraph {
   struct Vertex {
     enum class Kind { Corner, Face, Body };

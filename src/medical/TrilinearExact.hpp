@@ -3,10 +3,15 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
 namespace topology::detail {
+static_assert(std::numeric_limits<double>::radix == 2 &&
+              std::numeric_limits<double>::digits == 53 &&
+              std::numeric_limits<double>::max_exponent == 1024,
+              "Exact trilinear conversion requires binary64 double");
 using Rational = boost::multiprecision::cpp_rational;
 using Integer = boost::multiprecision::cpp_int;
 using Polynomial = std::array<Rational, 3>; // Constant, linear, quadratic.
