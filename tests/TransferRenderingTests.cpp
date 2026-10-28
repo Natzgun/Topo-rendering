@@ -1,5 +1,6 @@
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/graphics/Window.hpp"
+#include "VolumeAppearanceTests.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -296,7 +297,12 @@ void visibilityTests(VolumeRenderer &renderer, const std::string &prefix) {
       renderer.visibility({.5f, .5f}, vp, camera, 40, 400, 1, settings);
   const auto blockedImage = image(renderer, camera, settings);
   const auto classification = renderer.classify({2, 7, 2});
-  const auto anatomical = VolumeRenderSettings::anatomical();
+  auto anatomical = VolumeRenderSettings::anatomical();
+  // Compare lighting at equal optical coverage and sampling: boundary
+  // smoothing intentionally changes extinction, unlike illumination.
+  anatomical.smoothMask = settings.smoothMask;
+  anatomical.stepVoxels = settings.stepVoxels;
+  anatomical.jitter = settings.jitter;
   image(renderer, camera, anatomical);
   require(
       renderer.classify({2, 7, 2}) == classification,
@@ -469,10 +475,14 @@ int main(int argc, char **argv) {
   VolumeRenderer renderer;
   branchTests(renderer);
   transferTests(renderer);
+  topology::tests::boundaryTests(renderer);
   qualityTests(renderer);
   visibilityTests(renderer, argc == 2 ? argv[1] : "");
   // Optional same-data comparison, without graph computation or UI changes.
   if (argc == 3)
     appearanceComparison(renderer, argv[1], argv[2]);
+  if (argc == 4)
+    topology::tests::compareBoundaries(renderer, argv[1], argv[2],
+                                        std::stoi(argv[3]));
   std::cout << "GPU transfer rendering invariants passed\n";
 }

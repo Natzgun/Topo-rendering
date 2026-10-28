@@ -68,6 +68,7 @@ if(BUILD_TESTING)
     option(TOPOLOGY_TEST_GPU "Run rendering tests (requires a display)" OFF)
     if(TOPOLOGY_BUILD_VIEWER AND TOPOLOGY_TEST_GPU)
         add_executable(transfer_rendering_tests tests/TransferRenderingTests.cpp
+            tests/VolumeAppearanceTests.cpp
             src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
             src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp)
         target_link_libraries(transfer_rendering_tests PRIVATE topology_core

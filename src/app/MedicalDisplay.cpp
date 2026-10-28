@@ -218,6 +218,10 @@ void MedicalView::qualityEditor() {
   ImGui::Checkbox("Linear-light compositing", &renderSettings_.linearCompositing);
   ImGui::Checkbox("Ray jitter", &renderSettings_.jitter);
   ImGui::Checkbox("Smooth organ boundary", &renderSettings_.smoothMask);
+  if (branches_ && renderSettings_.smoothMask)
+    ImGui::TextWrapped(
+        "PL boundary opacity fades inward, without changing branch ownership. "
+        "Disable to inspect thin regions with the original cube boundary.");
   bool fine = renderSettings_.stepVoxels < 0.5f;
   if (ImGui::Checkbox("Fine sampling (slower)", &fine))
     renderSettings_.stepVoxels = fine ? 0.25f : 0.5f;

@@ -120,6 +120,14 @@ float coverage(vec3 p) {
   return smoothMask ? texture(coverageTexture, p).r
                     : step(0.5, round(texture(maskTexture, p).r * 255.0));
 }
+float domainCoverage(vec3 p, int branch) {
+  if (!topologyEnabled) return coverage(p);
+  if (branch < 0) return 0.0;
+  // Fade extinction only inside the retained PL domain. The half-coverage
+  // boundary reaches zero rather than terminating at nonzero opacity.
+  // Classification and branch IDs remain exact; no outside samples are added.
+  return smoothMask ? smoothstep(0.5, 1.0, texture(coverageTexture, p).r) : 1.0;
+}
 float lightingCoverage(vec3 p) {
   return any(lessThan(p, vec3(0))) || any(greaterThan(p, vec3(1)))
              ? 0.0 : texture(coverageTexture, p).r;
@@ -136,7 +144,7 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
     return vec4(0);
   vec2 sample = topologyEnabled ? contourSample(p * dimensions - 0.5, gradient) : vec2(0, -1);
   branch = int(sample.y);
-  float weight = topologyEnabled ? (branch < 0 ? 0.0 : 1.0) : coverage(p);
+  float weight = domainCoverage(p, branch);
   float mask = round(texture(maskTexture, p).r * 255.0);
   if (weight <= 0.0 || (sublevelOnly && (mask < 0.5 || texture(scalarTexture, p).r > threshold)))
     return vec4(0);

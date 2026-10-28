@@ -68,6 +68,14 @@ These approximations can darken relevant tissue; disable shadows/AO or raise
 ambient fill when comparing anatomy. Fine sampling, smooth normals, shadows, AO
 and focus revelation add sampling cost and are independently reversible.
 
+**Smooth organ boundary** also works in PL mode: filtered organ coverage fades
+extinction inward to zero at half coverage. It never assigns a branch outside
+the occupied-cube domain. This reduces hard voxel steps, but can make thin
+structures less visible or make the apparent outline smaller; disable it when
+inspecting those regions. It does not smooth the segmentation or recover missing
+CT detail. Picking and light rays use the same optical fade as the DVR; native
+slices and exact PL classification remain unchanged.
+
 ### Relationship to the supplied papers
 
 | Source | Implemented adaptation | Not implemented |
@@ -140,8 +148,8 @@ work. Querying without retained data throws a logic error.
   least 0.01, including current sampling and selection attenuation. Thin or very
   transparent zones can be selected through the slice or graph instead.
 
-PL rendering uses the occupied-cube domain, so the smooth-mask toggle only affects
-the legacy DVR. With smooth normals disabled, branch lighting uses the
+PL rendering retains the occupied-cube domain; smooth-mask changes only its
+optical coverage. With smooth normals disabled, branch lighting uses the
 tetrahedron's scalar gradient transformed into physical patient space. Either
 lighting mode preserves scalar values and classification.
 
@@ -174,4 +182,11 @@ same CT crop, plus the anatomical preset:
 
 ```sh
 ./build/transfer_rendering_tests ct-org /tmp/opencode/ct
+```
+
+For an identical-camera PL boundary comparison, add the organ label (for example,
+bladder = 2); outputs end in `-pl-hard.ppm` and `-pl-soft.ppm`:
+
+```sh
+./build/transfer_rendering_tests ct-org /tmp/opencode/boundary 2
 ```
