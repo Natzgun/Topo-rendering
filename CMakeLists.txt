@@ -23,6 +23,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearFaces.cpp
     src/medical/TrilinearBody.cpp
     src/medical/TrilinearCellGraph.cpp
+    src/medical/TrilinearConnectivity.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -75,6 +76,9 @@ if(BUILD_TESTING)
     add_executable(trilinear_exact_tests tests/TrilinearExactTests.cpp)
     target_include_directories(trilinear_exact_tests PRIVATE ${BOOST_MULTIPRECISION_INCLUDE_DIR})
     add_test(NAME trilinear_exact_predicates COMMAND trilinear_exact_tests)
+    add_executable(trilinear_connectivity_tests tests/TrilinearConnectivityTests.cpp)
+    target_link_libraries(trilinear_connectivity_tests PRIVATE topology_core)
+    add_test(NAME trilinear_exact_connectivity COMMAND trilinear_connectivity_tests)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)

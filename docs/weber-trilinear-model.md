@@ -84,6 +84,11 @@ does not yet certify sublevel/superlevel connectivity or implement a contour tre
 
 ## Candidate local graph and acceptance gate
 
+`trilinearConnectivity` now supplies a separate exact per-level local reference,
+including critical continua; see its [contract and argument](trilinear-connectivity-proof.md).
+The guarded candidate below is retained only as a diagnostic. Its rejected cases
+do not justify dropping topology or perturbing samples; use the exact query.
+
 `trilinearCellGraph` retains the twelve cube edges, connects each face saddle to
 its four corners, and each body saddle to ascending/descending corner endpoints
 on the six boundary faces. Edges encode monotone paths, not straight segments:
