@@ -30,6 +30,13 @@ struct ContourSegmentation {
   // Crop-index coordinates (integer positions are native centers).
   // CPU reference, O(graph size) per query; not a production ray marcher.
   Sample sample(glm::vec3 position) const;
+  struct Interpolated {
+    int low = -1, high = -1;
+    float value = 0;
+  };
+  // Constant-time spatial lookup, shared by the reference and branch
+  // classifier.
+  Interpolated interpolate(glm::vec3 position) const;
 };
 
 // Uses the same PL tetrahedral model and tunnel guard as volumeContourTree.

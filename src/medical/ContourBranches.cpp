@@ -1,0 +1,213 @@
+#include "topology/medical/ContourBranches.hpp"
+#include <algorithm>
+#include <cmath>
+#include <queue>
+#include <set>
+#include <stdexcept>
+#include <tuple>
+#include <limits>
+
+namespace topology {
+ContourBranches::ContourBranches(const Graph &g)
+    : arcBranch(g.edges.size(), std::numeric_limits<unsigned>::max()),
+      nodeBranch(g.nodes.size(), std::numeric_limits<unsigned>::max()) {
+  if (g.cycleRank() != 0)
+    throw std::invalid_argument("Branch decomposition requires a forest");
+  struct Edge {
+    unsigned a, b;
+    std::vector<unsigned> arcs, nodes, children;
+  };
+  std::vector<Edge> edges;
+  std::vector<std::set<unsigned>> adjacent(g.nodes.size());
+  std::vector<std::vector<unsigned>> waiting(g.nodes.size());
+  const auto value = [&](unsigned n) { return g.nodes[n].position.y; };
+  const auto other = [&](unsigned e, unsigned n) {
+    return edges[e].a == n ? edges[e].b : edges[e].a;
+  };
+  for (unsigned i = 0; i < g.edges.size(); ++i) {
+    const auto &e = g.edges[i];
+    edges.push_back({e.from, e.to, {i}, {}, {}});
+    adjacent[e.from].insert(i);
+    adjacent[e.to].insert(i);
+  }
+  using Candidate = std::tuple<float, unsigned, unsigned>;
+  std::priority_queue<Candidate, std::vector<Candidate>,
+                      std::greater<Candidate>>
+      queue;
+  const auto enqueue = [&](unsigned n) {
+    if (adjacent[n].size() == 1) {
+      const unsigned e = *adjacent[n].begin();
+      queue.emplace(std::abs(value(n) - value(other(e, n))), n, e);
+    }
+  };
+  const auto collapse = [&](unsigned saddle) {
+    if (adjacent[saddle].size() != 2)
+      return;
+    auto it = adjacent[saddle].begin();
+    const unsigned x = *it++, y = *it;
+    const unsigned a = other(x, saddle), b = other(y, saddle);
+    if (std::min(value(a), value(b)) >= value(saddle) ||
+        value(saddle) >= std::max(value(a), value(b)))
+      return;
+    Edge joined{a, b, {}, {saddle}, std::move(waiting[saddle])};
+    const auto merge = [](auto &target, auto &source) {
+      if (target.size() < source.size())
+        target.swap(source);
+      target.insert(target.end(), source.begin(), source.end());
+      std::vector<unsigned>().swap(source);
+    };
+    for (unsigned e : {x, y}) {
+      merge(joined.arcs, edges[e].arcs);
+      merge(joined.nodes, edges[e].nodes);
+      merge(joined.children, edges[e].children);
+    }
+    adjacent[a].erase(x);
+    adjacent[a].erase(y);
+    adjacent[b].erase(x);
+    adjacent[b].erase(y);
+    adjacent[saddle].clear();
+    adjacent[a].insert(edges.size());
+    adjacent[b].insert(edges.size());
+    edges.push_back(std::move(joined));
+    enqueue(a);
+    enqueue(b);
+  };
+  for (unsigned n = 0; n < g.nodes.size(); ++n) {
+    if (adjacent[n].empty()) {
+      nodeBranch[n] = branches.size();
+      branches.push_back({-1, 0, n, n, 0, {}});
+    }
+    enqueue(n);
+  }
+  for (unsigned n = 0; n < g.nodes.size(); ++n)
+    collapse(n);
+  while (!queue.empty()) {
+    const auto [priority, leaf, id] = queue.top();
+    queue.pop();
+    if (adjacent[leaf].size() != 1 || *adjacent[leaf].begin() != id)
+      continue;
+    auto &edge = edges[id];
+    const unsigned saddle = other(id, leaf), branch = branches.size();
+    const bool root = adjacent[saddle].size() == 1;
+    unsigned below = 0, above = 0;
+    for (unsigned e : adjacent[saddle]) {
+      below += value(other(e, saddle)) < value(saddle);
+      above += value(other(e, saddle)) > value(saddle);
+    }
+    // A cancellation must leave a monotone continuation through the saddle.
+    // In particular, never prune the unique descending arm of a split saddle.
+    if (!root && below && above &&
+        ((value(leaf) < value(saddle) && below == 1) ||
+         (value(leaf) > value(saddle) && above == 1)))
+      continue;
+    branches.push_back({-1, 0, leaf, saddle, priority, std::move(edge.arcs)});
+    nodeBranch[leaf] = branch;
+    for (unsigned n : edge.nodes)
+      nodeBranch[n] = branch;
+    for (unsigned arc : branches.back().arcs)
+      arcBranch[arc] = branch;
+    for (unsigned child : edge.children)
+      branches[child].parent = branch;
+    for (unsigned child : waiting[leaf])
+      branches[child].parent = branch;
+    if (root) {
+      nodeBranch[saddle] = branch;
+      for (unsigned child : waiting[saddle])
+        branches[child].parent = branch;
+    } else {
+      waiting[saddle].push_back(branch);
+    }
+    adjacent[leaf].clear();
+    adjacent[saddle].erase(id);
+    collapse(saddle);
+    enqueue(saddle);
+  }
+  if (std::find(arcBranch.begin(), arcBranch.end(),
+                std::numeric_limits<unsigned>::max()) != arcBranch.end() ||
+      std::find(nodeBranch.begin(), nodeBranch.end(),
+                std::numeric_limits<unsigned>::max()) != nodeBranch.end())
+    throw std::logic_error(
+        "Branch decomposition left unassigned contour regions");
+  // Parents are created after children. No recursion, even for noisy CT trees.
+  for (size_t i = branches.size(); i-- > 0;) {
+    auto &b = branches[i];
+    if (b.parent >= 0)
+      b.depth = branches[b.parent].depth + 1;
+  }
+}
+unsigned ContourBranches::owner(ContourRegion region) const {
+  if (region.kind == ContourRegion::Kind::Outside)
+    throw std::invalid_argument("Outside has no branch");
+  return region.kind == ContourRegion::Kind::Node ? nodeBranch.at(region.index)
+                                                  : arcBranch.at(region.index);
+}
+unsigned ContourBranches::locate(unsigned low, unsigned high, float value,
+                                 const Graph &g) const {
+  while (low != high) {
+    const bool ascendLow = branches.at(low).depth >= branches.at(high).depth;
+    unsigned &current = ascendLow ? low : high;
+    const auto &b = branches[current];
+    const float saddle = g.nodes[b.saddle].position.y;
+    if ((ascendLow && value < saddle) || (!ascendLow && value > saddle))
+      return current;
+    if (b.parent < 0)
+      throw std::logic_error("Sample path crosses disconnected components");
+    current = static_cast<unsigned>(b.parent);
+  }
+  return low;
+}
+std::vector<unsigned> ContourBranches::representatives(float threshold) const {
+  std::vector<unsigned> result(branches.size());
+  for (size_t i = branches.size(); i-- > 0;) {
+    const auto &b = branches[i];
+    result[i] =
+        b.parent >= 0 && (b.persistence < threshold ||
+                          result[b.parent] != static_cast<unsigned>(b.parent))
+            ? result[b.parent]
+            : static_cast<unsigned>(i);
+  }
+  return result;
+}
+Graph ContourBranches::display(const Graph &g,
+                               const std::vector<unsigned> &representative,
+                               std::vector<unsigned> &nodeIds,
+                               std::vector<unsigned> &edgeBranches) const {
+  Graph result;
+  nodeIds.clear();
+  edgeBranches.clear();
+  std::vector<std::vector<unsigned>> points(branches.size());
+  for (unsigned i = 0; i < branches.size(); ++i) {
+    if (representative.at(i) != i)
+      continue;
+    const auto &b = branches[i];
+    points[i].push_back(b.extremum);
+    points[i].push_back(b.saddle);
+    if (b.parent >= 0)
+      points[b.parent].push_back(b.saddle);
+  }
+  std::vector<int> ids(g.nodes.size(), -1);
+  const auto node = [&](unsigned n) {
+    if (ids[n] < 0) {
+      ids[n] = result.nodes.size();
+      result.nodes.push_back(g.nodes[n]);
+      nodeIds.push_back(n);
+    }
+    return static_cast<unsigned>(ids[n]);
+  };
+  for (unsigned i = 0; i < branches.size(); ++i) {
+    auto &path = points[i];
+    std::sort(path.begin(), path.end(), [&](unsigned a, unsigned b) {
+      return std::make_pair(g.nodes[a].position.y, a) <
+             std::make_pair(g.nodes[b].position.y, b);
+    });
+    path.erase(std::unique(path.begin(), path.end()), path.end());
+    for (unsigned n : path)
+      node(n);
+    for (size_t j = 1; j < path.size(); ++j) {
+      result.edges.push_back({node(path[j - 1]), node(path[j]), {}});
+      edgeBranches.push_back(i);
+    }
+  }
+  return result;
+}
+} // namespace topology

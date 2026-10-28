@@ -1,4 +1,5 @@
 #include "topology/medical/VolumeTopology.hpp"
+#include "topology/medical/ContourBranches.hpp"
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -185,6 +186,15 @@ void checkLevelSets(OrganVolume &v) {
         (values[tet[0]] + values[tet[1]] + values[tet[2]] + values[tet[3]]) *
         0.25f;
     const auto sampled = continuous.sample(p);
+    const ContourBranches branches(continuous.graph);
+    const auto interpolated = continuous.interpolate(p);
+    require(
+        branches.locate(
+            branches.owner(continuous.vertexRegions[interpolated.low]),
+            branches.owner(continuous.vertexRegions[interpolated.high]),
+            interpolated.value,
+            continuous.graph) == branches.owner(sampled.region),
+        "Branch parent walk disagrees with independent contour path reference");
     require(
         std::abs(sampled.value - expected) < 1e-5f,
         "Continuous sample differs from independent barycentric interpolation");

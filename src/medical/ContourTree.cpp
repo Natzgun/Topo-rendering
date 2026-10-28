@@ -457,7 +457,8 @@ ContourSegmentation volumeContourSegmentation(const OrganVolume &volume,
   return segmentation;
 }
 
-ContourSegmentation::Sample ContourSegmentation::sample(glm::vec3 p) const {
+ContourSegmentation::Interpolated
+ContourSegmentation::interpolate(glm::vec3 p) const {
   if (centers.empty())
     throw std::logic_error("Continuous contour lookup data was not retained");
   for (int a = 0; a < 3; ++a)
@@ -514,6 +515,15 @@ ContourSegmentation::Sample ContourSegmentation::sample(glm::vec3 p) const {
     if (values[id] > values[hi])
       hi = id;
   }
+  return {static_cast<int>(lo), static_cast<int>(hi), value};
+}
+
+ContourSegmentation::Sample ContourSegmentation::sample(glm::vec3 p) const {
+  const auto interpolated = interpolate(p);
+  if (interpolated.low < 0)
+    return {};
+  const unsigned lo = interpolated.low, hi = interpolated.high;
+  const float value = interpolated.value;
   if (value == values[lo])
     return {vertexRegions[lo], value};
   if (value == values[hi])
