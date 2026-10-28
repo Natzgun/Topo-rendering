@@ -47,5 +47,7 @@ are not HU axis labels and are not exposed as a new viewer mode.
 Run `ctest --test-dir build -R 'trilinear_branch|branch_invariants|transfer_function'`.
 Tests cover anisotropic/sheared/reflected physical affines, exclusive partition
 conservation, subtree expansion, hypervolume baselines, criterion switching,
-parent selection and reversible TF inheritance. Continuous geometric measures,
-production full-CT preprocessing and trilinear viewer/GPU integration remain separate.
+parent selection and reversible TF inheritance. For actual continuous geometry,
+use the [bounded volume/integral reference](trilinear-continuous-measures.md), not
+the support estimates. Production full-CT preprocessing and trilinear viewer/GPU
+integration remain separate.
