@@ -33,5 +33,28 @@ nonzero rational bands in three projections, and check point ownership.
 Local band predicates and global rational-band component assembly are implemented.
 `trilinearBandComponents` uses the same canonical native grid edges and explicit
 edge-table budget as the global level oracle. Boundary/plateau touching is retained;
-no mask crop or level subsampling occurs. Contour-tree assembly, continuous
-correspondence and branch metrics are subsequent work.
+no mask crop or level subsampling occurs.
+
+## Augmented contour tree
+
+`trilinearContourComplex` now constructs an augmented contour tree. Exact rational
+cuts separate consecutive candidate heights. Each closed band contains exactly
+one distinct candidate height; its connected components represent the level
+components at that height, including regular crossings. Components on intervening
+cuts are arcs with verified incidence to exactly one component in each neighboring
+band. A regular band contains no additional stationary value, so it is a contour
+product until its sole event height; a second unrecorded merge/split cannot hide
+inside it. Simultaneous but disconnected events remain separate band components.
+
+The rectangular domain is contractible, hence its Reeb quotient is a tree.
+Construction checks connected-tree incidence and never cuts a cycle to force a
+result. Exact heights and native vertex-to-augmented-node correspondence are
+retained. Tests cover constants, planes, two disconnected maxima at one height,
+irrational body saddles, native HU ownership and cut/arc counts.
+
+The reference performs `(2*K-1)*numberOfCells` cell visits for K height batches,
+in addition to event scheduling. Visit/node/occurrence/table budgets fail
+explicitly. Peak assembly holds up to three dense edge tables plus exact scratch
+and result storage. This is **not a scalable full-CT algorithm yet** and is not
+wired into the viewer. Join/split verification, regular-node suppression,
+continuous correspondence and branch metrics are subsequent work.
