@@ -30,6 +30,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearEventSchedule.cpp
     src/medical/TrilinearBand.cpp
     src/medical/TrilinearContourTree.cpp
+    src/medical/TrilinearTreeReduction.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})

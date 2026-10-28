@@ -56,5 +56,14 @@ The reference performs `(2*K-1)*numberOfCells` cell visits for K height batches,
 in addition to event scheduling. Visit/node/occurrence/table budgets fail
 explicitly. Peak assembly holds up to three dense edge tables plus exact scratch
 and result storage. This is **not a scalable full-CT algorithm yet** and is not
-wired into the viewer. Join/split verification, regular-node suppression,
-continuous correspondence and branch metrics are subsequent work.
+wired into the viewer.
+
+`trilinearContourTree` independently sweeps the incidence graph in both exact
+height orders, combines augmented join/split trees by leaf pruning, and requires
+the result to reproduce the band incidence edge-for-edge. It suppresses only
+monotone degree-two nodes. Native vertex and augmented node/arc ownership are
+propagated to the reduced node/open-arc partition. Equal-height provenance order
+never changes field values or introduces an output zero-height edge.
+All 256 binary one-cell fields exercise construction, join/split combination and
+reduction, in addition to analytical irrational/tied/multi-cell fixtures.
+Continuous correspondence and branch metrics are subsequent work.

@@ -42,14 +42,33 @@ int main() {
         })}) {
       const auto tree = trilinearContourComplex(TrilinearField(source));
       validate(source, tree);
+      const auto reduced = trilinearContourTree(TrilinearField(source));
+      require(reduced.arcs.size() + 1 == reduced.nodes.size() &&
+                  reduced.vertexRegions.size() == source.density.size(),
+              "Reduction lost tree or native ownership");
+      for (const auto &region : reduced.vertexRegions)
+        require(region.kind != ContourRegion::Kind::Outside, "Native sample has no reduced owner");
     }
     const auto plane = volume({2, 2, 2}, [](glm::dvec3 p) { return p.x; });
+    const auto linear = volume({3, 2, 2}, [](glm::dvec3 p) { return p.x; });
+    const auto interval = trilinearContourTree(TrilinearField(linear));
+    require(interval.nodes.size() == 2 && interval.arcs.size() == 1 &&
+                interval.vertexRegions[1].kind == ContourRegion::Kind::Arc,
+            "Regular native sample did not become open-arc ownership");
     TrilinearTreeLimits limits;
     limits.maxCellVisits = 0;
     bool refused = false;
     try { trilinearContourComplex(TrilinearField(plane), limits); }
     catch (const std::length_error &) { refused = true; }
     require(refused, "Visit budget ignored");
+    for (unsigned code = 0; code < 256; ++code) {
+      MedicalVolume binary;
+      binary.dimensions = {2, 2, 2};
+      for (unsigned i = 0; i < 8; ++i) binary.density.push_back((code >> i) & 1);
+      const auto tree = trilinearContourTree(TrilinearField(binary));
+      validate(binary, tree.complex);
+      require(tree.arcs.size() + 1 == tree.nodes.size(), "Binary corpus reduction is not a tree");
+    }
     std::cout << "PASS exact augmented trilinear tree, irrational events and native ownership\n";
   } catch (const std::exception &error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }

@@ -34,7 +34,8 @@ TrilinearContourComplex trilinearContourComplex(const TrilinearField &field,
     std::map<std::size_t, unsigned> currentNodes;
     for (std::size_t edge = 0; edge < current.component.size(); ++edge)
       if (current.component[edge] == edge) {
-        if (result.nodes.size() >= limits.maxNodes)
+        if (result.nodes.size() >= limits.maxNodes ||
+            result.nodes.size() >= std::size_t(std::numeric_limits<int>::max()))
           throw std::length_error("Reference contour tree exceeds node budget");
         currentNodes.emplace(edge, result.nodes.size());
         result.nodes.push_back({result.heights[batch], batch, edge});

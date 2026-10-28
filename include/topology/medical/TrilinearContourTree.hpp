@@ -1,6 +1,7 @@
 #pragma once
 #include "topology/medical/TrilinearEventSchedule.hpp"
 #include "topology/medical/TrilinearLevelComponents.hpp"
+#include "topology/medical/ContourSegmentation.hpp"
 
 namespace topology {
 struct TrilinearTreeLimits {
@@ -23,5 +24,18 @@ struct TrilinearContourComplex {
 // isosurface components on intervening cuts provide their complete incidence.
 // Explicit visit/count/table budgets, no sampled-level or diagnostic fallback.
 TrilinearContourComplex trilinearContourComplex(const TrilinearField &field,
+    const TrilinearTreeLimits &limits = {});
+struct TrilinearContourTree {
+  struct Arc { unsigned from, to; };
+  TrilinearContourComplex complex; // Retained reference incidence/correspondence.
+  std::vector<TrilinearContourComplex::Node> nodes;
+  std::vector<Arc> arcs;
+  std::vector<int> joinParent, splitParent; // Augmented-node IDs, exact height order.
+  std::vector<ContourRegion> vertexRegions, complexNodeRegions, complexArcRegions;
+  TrilinearTreeLimits limits;
+};
+// Independently sweep/combine augmented join/split trees and require agreement
+// with band incidence, then suppress regular nodes while retaining ownership.
+TrilinearContourTree trilinearContourTree(const TrilinearField &field,
     const TrilinearTreeLimits &limits = {});
 } // namespace topology
