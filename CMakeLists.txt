@@ -17,7 +17,8 @@ find_package(Threads REQUIRED)
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/topology/Mapper.cpp src/topology/LevelSet.cpp src/topology/GraphLayout.cpp
     src/medical/Volume.cpp src/medical/VolumeTopology.cpp src/medical/ContourTree.cpp
-    src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp)
+    src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp
+    src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
 target_compile_options(topology_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -65,6 +66,9 @@ if(BUILD_TESTING)
     add_executable(transfer_function_tests tests/TransferFunctionTests.cpp)
     target_link_libraries(transfer_function_tests PRIVATE topology_core)
     add_test(NAME transfer_function_invariants COMMAND transfer_function_tests)
+    add_executable(volume_lighting_tests tests/VolumeLightingTests.cpp)
+    target_link_libraries(volume_lighting_tests PRIVATE topology_core)
+    add_test(NAME volume_lighting_invariants COMMAND volume_lighting_tests)
     option(TOPOLOGY_TEST_GPU "Run rendering tests (requires a display)" OFF)
     if(TOPOLOGY_BUILD_VIEWER AND TOPOLOGY_TEST_GPU)
         add_executable(transfer_rendering_tests tests/TransferRenderingTests.cpp

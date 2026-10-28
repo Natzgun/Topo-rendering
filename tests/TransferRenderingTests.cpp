@@ -482,7 +482,7 @@ int main(int argc, char **argv) {
   if (argc == 3)
     appearanceComparison(renderer, argv[1], argv[2]);
   if (argc == 4)
-    topology::tests::compareBoundaries(renderer, argv[1], argv[2],
+    topology::tests::compareAppearance(renderer, argv[1], argv[2],
                                         std::stoi(argv[3]));
   std::cout << "GPU transfer rendering invariants passed\n";
 }

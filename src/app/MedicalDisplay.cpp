@@ -201,6 +201,8 @@ void MedicalView::qualityEditor() {
   if (renderSettings_.smoothNormals)
     ImGui::SliderFloat("Normal radius", &renderSettings_.normalRadiusMm,
                        0.25f, 5.f, "%.2f mm");
+  if (renderSettings_.smoothNormals)
+    ImGui::TextDisabled("Filtered organ normals only; CT detail stays native.");
   ImGui::Checkbox("Local volumetric shadows (slower)", &renderSettings_.shadows);
   if (renderSettings_.shadows) {
     ImGui::SliderFloat("Shadow reach", &renderSettings_.shadowDistanceMm, 1,

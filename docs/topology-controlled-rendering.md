@@ -56,9 +56,15 @@ Shadows integrate extinction at 12 samples toward the local light, bounded by th
 volume box and a user-specified physical reach. They are an optional approximate
 depth cue, not global illumination, ambient occlusion or cinematic path tracing.
 Secondary rays use the TF/context extinction, not the view-ray-only reveal scale.
-**Smooth lighting normals** uses physical-radius differences of a separately
-filtered scalar texture and organ coverage. It changes shading only, never the
-PL classifier or native HU. **Ambient occlusion** estimates local hemispherical
+**Smooth lighting normals** uses physical-radius differences of a cached Gaussian
+lighting field. Scalar values are coverage-weighted before filtering and
+normalized when sampled, excluding background tissues from organ normals. Kernel
+widths respect voxel spacing: sigma is half the coarsest spacing, at least 1 mm;
+**Normal radius** controls the gradient sampling distance. Preprocessing runs once
+per volume upload and adds an RG32F lighting texture plus temporary CPU buffers.
+It changes shading only, never optical TF inputs, the PL classifier or native HU;
+disable smooth normals to use the original gradient.
+**Ambient occlusion** estimates local hemispherical
 transmittance with four directions and four samples per direction; it is not
 global illumination or the supplied paper's surface-SDF method. Both radii are in
 mm. **Linear-light compositing** decodes TF colors from sRGB, integrates them in
@@ -185,7 +191,8 @@ same CT crop, plus the anatomical preset:
 ```
 
 For an identical-camera PL boundary comparison, add the organ label (for example,
-bladder = 2); outputs end in `-pl-hard.ppm` and `-pl-soft.ppm`:
+bladder = 2); outputs end in `-pl-hard.ppm` and `-pl-soft.ppm`. A third output,
+`-pl-faceted.ppm`, keeps the soft boundary but disables smooth lighting normals:
 
 ```sh
 ./build/transfer_rendering_tests ct-org /tmp/opencode/boundary 2

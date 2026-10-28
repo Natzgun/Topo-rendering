@@ -19,7 +19,7 @@ uniform vec3 queryPosition, pickUv, pickPixel;
 uniform bool revealFocus, shadows;
 uniform float contextOpacity, focusTransmittance, shadowDistanceMm,
     shadowStrength, ambient;
-uniform sampler3D lightingScalarTexture;
+uniform sampler3D lightingFieldTexture;
 uniform bool smoothNormals, ambientOcclusion, linearCompositing;
 uniform float normalRadiusMm, aoDistanceMm, aoStrength;
 const vec3 background = vec3(0.055, 0.077, 0.105);
@@ -130,7 +130,11 @@ float domainCoverage(vec3 p, int branch) {
 }
 float lightingCoverage(vec3 p) {
   return any(lessThan(p, vec3(0))) || any(greaterThan(p, vec3(1)))
-             ? 0.0 : texture(coverageTexture, p).r;
+             ? 0.0 : texture(lightingFieldTexture, p).g;
+}
+float lightingScalar(vec3 p) {
+  vec2 field = texture(lightingFieldTexture, p).rg;
+  return field.r / max(field.g, 1e-6);
 }
 bool focus(int branch) {
   return topologyEnabled && branch >= 0 && selectedBranch >= 0 &&
@@ -213,8 +217,8 @@ vec3 lightingNormal(vec3 p, vec3 plGradient) {
     for (int axis = 0; axis < 3; ++axis) {
       float radius = normalRadiusMm / length(voxelToPatient[axis].xyz);
       vec3 offset = vec3(0); offset[axis] = radius / dimensions[axis];
-      float scalar = (texture(lightingScalarTexture, p + offset).r -
-                      texture(lightingScalarTexture, p - offset).r) / max(windowWidth, 1.0);
+      float scalar = (lightingScalar(p + offset) - lightingScalar(p - offset)) /
+                     max(windowWidth, 1.0);
       float boundary = lightingCoverage(p + offset) - lightingCoverage(p - offset);
       gradient[axis] = -(scalar * lightingCoverage(p) + boundary) / (2.0 * radius);
     }

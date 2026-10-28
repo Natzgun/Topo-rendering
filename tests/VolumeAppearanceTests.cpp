@@ -73,6 +73,19 @@ void boundaryTests(VolumeRenderer &renderer) {
           "Disabling boundary smoothing must restore the original DVR");
   require(render(renderer, hard, 2) == render(renderer, soft, 2),
           "PL boundary smoothing must not change the native CT slice");
+  soft.smoothNormals = true;
+  require(render(renderer, soft) == softPixels,
+          "Filtered lighting fields must not change unlit optical material");
+  auto lit = soft;
+  lit.shading = true;
+  const auto filteredNormals = render(renderer, lit);
+  lit.smoothNormals = false;
+  const auto originalNormals = render(renderer, lit);
+  float difference = 0;
+  for (size_t i = 0; i < filteredNormals.size(); ++i)
+    difference += glm::length(filteredNormals[i] - originalNormals[i]);
+  require(difference / filteredNormals.size() > .0001f,
+          "Gaussian lighting normals must affect PL shading, not only legacy DVR");
   // Exact PL ownership is queried independently of the optical boundary fade.
   for (glm::vec3 p : {glm::vec3(2), glm::vec3(.51f, 2, 2),
                       glm::vec3(.49f, 2, 2)}) {
@@ -86,7 +99,7 @@ void boundaryTests(VolumeRenderer &renderer) {
           "Boundary smoothing must preserve source CT and labels");
 }
 
-void compareBoundaries(VolumeRenderer &renderer, const std::string &directory,
+void compareAppearance(VolumeRenderer &renderer, const std::string &directory,
                        const std::string &prefix, int label) {
   const auto source = loadMedicalVolume(directory);
   const auto volume = cropOrgan(source, label, ScalarField::Hounsfield);
@@ -101,5 +114,7 @@ void compareBoundaries(VolumeRenderer &renderer, const std::string &directory,
   save(prefix + "-pl-hard.ppm", render(renderer, settings));
   settings.smoothMask = true;
   save(prefix + "-pl-soft.ppm", render(renderer, settings));
+  settings.smoothNormals = false;
+  save(prefix + "-pl-faceted.ppm", render(renderer, settings));
 }
 } // namespace topology::tests

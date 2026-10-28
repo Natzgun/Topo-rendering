@@ -1,4 +1,5 @@
 #include "topology/graphics/VolumeRenderer.hpp"
+#include "topology/graphics/VolumeLighting.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -20,7 +21,7 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(3, textures_);
   glGenTextures(1, &transferTexture_);
   glGenTextures(1, &coverageTexture_);
-  glGenTextures(1, &lightingScalarTexture_);
+  glGenTextures(1, &lightingFieldTexture_);
   glGenTextures(4, topologyTextures_);
   glGenBuffers(2, topologyBuffers_);
   transferFunction(TransferFunction{});
@@ -29,7 +30,7 @@ VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(3, textures_);
   glDeleteTextures(1, &transferTexture_);
   glDeleteTextures(1, &coverageTexture_);
-  glDeleteTextures(1, &lightingScalarTexture_);
+  glDeleteTextures(1, &lightingFieldTexture_);
   glDeleteTextures(4, topologyTextures_);
   glDeleteBuffers(2, topologyBuffers_);
   glDeleteVertexArrays(1, &vao_);
@@ -110,16 +111,17 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
     glTexParameteri(GL_TEXTURE_3D, axis, GL_CLAMP_TO_EDGE);
   glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, dimensions_.x, dimensions_.y,
                dimensions_.z, 0, GL_RED, GL_UNSIGNED_BYTE, coverage.data());
-  // A separately filtered copy is used for shading only. The PL interpolant,
-  // scalar threshold texture and native source arrays remain unchanged.
+  // A normalized, organ-weighted Gaussian field is used for shading only.
+  // The PL interpolant, thresholds and native source arrays remain unchanged.
+  const auto lighting = volumeLightingField(volume);
   glActiveTexture(GL_TEXTURE9);
-  glBindTexture(GL_TEXTURE_3D, lightingScalarTexture_);
+  glBindTexture(GL_TEXTURE_3D, lightingFieldTexture_);
   glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
     glTexParameteri(GL_TEXTURE_3D, axis, GL_CLAMP_TO_EDGE);
-  glTexImage3D(GL_TEXTURE_3D, 0, GL_R32F, dimensions_.x, dimensions_.y,
-               dimensions_.z, 0, GL_RED, GL_FLOAT, volume.scalar.data());
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_RG32F, dimensions_.x, dimensions_.y,
+               dimensions_.z, 0, GL_RG, GL_FLOAT, lighting.data());
   glActiveTexture(GL_TEXTURE0);
   selected_ = false;
   if (glGetError() != GL_NO_ERROR)
@@ -222,8 +224,8 @@ void VolumeRenderer::bindTextures() {
   bindTexture(shader_, "cornerVertices", 6, GL_TEXTURE_3D, topologyTextures_[1]);
   bindTexture(shader_, "branchRecords", 7, GL_TEXTURE_BUFFER, topologyTextures_[2]);
   bindTexture(shader_, "branchTables", 8, GL_TEXTURE_BUFFER, topologyTextures_[3]);
-  bindTexture(shader_, "lightingScalarTexture", 9, GL_TEXTURE_3D,
-              lightingScalarTexture_);
+  bindTexture(shader_, "lightingFieldTexture", 9, GL_TEXTURE_3D,
+              lightingFieldTexture_);
 }
 
 void VolumeRenderer::topology(const ContourSegmentation &s,

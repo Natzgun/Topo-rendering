@@ -72,7 +72,7 @@ private:
   void prepareRayQuery(glm::vec2 uv, Viewport viewport, int mode);
   Shader shader_;
   GLuint textures_[3]{}, transferTexture_ = 0, coverageTexture_ = 0, vao_ = 0;
-  GLuint lightingScalarTexture_ = 0;
+  GLuint lightingFieldTexture_ = 0;
   glm::mat4 sceneToVoxel_{1};
   glm::mat4 voxelToPatient_{1};
   glm::ivec3 dimensions_{};
