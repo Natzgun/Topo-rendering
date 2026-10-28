@@ -3,35 +3,9 @@
 #include "topology/medical/Volume.hpp"
 #include "topology/graphics/TransferFunction.hpp"
 #include "topology/graphics/BranchTransfer.hpp"
+#include "topology/graphics/VolumeRenderSettings.hpp"
 
 namespace topology {
-struct VolumeRenderSettings {
-  bool shading = true, jitter = true, smoothMask = true;
-  // Fraction of the smallest physical voxel spacing, not index-space distance.
-  float stepVoxels = 0.5f;
-  // Display-only controls. No CT, segmentation or scalar topology is modified.
-  float contextOpacity = 1.f;
-  bool revealFocus = false, shadows = false;
-  float focusTransmittance = 0.65f;
-  float shadowDistanceMm = 30.f, shadowStrength = 0.65f;
-  float ambient = 0.35f;
-  bool smoothNormals = false, ambientOcclusion = false,
-       linearCompositing = false;
-  float normalRadiusMm = 1.5f, aoDistanceMm = 4.f, aoStrength = 0.35f;
-
-  static VolumeRenderSettings anatomical() {
-    VolumeRenderSettings settings;
-    settings.stepVoxels = 0.25f;
-    settings.smoothNormals = settings.shadows = settings.ambientOcclusion =
-        true;
-    settings.linearCompositing = true;
-    settings.ambient = 0.5f;
-    settings.shadowStrength = 0.4f;
-    settings.shadowDistanceMm = 20.f;
-    return settings;
-  }
-};
-
 class VolumeRenderer {
 public:
   VolumeRenderer();

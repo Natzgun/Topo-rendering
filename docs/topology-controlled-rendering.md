@@ -32,6 +32,17 @@ when the organ, field or method is recomputed.
   existing local branch overrides remain. **Basic lighting** resets quality
   settings only, not the TF or window/level. The preset button is disabled for
   height fields.
+- The default favors interaction: smooth local lighting and half-voxel sampling,
+  with shadows/AO off. **Detailed lighting (slower)** explicitly enables both
+  secondary-ray effects and quarter-voxel sampling without editing the TF.
+- **Interactive quality** temporarily uses one-voxel sampling and suspends
+  shadows/AO while navigating the views, adjusting controls or playing a sweep.
+  Requested quality returns after 150 ms without interaction; the viewport labels
+  the preview. Focus settings and exact PL ownership are retained. DVR picking
+  uses the same effective sampling settings as the displayed frame. Thin regions
+  may be missed at coarser sampling; release the mouse to inspect at full quality,
+  or disable adaptation. The header reports observed viewer FPS separately from
+  analysis/loading time.
 - Open **DVR quality...**, enable **Gradient lighting**, then optionally
   **Local volumetric shadows (slower)**. Shadow reach is in physical mm;
   ambient fill and shadow strength control how much detail remains in dark areas.

@@ -67,5 +67,6 @@ void benchmarkVolume(VolumeRenderer &renderer, const std::string &directory,
   measure("PL/AO, step .25", true, detailed);
   detailed.shadows = true;
   measure("PL/shadows+AO, step .25", true, detailed);
+  measure("PL/interactive preview, step 1", true, detailed.forInteraction());
 }
 } // namespace topology::tests

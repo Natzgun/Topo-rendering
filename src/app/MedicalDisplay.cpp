@@ -194,7 +194,13 @@ void MedicalView::qualityEditor() {
   ImGui::SameLine();
   if (ImGui::Button("Basic lighting"))
     renderSettings_ = VolumeRenderSettings{};
+  ImGui::SameLine();
+  if (ImGui::Button("Detailed lighting (slower)"))
+    renderSettings_ = VolumeRenderSettings::detailed();
   ImGui::TextDisabled("Illustrative appearance, not tissue identification.");
+  ImGui::Checkbox("Interactive quality", &renderSettings_.adaptiveQuality);
+  ImGui::TextDisabled(
+      "During interaction: coarser rays, no shadows/AO; restored on release.");
   ImGui::Checkbox("Gradient lighting", &renderSettings_.shading);
   ImGui::BeginDisabled(!renderSettings_.shading);
   ImGui::Checkbox("Smooth lighting normals", &renderSettings_.smoothNormals);

@@ -136,10 +136,13 @@ bool MedicalView::frame(int fw, int fh) {
     ImGui::TextWrapped("%s", error_.c_str());
     if (ImGui::Button("Retry"))
       request();
-  } else if (loaded_)
+  } else if (loaded_) {
     ImGui::Text("%u organ voxels | %zu nodes | %zu edges | %d cycles | %.0f ms",
                 organ_.count, graph_.nodes.size(), graph_.edges.size(),
                 graphCycles_, computeMs_);
+    ImGui::TextDisabled("Viewer %.0f FPS | %.1f ms/frame", io.Framerate,
+                        1000.f / std::max(1.f, io.Framerate));
+  }
   ImGui::End();
   if (!loaded_ || pending_.valid())
     return back;
@@ -159,6 +162,17 @@ bool MedicalView::frame(int fw, int fh) {
            io.MousePos.y >= pos.y && io.MousePos.y < pos.y + sz.y;
   };
   const float range = std::max(1.f, organ_.maximum - organ_.minimum);
+  const bool viewMotion =
+      !io.WantCaptureMouse &&
+      (inside(volumePos, volumeSize) || inside(graphPos, graphSize) ||
+       inside(slicePos, sliceSize)) &&
+      (ImGui::IsMouseDragging(ImGuiMouseButton_Left) || io.MouseWheel != 0);
+  const auto displaySettings = [&] {
+    if (viewMotion || ImGui::IsAnyItemActive() || playing_)
+      volumeInteractionUntil_ = ImGui::GetTime() + 0.15;
+    return ImGui::GetTime() < volumeInteractionUntil_
+               ? renderSettings_.forInteraction() : renderSettings_;
+  };
   volumeRenderer_.topologyEnabled(branches_ && topologyRendering_);
   if (!io.WantCaptureMouse) {
     if (inside(volumePos, volumeSize)) {
@@ -188,7 +202,7 @@ bool MedicalView::frame(int fw, int fh) {
             {int(pos.x * sx), int((size.y - pos.y - sz.y) * sy), int(sz.x * sx),
              int(sz.y * sy)},
             camera_, topologyCenter_, topologyWidth_, opacity_,
-            inSlice ? slice_ : -1, renderSettings_,
+            inSlice ? slice_ : -1, displaySettings(),
             glm::mix(organ_.minimum, organ_.maximum, sweep_),
             range / intervals_ * 0.15f, band_));
         if (inSlice)
@@ -294,7 +308,7 @@ bool MedicalView::frame(int fw, int fh) {
       vp(volumePos, volumeSize), camera_,
       branches_ && topologyRendering_ ? topologyCenter_ : center_,
       branches_ && topologyRendering_ ? topologyWidth_ : width_, opacity_,
-      threshold, bandWidth, band_, -1, false, renderSettings_);
+      threshold, bandWidth, band_, -1, false, displaySettings());
   volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, center_, width_,
                        opacity_, threshold, bandWidth, band_, slice_);
   if (graph3D_)
@@ -344,6 +358,10 @@ bool MedicalView::frame(int fw, int fh) {
                          : "DVR / drag to orbit");
   caption({volumePos.x, volumePos.y + volumeSize.y - 26},
           "Research only / not validated for surgical planning");
+  if (renderSettings_.adaptiveQuality &&
+      ImGui::GetTime() < volumeInteractionUntil_)
+    caption({volumePos.x, volumePos.y + volumeSize.y - 50},
+            "Interactive preview / full sampling on release");
   if (branches_ && topologyRendering_ && selectedBranch_ >= 0 &&
       (renderSettings_.revealFocus || renderSettings_.contextOpacity < 1.f))
     caption({volumePos.x, volumePos.y + 24},

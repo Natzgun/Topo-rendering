@@ -60,6 +60,7 @@ private:
         opacity_ = 0.35f;
   bool loaded_ = false, band_ = false, playing_ = false;
   double computeMs_ = 0;
+  double volumeInteractionUntil_ = 0;
   unsigned graphComponents_ = 0;
   int graphCycles_ = 0;
 };

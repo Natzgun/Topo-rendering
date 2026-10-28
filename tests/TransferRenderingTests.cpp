@@ -67,6 +67,9 @@ void qualityTests(VolumeRenderer &renderer) {
   varied.stepVoxels = 0.25f;
   require(difference(uniform, image(renderer, camera, varied)) < 0.001f,
           "Physical opacity must be stable under finer anisotropic sampling");
+  require(difference(uniform, image(renderer, camera, varied.forInteraction())) <
+              0.001f,
+          "Interactive sampling must preserve homogeneous physical opacity");
   for (unsigned i = 0; i < volume.mask.size(); ++i) {
     const auto p =
         (glm::vec3(volume.coordinates(i)) - glm::vec3(7.5f, 7.5f, 5.5f)) /
@@ -241,6 +244,9 @@ void branchTests(VolumeRenderer &renderer) {
   require(renderer.pick({.5f, .5f}, {0, 0, 256, 256}, camera, 40, 400, 1, -1,
                         plain) == 0,
           "DVR must pick the first optically visible branch");
+  require(renderer.pick({.5f, .5f}, {0, 0, 256, 256}, camera, 40, 400, 1, -1,
+                        plain.forInteraction()) == 0,
+          "Interactive picking must use the same PL branch classifier");
   for (auto &point : constantTf.overrides[0]->points)
     point.a = 0;
   renderer.branchTransfer(constant, constantBranches, constantTf);
