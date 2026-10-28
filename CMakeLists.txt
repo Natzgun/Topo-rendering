@@ -26,10 +26,11 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearConnectivity.cpp
     src/medical/TrilinearLevelSet.cpp
     src/medical/TrilinearLevelComponents.cpp
+    src/medical/TrilinearStationaryValues.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
-target_include_directories(topology_core PRIVATE ${BOOST_MULTIPRECISION_INCLUDE_DIR})
+target_include_directories(topology_core PUBLIC ${BOOST_MULTIPRECISION_INCLUDE_DIR})
 target_compile_options(topology_core PRIVATE -Wall -Wextra -Wpedantic)
 
 if(TOPOLOGY_BUILD_VIEWER)
@@ -76,7 +77,8 @@ if(BUILD_TESTING)
     target_link_libraries(trilinear_cell_tests PRIVATE topology_core)
     add_test(NAME trilinear_cell_connectivity COMMAND trilinear_cell_tests)
     add_executable(trilinear_exact_tests tests/TrilinearExactTests.cpp)
-    target_include_directories(trilinear_exact_tests PRIVATE ${BOOST_MULTIPRECISION_INCLUDE_DIR})
+    target_include_directories(trilinear_exact_tests PRIVATE include ${GLM_INCLUDE_DIR}
+        ${BOOST_MULTIPRECISION_INCLUDE_DIR})
     add_test(NAME trilinear_exact_predicates COMMAND trilinear_exact_tests)
     add_executable(trilinear_connectivity_tests tests/TrilinearConnectivityTests.cpp
         tests/TrilinearConnectivityCorpus.cpp)
@@ -88,6 +90,9 @@ if(BUILD_TESTING)
     add_executable(trilinear_level_components_tests tests/TrilinearLevelComponentsTests.cpp)
     target_link_libraries(trilinear_level_components_tests PRIVATE topology_core)
     add_test(NAME trilinear_global_level_components COMMAND trilinear_level_components_tests)
+    add_executable(trilinear_stationary_value_tests tests/TrilinearStationaryValueTests.cpp)
+    target_link_libraries(trilinear_stationary_value_tests PRIVATE topology_core)
+    add_test(NAME trilinear_stationary_values COMMAND trilinear_stationary_value_tests)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)

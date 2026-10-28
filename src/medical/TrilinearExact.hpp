@@ -1,5 +1,6 @@
 #pragma once
 #include <boost/multiprecision/cpp_int.hpp>
+#include "topology/medical/TrilinearStationaryValues.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -35,9 +36,7 @@ inline Rational binary(double value) {
 
 // Exact real a+b*sqrt(d), d>=0. Only signs/order are needed, never a floating
 // approximation to a root. Different roots may have different radicands.
-struct ExactRoot {
-  Rational a = 0, b = 0, d = 0;
-};
+using ExactRoot = TrilinearCriticalValue;
 inline int radicalSign(const Rational &a, const Rational &b, const Rational &d) {
   if (b == 0 || d == 0)
     return sign(a);
