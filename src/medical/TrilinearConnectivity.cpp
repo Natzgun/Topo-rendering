@@ -1,5 +1,5 @@
 #include "topology/medical/TrilinearConnectivity.hpp"
-#include "TrilinearExact.hpp"
+#include "TrilinearProjection.hpp"
 #include <algorithm>
 #include <numeric>
 
@@ -7,49 +7,14 @@ namespace topology {
 TrilinearConnectivity trilinearConnectivity(const TrilinearCell &cell,
     double level, bool upper, int projectionAxis) {
   using namespace detail;
-  if (projectionAxis < 0 || projectionAxis > 2)
-    throw std::invalid_argument("Expected projection axis 0..2");
-  const int z = projectionAxis, x = (z + 1) % 3, y = (z + 2) % 3;
-  const Rational threshold = binary(level);
-  std::array<Rational, 8> values;
-  for (int i = 0; i < 8; ++i) {
-    values[i] = binary(cell.value({i & 1, (i >> 1) & 1, (i >> 2) & 1})) - threshold;
-    if (upper)
-      values[i] = -values[i];
-  }
   // Project along z. Nonempty sublevel fibers project onto A(x,y)<=0 OR
   // B(x,y)<=0, the two bilinear boundary restrictions. Each fiber is connected.
-  std::array<std::array<Polynomial, 2>, 2> f;
-  std::vector<ExactRoot> events{{0, 0, 0}, {1, 0, 0}};
-  for (int side = 0; side < 2; ++side)
-    for (int row = 0; row < 2; ++row) {
-      const unsigned corner = (side << z) | (row << y);
-      f[side][row] = {values[corner],
-                      Rational(values[corner | (1 << x)] - values[corner]), 0};
-      for (const auto &root : roots(f[side][row]))
-        if (compare(root, events[0]) >= 0 && compare(root, events[1]) <= 0)
-          events.push_back(root);
-    }
-  // The two linear-in-y restrictions meet where their determinant vanishes.
-  // Endpoint zeros plus this resultant partition x into sign-invariant slabs.
-  Polynomial resultant{};
-  for (int i = 0; i < 2; ++i)
-    for (int j = 0; j < 2; ++j)
-      resultant[i + j] += f[0][0][i]*f[1][1][j] - f[1][0][i]*f[0][1][j];
-  for (const auto &root : roots(resultant))
-    if (compare(root, {0, 0, 0}) >= 0 && compare(root, {1, 0, 0}) <= 0)
-      events.push_back(root);
-  std::sort(events.begin(), events.end(),
-            [](const auto &a, const auto &b) { return compare(a, b) < 0; });
-  events.erase(std::unique(events.begin(), events.end(),
-               [](const auto &a, const auto &b) { return compare(a, b) == 0; }),
-               events.end());
-  std::vector<ExactRoot> sections;
-  for (std::size_t i = 0; i < events.size(); ++i) {
-    if (i)
-      sections.push_back({separator(events[i - 1], events[i]), 0, 0});
-    sections.push_back(events[i]);
-  }
+  const TrilinearProjection projection(cell, level, upper, projectionAxis);
+  const auto &values = projection.values;
+  const auto &sections = projection.sections;
+  const auto &f = projection.f;
+  const auto &resultant = projection.resultant;
+  const int x = projection.x, z = projection.z;
   std::vector<unsigned> parent(2*sections.size());
   std::iota(parent.begin(), parent.end(), 0);
   const auto root = [&](unsigned i) {
@@ -71,11 +36,9 @@ TrilinearConnectivity trilinearConnectivity(const TrilinearCell &cell,
         join(2*i + side, 2*(i - 1) + side);
     }
     if (active[2*i] && active[2*i + 1]) {
-      const bool sharedEndpoint = (signs[0][0] <= 0 && signs[1][0] <= 0) ||
-                                  (signs[0][1] <= 0 && signs[1][1] <= 0);
       const int determinant = polynomialSign(resultant, sections[i]);
-      const bool overlap = signs[0][0] <= 0 ? determinant >= 0 : determinant <= 0;
-      if (sharedEndpoint || overlap)
+      if (intervalsOverlap(signs[0][0], signs[0][1], signs[1][0], signs[1][1],
+                           determinant))
         join(2*i, 2*i + 1);
     }
   }
