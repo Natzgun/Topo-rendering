@@ -4,6 +4,10 @@ Contour mode supports persistence-based branch exploration, GPU classification
 and inherited local transfer functions. This implements the exploration pipeline
 of Weber et al., Sections III, V–VII, **adapted to our PL tetrahedral field**.
 
+The separate [full-CT trilinear model](weber-trilinear-model.md) documents the
+native-field foundation and remaining construction stages. It is not yet a
+trilinear contour-tree viewer mode and does not replace this PL pipeline.
+
 ## Explore branches
 
 1. Choose **Contour tree (PL)** and open **DISPLAY → Branches...**.
