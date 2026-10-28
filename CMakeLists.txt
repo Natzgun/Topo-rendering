@@ -27,6 +27,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearLevelSet.cpp
     src/medical/TrilinearLevelComponents.cpp
     src/medical/TrilinearStationaryValues.cpp
+    src/medical/TrilinearEventSchedule.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -93,6 +94,9 @@ if(BUILD_TESTING)
     add_executable(trilinear_stationary_value_tests tests/TrilinearStationaryValueTests.cpp)
     target_link_libraries(trilinear_stationary_value_tests PRIVATE topology_core)
     add_test(NAME trilinear_stationary_values COMMAND trilinear_stationary_value_tests)
+    add_executable(trilinear_event_schedule_tests tests/TrilinearEventScheduleTests.cpp)
+    target_link_libraries(trilinear_event_schedule_tests PRIVATE topology_core)
+    add_test(NAME trilinear_event_schedule COMMAND trilinear_event_schedule_tests)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)

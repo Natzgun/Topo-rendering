@@ -45,6 +45,7 @@ crossing axes, boundary/exterior rejection, inconsistent gradients and all 48
 cube symmetries on eight seeded fields. The case argument above supplies
 completeness; symmetry agreement alone does not.
 
-Global face/vertex events, exact equal-height batching, event incidence, join/split
-trees and their combination remain separate work. A binary64 threshold query
-cannot automatically evaluate topology at an irrational event height.
+The [global schedule](trilinear-event-schedule.md) adds face/vertex values and exact
+equal-height batches. Event incidence, join/split trees and their combination
+remain separate work. A binary64 threshold query cannot automatically evaluate
+topology at an irrational event height.

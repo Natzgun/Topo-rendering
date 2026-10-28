@@ -38,6 +38,9 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
    now complements the stage-2 sublevel/superlevel queries for tree validation.
    [Interior stationary values](trilinear-stationary-values.md) are now enumerated
    and ordered exactly, including irrational values and stationary continua.
+   The [global event-height schedule](trilinear-event-schedule.md) now collects
+   canonical vertex/face/body occurrences in exact equal-height batches; event
+   incidence, tree construction and branch hierarchy are still pending.
 4. Add measured branch volume/priority and linked selection. Persistence is scalar
    amplitude, not spatial size; report whether measures include descendants and
    whether continuous volume is estimated. Preserve small features on demand.
