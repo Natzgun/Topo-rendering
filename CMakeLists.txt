@@ -36,7 +36,7 @@ if(TOPOLOGY_BUILD_VIEWER)
     add_executable(topology_lab src/main.cpp src/app/Application.cpp src/app/Gui.cpp
         src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
         src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/app/MedicalView.cpp
-        src/app/IntensityView.cpp)
+        src/app/IntensityView.cpp src/app/MedicalBranches.cpp)
     target_link_libraries(topology_lab PRIVATE topology_core imgui Threads::Threads)
     target_compile_definitions(topology_lab PRIVATE
         TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"

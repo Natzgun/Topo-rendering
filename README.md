@@ -118,7 +118,12 @@ Loading scales both CT and labels and rejects misaligned dimensions/affines.
 Memory use scales with the organ crop; this is not an out-of-core pipeline.
 
 [Topology-controlled rendering status](docs/topology-controlled-rendering.md)
-documents the native-center partition API and pending Weber-based stages.
+documents PL branch rendering, local/inherited transfer functions, linked picking
+and the remaining Weber research scope. **Branches... → Reveal selected branch**
+reduces foreground occlusion without moving anatomy; **DVR quality...** provides
+an anatomical soft-tissue preset with smooth lighting normals, optional local
+shadows and approximate ambient occlusion. This is a research prototype, not validated
+for diagnosis or surgical planning.
 
 Dataset: [CT-ORG, Rister et al.](https://doi.org/10.7937/tcia.2019.tt7f4v7o).
 DVR design adapted from the sibling `topology-medical-image` project;
