@@ -473,6 +473,10 @@ void appearanceComparison(VolumeRenderer &renderer, const std::string &directory
 int main(int argc, char **argv) {
   Window window(true);
   VolumeRenderer renderer;
+  if (argc == 4 && std::string(argv[1]) == "--benchmark") {
+    topology::tests::benchmarkVolume(renderer, argv[2], std::stoi(argv[3]));
+    return 0;
+  }
   branchTests(renderer);
   transferTests(renderer);
   topology::tests::boundaryTests(renderer);

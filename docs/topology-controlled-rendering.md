@@ -197,3 +197,15 @@ bladder = 2); outputs end in `-pl-hard.ppm` and `-pl-soft.ppm`. A third output,
 ```sh
 ./build/transfer_rendering_tests ct-org /tmp/opencode/boundary 2
 ```
+
+To measure rendering cost separately from data loading and topology construction:
+
+```sh
+./build/transfer_rendering_tests --benchmark ct-org 2
+```
+
+This reports the active GPU, upload time and median/max draw time for local
+lighting, shadows and AO using the same rotating camera and a 730x327 viewport.
+Each scenario warms up three frames and times seven with GPU completion. It
+measures the DVR draw only, not full-viewer FPS, and is not part of CTest's
+correctness checks. Compare runs on the same machine and dataset.
