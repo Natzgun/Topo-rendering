@@ -34,6 +34,8 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
 3. Construct the globally ordered critical-event schedule, full tree and
    vertex/region map, then the branch hierarchy. Keep symbolic tie handling
    distinct from intentional feature simplification; do not alter native HU.
+   **In progress:** an exact [isosurface-component reference](trilinear-level-components.md)
+   now complements the stage-2 sublevel/superlevel queries for tree validation.
 4. Add measured branch volume/priority and linked selection. Persistence is scalar
    amplitude, not spatial size; report whether measures include descendants and
    whether continuous volume is estimated. Preserve small features on demand.
