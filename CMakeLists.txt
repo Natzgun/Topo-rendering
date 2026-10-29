@@ -36,6 +36,8 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearContinuousMeasures.cpp
     src/medical/TrilinearCellKernel.cpp
     src/medical/TrilinearImplicitGraph.cpp
+    src/medical/TrilinearProductionTree.cpp
+    src/medical/TrilinearProductionSample.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -130,6 +132,9 @@ if(BUILD_TESTING)
     add_executable(trilinear_kernel_gluing_tests tests/TrilinearKernelGluingTests.cpp)
     target_link_libraries(trilinear_kernel_gluing_tests PRIVATE topology_core)
     add_test(NAME trilinear_kernel_gluing COMMAND trilinear_kernel_gluing_tests)
+    add_executable(trilinear_production_tree_tests tests/TrilinearProductionTreeTests.cpp)
+    target_link_libraries(trilinear_production_tree_tests PRIVATE topology_core)
+    add_test(NAME trilinear_production_tree COMMAND trilinear_production_tree_tests)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)

@@ -2,6 +2,7 @@
 #include "topology/medical/TrilinearEventSchedule.hpp"
 #include "topology/medical/TrilinearLevelComponents.hpp"
 #include "topology/medical/ContourSegmentation.hpp"
+#include "topology/medical/TrilinearBuild.hpp"
 
 namespace topology {
 struct TrilinearTreeLimits {
@@ -33,15 +34,25 @@ struct TrilinearContourTree {
   std::vector<int> joinParent, splitParent; // Augmented-node IDs, exact height order.
   std::vector<ContourRegion> vertexRegions, complexNodeRegions, complexArcRegions;
   TrilinearTreeLimits limits;
+  // Production construction borrows the immutable original CT. Its augmented
+  // reference bands and per-native exact-value copies are intentionally absent.
+  const MedicalVolume *nativeSource = nullptr;
+  std::vector<unsigned> lookupParent, lookupDepth, lookupParentArc;
 };
 // Independently sweep/combine augmented join/split trees and require agreement
 // with band incidence, then suppress regular nodes while retaining ownership.
 TrilinearContourTree trilinearContourTree(const TrilinearField &field,
     const TrilinearTreeLimits &limits = {});
+TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
+    const TrilinearBuildOptions &options = {});
 struct TrilinearReferenceSample {
   ContourRegion region;
   TrilinearRational value = 0;
 };
+// Production lookup follows exact Algorithm 1 endpoints through the reduced
+// tree. It never recomputes a global level or band component table.
+TrilinearReferenceSample trilinearProductionSample(const TrilinearContourTree &tree,
+    glm::dvec3 position);
 // Exact binary64 index-position query. Source must be the unchanged field used
 // to build tree. This CPU reference recomputes a global band, NOT a ray marcher.
 TrilinearReferenceSample trilinearTreeSample(const TrilinearContourTree &tree,

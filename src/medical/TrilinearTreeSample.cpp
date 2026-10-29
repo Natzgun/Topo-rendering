@@ -7,6 +7,7 @@ TrilinearReferenceSample trilinearTreeSample(const TrilinearContourTree &tree,
     const TrilinearField &field, glm::dvec3 position) {
   if (field.dimensions() != tree.complex.dimensions)
     throw std::invalid_argument("Tree/sample grid dimensions differ");
+  if (tree.nativeSource) return trilinearProductionSample(tree, position);
   glm::ivec3 lower;
   for (int a = 0; a < 3; ++a) {
     if (!std::isfinite(position[a]) || position[a] < 0 || position[a] > field.dimensions()[a] - 1)
