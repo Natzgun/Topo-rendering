@@ -34,6 +34,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearTreeSample.cpp
     src/medical/TrilinearExploration.cpp
     src/medical/TrilinearContinuousMeasures.cpp
+    src/medical/TrilinearCellKernel.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -120,6 +121,9 @@ if(BUILD_TESTING)
     add_test(NAME trilinear_continuous_measures COMMAND trilinear_continuous_measure_tests)
     add_test(NAME trilinear_reference_smoke COMMAND trilinear_reference --criterion volume --threshold 9 --select 0)
     add_test(NAME trilinear_reference_uncertainty COMMAND trilinear_reference --criterion volume --threshold 9 --max-boxes 0)
+    add_executable(trilinear_kernel_tests tests/TrilinearCellKernelTests.cpp)
+    target_link_libraries(trilinear_kernel_tests PRIVATE topology_core)
+    add_test(NAME trilinear_production_cell_kernel COMMAND trilinear_kernel_tests)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)
