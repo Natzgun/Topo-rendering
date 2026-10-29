@@ -55,6 +55,12 @@ selection parents. `--max-boxes 0` demonstrates conservative unresolved bounds.
 `--ct-dir DIR` uses the current medical loader without organ cropping, but large
 inputs are deliberately refused by reference budgets, not silently downsampled.
 
+The [local assembly kernels](trilinear-cell-kernels.md) now have exact-filter and
+shared-face differential tests. An exhaustive stationary-set audit of the current
+`512×512×541` CT checks all 141,005,340 cells, but constructs **no global tree**.
+The interior-kernel fallback and global production assembly remain unfinished;
+this audit does not complete stages 3 or 4.
+
 ## Diagnostic face events
 
 A face restricts the field to `a+b*u+c*v+d*u*v`. When `d != 0`, the only

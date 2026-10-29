@@ -43,6 +43,8 @@ target_compile_options(topology_core PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(trilinear_reference tools/TrilinearReference.cpp)
 target_link_libraries(trilinear_reference PRIVATE topology_core)
 target_compile_options(trilinear_reference PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(trilinear_cell_audit tools/TrilinearCellAudit.cpp)
+target_link_libraries(trilinear_cell_audit PRIVATE topology_core)
 
 if(TOPOLOGY_BUILD_VIEWER)
     find_package(OpenGL REQUIRED)

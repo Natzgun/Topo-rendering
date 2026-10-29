@@ -61,3 +61,25 @@ The remaining production work is implicit global adjacency, certified shared-fac
 assembly, compact join/split sweeps and combination, full-CT ownership storage,
 progress/cancellation, and measured memory/time. Interactive trilinear branch
 exploration remains unconnected until those results are available.
+
+## Native CT audit, not tree construction
+
+```bash
+cmake --build build-core --target trilinear_cell_audit
+/usr/bin/time -v ./build-core/trilinear_cell_audit ct-org 1
+```
+
+The final argument is a cell stride; `1` checks every cell, whereas the default
+`4093` is only a sampling audit. The tool prints the distinction explicitly and
+compiles at most 16 interior kernels to bound the diagnostic cost. It never
+assembles a global graph or computes a contour tree.
+
+On the current native `512×512×541` volume, the exhaustive scan checked
+**141,005,340 cells**, finding **6,275,967** with interior stationary sets.
+The measured filter/audit loop took 5.83642 seconds, including 0.0724237 seconds
+for 16 exact local kernel compilations. Wall time including volume loading was
+7.06 seconds and peak resident memory was 1,389,556 KiB on this machine.
+These timings and memory are **not** full-tree construction measurements.
+The large number of interior cells makes the uncached one-cell reference
+fallback an unresolved production bottleneck; extrapolating 16 compilations
+does not establish the runtime of a future global constructor.
