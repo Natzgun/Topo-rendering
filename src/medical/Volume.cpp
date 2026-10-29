@@ -149,8 +149,8 @@ Image readImage(const std::filesystem::path &path) {
 } // namespace
 
 MedicalVolume loadMedicalVolume(const std::string &directory) {
-  auto ct = readImage(std::filesystem::path(directory) / "volume-0.nii.gz");
-  auto labels = readImage(std::filesystem::path(directory) / "labels-0.nii.gz");
+  auto ct = readImage(std::filesystem::path(directory) / "volume-8.nii.gz");
+  auto labels = readImage(std::filesystem::path(directory) / "labels-8.nii.gz");
   if (ct.dimensions != labels.dimensions)
     throw std::runtime_error("CT / label dimensions differ");
   for (int c = 0; c < 4; ++c)
