@@ -51,10 +51,12 @@ int main(int argc, char **argv) {
           options.medicalMode = 3;
         else if (mode == "contour")
           options.medicalMode = 4;
+        else if (mode == "trilinear")
+          options.medicalMode = 5;
         else
           throw std::invalid_argument(
               "Expected --medical-mode "
-              "mapper|merge|split|reeb-preview|contour");
+               "mapper|merge|split|reeb-preview|contour|trilinear");
       } else if (argument == "--frames") {
         options.frames = std::stoi(value());
         if (options.frames < 1)
@@ -91,7 +93,7 @@ int main(int argc, char **argv) {
                "  --hu-example [--hu-threshold 19..90]  Synthetic intensity "
                "lesson\n"
                "  --field hu|height --medical-mode "
-               "mapper|merge|split|reeb-preview|contour\n"
+                "mapper|merge|split|reeb-preview|contour|trilinear\n"
                "  --select-node N           Select a visible CT graph node\n"
                "  --frames N                 Render N frames in a hidden "
                "window\n"

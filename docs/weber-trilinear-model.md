@@ -3,8 +3,10 @@
 The target is Weber et al.'s trilinear topology on the complete CT box, with organ
 labels retained as annotations, not used to cut the analysis domain. The existing
 **Contour tree (PL)** viewer remains unchanged. An exact CPU reference now builds
-trilinear trees and branch measures on bounded inputs; **scalable full-CT
-preprocessing and a trilinear viewer mode are not implemented**.
+trilinear trees and branch measures on bounded inputs. An
+[event-driven constructor and native trilinear branch UI](trilinear-production-tree.md)
+are now implemented; **full `volume-8` acceptance is still pending**. GPU trilinear
+classification is not exposed as completed rendering.
 
 ## Scalar-field contract
 
@@ -36,12 +38,16 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
    join/split construction and combination, regular-node suppression, native and
    continuous position/region correspondence, and branch hierarchy. See the
    [reference construction](trilinear-reference-tree.md). The reference makes
-   complete-grid passes per height; production full-CT scalability is pending.
+   complete-grid passes per height. The separate implicit-graph constructor now
+   avoids those passes and supplies native ownership and Algorithm 1 lookup;
+   full-CT construction/acceptance remains in progress.
 4. **CPU exploration implemented:** HU persistence, explicit native-support
    estimates, [continuous volume/hypervolume bounds](trilinear-continuous-measures.md),
    criterion-based detail, parent selection and inherited TF compatibility.
    Uncertain branches are preserved by continuous-bound filtering. The interactive
-   trilinear tree/selection UI is not wired into the current PL viewer.
+   branch UI now supports criteria, detail levels, parent selection and inherited
+   local TF editing in a separate trilinear mode. Applying those TFs during
+   trilinear ray casting remains stage 5; full-CT UI acceptance is pending.
 5. Integrate GPU lookup using the same field and verify CPU/GPU agreement before
    exposing the new mode. Scalar cancellation tubes remain a separate feature.
 
@@ -58,8 +64,8 @@ inputs are deliberately refused by reference budgets, not silently downsampled.
 The [local assembly kernels](trilinear-cell-kernels.md) now have exact-filter and
 shared-face differential tests. An exhaustive stationary-set audit of the current
 `512×512×541` CT checks all 141,005,340 cells, but constructs **no global tree**.
-The interior-kernel fallback and global production assembly remain unfinished;
-this audit does not complete stages 3 or 4.
+The interior-kernel fallback remains expensive. Global assembly and branch UI are
+now implemented separately; this audit alone does not complete stages 3 or 4.
 
 ## Diagnostic face events
 

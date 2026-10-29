@@ -55,5 +55,6 @@ Tests cover anisotropic/sheared/reflected physical affines, exclusive partition
 conservation, subtree expansion, hypervolume baselines, criterion switching,
 parent selection and reversible TF inheritance. For actual continuous geometry,
 use the [bounded volume/integral reference](trilinear-continuous-measures.md), not
-the support estimates. Production full-CT preprocessing and trilinear viewer/GPU
-integration remain separate.
+the support estimates. The [event-driven constructor and branch UI](trilinear-production-tree.md)
+are implemented separately, with full-CT acceptance still pending. GPU trilinear
+rendering is stage 5, not a reuse of PL classification.

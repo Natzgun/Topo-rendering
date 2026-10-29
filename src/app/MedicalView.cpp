@@ -25,6 +25,9 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
     anatomicalAppearance();
   request();
 }
+MedicalView::~MedicalView() {
+  if (buildState_) buildState_->cancel = true;
+}
 void MedicalView::filterGraph() {
   visible_ = {};
   visibleNodes_.clear();
@@ -95,9 +98,10 @@ bool MedicalView::frame(int fw, int fh) {
   if (ImGui::Button("Teaching surfaces"))
     back = true;
   ImGui::SameLine();
-  ImGui::TextUnformatted("CT LAB / native organ voxels");
+  ImGui::TextUnformatted(mode_ == 5 ? "CT LAB / complete native trilinear field" : "CT LAB / native organ voxels");
   ImGui::BeginDisabled(busy);
   ImGui::SetNextItemWidth(200);
+  ImGui::BeginDisabled(mode_ == 5);
   if (ImGui::BeginCombo("Organ", organName(label_))) {
     if (source_)
       for (int label : source_->organs)
@@ -112,13 +116,14 @@ bool MedicalView::frame(int fw, int fh) {
   if (ImGui::Combo("Field", &field_,
                    "CT intensity (HU)\0Superior height (mm)\0"))
     request();
+  ImGui::EndDisabled();
   ImGui::SetNextItemWidth(270);
   if (ImGui::Combo(
           "Graph", &mode_,
           "Mapper\0Merge tree (sublevels)\0Split tree (superlevels)\0Reeb "
-          "preview (band adjacency)\0Contour tree (PL)\0"))
+           "preview (band adjacency)\0Contour tree (PL)\0Contour tree (trilinear, full CT)\0"))
     request();
-  ImGui::BeginDisabled(mode_ == 1 || mode_ == 2 || mode_ == 4);
+  ImGui::BeginDisabled(mode_ == 1 || mode_ == 2 || mode_ == 4 || mode_ == 5);
   ImGui::SameLine();
   ImGui::SetNextItemWidth(100);
   ImGui::SliderInt("Bands", &intervals_, 4, 64);
@@ -130,15 +135,24 @@ bool MedicalView::frame(int fw, int fh) {
   if (ImGui::Button("Recompute"))
     request();
   ImGui::EndDisabled();
-  if (busy)
+  if (busy) {
     ImGui::TextUnformatted("Computing on a worker thread...");
+    if (mode_ == 5 && buildState_) {
+      const char *stages[]{"Cells", "Exact ordering", "Join sweep", "Split sweep", "Combination", "Ownership", "Measures"};
+      const auto done = buildState_->completed.load(), total = buildState_->total.load();
+      ImGui::SameLine();
+      ImGui::Text("%s: %zu / %zu", stages[unsigned(buildState_->stage.load())], done, total);
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Cancel")) buildState_->cancel = true;
+    }
+  }
   else if (!error_.empty()) {
     ImGui::TextWrapped("%s", error_.c_str());
     if (ImGui::Button("Retry"))
       request();
   } else if (loaded_) {
-    ImGui::Text("%u organ voxels | %zu nodes | %zu edges | %d cycles | %.0f ms",
-                organ_.count, graph_.nodes.size(), graph_.edges.size(),
+    ImGui::Text("%u %s voxels | %zu nodes | %zu edges | %d cycles | %.0f ms",
+                organ_.count, trilinear_ ? "native" : "organ", graph_.nodes.size(), graph_.edges.size(),
                 graphCycles_, computeMs_);
     ImGui::TextDisabled("Viewer %.0f FPS | %.1f ms/frame", io.Framerate,
                         1000.f / std::max(1.f, io.Framerate));
@@ -173,7 +187,7 @@ bool MedicalView::frame(int fw, int fh) {
     return ImGui::GetTime() < volumeInteractionUntil_
                ? renderSettings_.forInteraction() : renderSettings_;
   };
-  volumeRenderer_.topologyEnabled(branches_ && topologyRendering_);
+  volumeRenderer_.topologyEnabled(segmentation_ && topologyRendering_);
   if (!io.WantCaptureMouse) {
     if (inside(volumePos, volumeSize)) {
       if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
@@ -187,7 +201,7 @@ bool MedicalView::frame(int fw, int fh) {
     if (inside(slicePos, sliceSize))
       slice_ = std::clamp(slice_ + static_cast<int>(io.MouseWheel), 0,
                           organ_.dimensions.z - 1);
-    if (branches_ && topologyRendering_ &&
+    if (segmentation_ && topologyRendering_ &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
       const bool inSlice = inside(slicePos, sliceSize);
       if (inSlice || inside(volumePos, volumeSize)) {
@@ -306,8 +320,8 @@ bool MedicalView::frame(int fw, int fh) {
   const float bandWidth = range / intervals_ * 0.15f;
   volumeRenderer_.draw(
       vp(volumePos, volumeSize), camera_,
-      branches_ && topologyRendering_ ? topologyCenter_ : center_,
-      branches_ && topologyRendering_ ? topologyWidth_ : width_, opacity_,
+      segmentation_ && topologyRendering_ ? topologyCenter_ : center_,
+      segmentation_ && topologyRendering_ ? topologyWidth_ : width_, opacity_,
       threshold, bandWidth, band_, -1, false, displaySettings());
   volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, center_, width_,
                        opacity_, threshold, bandWidth, band_, slice_);

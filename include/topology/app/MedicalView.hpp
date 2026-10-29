@@ -1,6 +1,8 @@
 #pragma once
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/medical/VolumeTopology.hpp"
+#include "topology/medical/TrilinearContinuousMeasures.hpp"
+#include <atomic>
 #include <future>
 #include <memory>
 
@@ -9,6 +11,7 @@ class MedicalView {
 public:
   MedicalView(std::string directory, int organ, int field, int mode,
               int selected);
+  ~MedicalView();
   bool frame(int framebufferWidth, int framebufferHeight);
   bool ready() const { return loaded_ && !pending_.valid(); }
   const std::string &error() const { return error_; }
@@ -20,6 +23,9 @@ private:
     Graph graph;
     std::shared_ptr<ContourSegmentation> segmentation;
     std::shared_ptr<ContourBranches> branches;
+    std::shared_ptr<TrilinearContourTree> trilinear;
+    std::shared_ptr<TrilinearExploration> exploration;
+    std::shared_ptr<TrilinearContinuousMeasures> continuous;
     std::string error;
   };
   void request();
@@ -32,14 +38,26 @@ private:
   void select(int node);
   void selectBranch(int branch);
   void branchEditor();
+  void trilinearBranchEditor();
   void anatomicalAppearance();
   std::string directory_, error_;
   std::shared_ptr<const MedicalVolume> source_;
   std::future<Result> pending_;
+  struct BuildState {
+    std::atomic<bool> cancel{false};
+    std::atomic<TrilinearBuildStage> stage{TrilinearBuildStage::Cells};
+    std::atomic<std::size_t> completed{0}, total{0};
+  };
+  std::shared_ptr<BuildState> buildState_;
   OrganVolume organ_;
   Graph graph_, visible_;
   std::shared_ptr<ContourSegmentation> segmentation_;
   std::shared_ptr<ContourBranches> branches_;
+  std::shared_ptr<TrilinearContourTree> trilinear_;
+  std::shared_ptr<TrilinearExploration> exploration_;
+  std::shared_ptr<TrilinearContinuousMeasures> continuous_;
+  int trilinearCriterion_ = 0;
+  float trilinearThreshold_ = 0;
   std::unique_ptr<BranchTransfer> branchTransfer_;
   std::vector<unsigned> visibleNodes_, visibleBranches_;
   int selectedBranch_ = -1;

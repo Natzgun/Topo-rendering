@@ -31,6 +31,12 @@ The second command preserves unresolved branches rather than hiding them.
 This is a CPU correctness reference, **not a new viewer mode or a scalable full-CT
 preprocessor**. See [delivery boundaries](docs/weber-trilinear-model.md).
 
+The separate event-driven implementation is available as
+`./build-core/trilinear_production --ct-dir ct-org` and in the viewer with
+`--ct --medical-mode trilinear`. See [construction and branch UI](docs/trilinear-production-tree.md)
+for exact lookup, memory limits, cancellation and the pending full-CT acceptance gate.
+Local TF editing is available; applying those TFs to trilinear rays remains stage 5.
+
 ## Teaching surfaces
 
 The scalar field is `f(x,y,z) = y`, independent of the camera.

@@ -12,6 +12,7 @@ namespace topology {
 void MedicalView::request() {
   if (pending_.valid())
     return;
+  if (mode_ == 5) field_ = 0;
   error_.clear();
   loaded_ = false;
   selected_ = -1;
@@ -20,15 +21,42 @@ void MedicalView::request() {
   const int label = label_, field = field_, mode = mode_,
             intervals = intervals_;
   const float overlap = overlap_;
+  buildState_ = std::make_shared<BuildState>();
+  const auto state = buildState_;
   pending_ = std::async(std::launch::async, [=] {
     Result result;
     result.source =
         source ? source
                : std::make_shared<MedicalVolume>(loadMedicalVolume(directory));
     const auto start = std::chrono::steady_clock::now();
-    result.organ =
-        cropOrgan(*result.source, label, static_cast<ScalarField>(field));
-    if (mode == 0)
+    if (mode == 5) {
+      TrilinearBuildOptions options;
+      options.cancelled = [state] { return state->cancel.load(); };
+      options.progress = [state](auto p) {
+        state->completed = p.completed; state->total = p.total; state->stage = p.stage;
+      };
+      result.trilinear = std::make_shared<TrilinearContourTree>(trilinearProductionTree(*result.source, options));
+      result.exploration = std::make_shared<TrilinearExploration>(*result.trilinear, *result.source,
+          result.source->density.size(), options);
+      result.continuous = std::make_shared<TrilinearContinuousMeasures>(
+          trilinearContinuousMeasures(*result.trilinear, *result.exploration, *result.source));
+      result.branches = std::shared_ptr<ContourBranches>(result.exploration, &result.exploration->hierarchy);
+      result.graph = trilinearOrderingGraph(*result.trilinear);
+      for (unsigned i = 0; i < result.graph.nodes.size(); ++i) {
+        const auto &v = result.trilinear->nodes[i].value;
+        result.graph.nodes[i].position.y = float(v.a.convert_to<long double>() +
+            v.b.convert_to<long double>()*std::sqrt(v.d.convert_to<long double>()));
+      }
+      result.organ.dimensions = result.source->dimensions;
+      result.organ.voxelToPatient = result.source->voxelToPatient;
+      result.organ.density = result.source->density;
+      result.organ.mask.assign(result.source->density.size(), 1);
+      result.organ.count = result.source->density.size();
+      const auto range = std::minmax_element(result.organ.density.begin(), result.organ.density.end());
+      result.organ.minimum = *range.first; result.organ.maximum = *range.second;
+    } else result.organ = cropOrgan(*result.source, label, static_cast<ScalarField>(field));
+    if (mode == 5) { /* Full-domain trilinear analysis above; never crop by labels. */ }
+    else if (mode == 0)
       result.graph = volumeMapper(result.organ, intervals, overlap);
     else if (mode == 1 || mode == 2)
       result.graph = volumeMergeTree(result.organ, mode == 2);
@@ -58,7 +86,7 @@ void MedicalView::request() {
     for (auto &edge : result.graph.edges)
       edge.path = {result.graph.nodes[edge.from].position,
                    result.graph.nodes[edge.to].position};
-    std::cout << "CT " << organName(label) << " / "
+    std::cout << "CT " << (mode == 5 ? "full native domain" : organName(label)) << " / "
               << (field == 0 ? "HU" : "superior mm") << " / mode " << mode
               << ": " << result.organ.count << " voxels, "
               << result.graph.nodes.size() << " nodes, "
@@ -87,6 +115,9 @@ void MedicalView::receiveResult() {
     graph_ = std::move(result.graph);
     segmentation_ = std::move(result.segmentation);
     branches_ = std::move(result.branches);
+    trilinear_ = std::move(result.trilinear);
+    exploration_ = std::move(result.exploration);
+    continuous_ = std::move(result.continuous);
     branchTransfer_.reset();
     selectedBranch_ = -1;
     graphView_ = {};
@@ -113,9 +144,14 @@ void MedicalView::receiveResult() {
       }
       branchTransfer_->representative =
           branches_->representatives(persistence_);
-      volumeRenderer_.topology(*segmentation_, *branches_);
-      volumeRenderer_.branchTransfer(*segmentation_, *branches_,
-                                     *branchTransfer_);
+      if (segmentation_) {
+        volumeRenderer_.topology(*segmentation_, *branches_);
+        volumeRenderer_.branchTransfer(*segmentation_, *branches_, *branchTransfer_);
+      }
+      if (trilinear_) {
+        trilinearCriterion_ = 0; trilinearThreshold_ = persistence_;
+        showBranches_ = true;
+      }
       topologyCenter_ =
           field_ == 0 ? center_ : (organ_.maximum + organ_.minimum) * 0.5f;
       topologyWidth_ = field_ == 0

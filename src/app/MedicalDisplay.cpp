@@ -36,7 +36,7 @@ void MedicalView::analysisControls() {
   }
   const float threshold = glm::mix(organ_.minimum, organ_.maximum, sweep_);
   ImGui::Text("f = %.2f %s | %s", threshold, field_ == 0 ? "HU" : "mm",
-              mode_ == 4 ? "tetrahedral PL" : "6-neighbor");
+              mode_ == 5 ? "native trilinear" : mode_ == 4 ? "tetrahedral PL" : "6-neighbor");
   ImGui::SetNextItemWidth(110);
   ImGui::BeginDisabled(bool(branches_));
   if (ImGui::SliderInt("Display min. voxels", &minimumSize_, 0, 512))
@@ -74,7 +74,7 @@ void MedicalView::displayControls(float range) {
                      organ_.maximum);
   ImGui::EndDisabled();
   ImGui::SetNextItemWidth(125);
-  const bool plDisplay = branches_ && topologyRendering_;
+  const bool plDisplay = segmentation_ && topologyRendering_;
   float &displayWidth = plDisplay ? topologyWidth_ : width_;
   float &displayCenter = plDisplay ? topologyCenter_ : center_;
   const bool heightDisplay = plDisplay && field_ == 1;
