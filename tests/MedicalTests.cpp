@@ -149,6 +149,13 @@ void writeFixture(const std::filesystem::path &path, bool labels,
       gzwrite(file, &value, sizeof(value));
     }
   gzclose(file);
+  // Exercise the same parser assertions with either the repository's case 0
+  // or the user's current case 8, without changing their loader selection.
+  if (path.filename() == "volume-0.nii.gz" || path.filename() == "labels-0.nii.gz") {
+    const auto selected = path.filename() == "volume-0.nii.gz" ? "volume-8.nii.gz" : "labels-8.nii.gz";
+    std::filesystem::copy_file(path, path.parent_path() / selected,
+                              std::filesystem::copy_options::overwrite_existing);
+  }
 }
 void niftiTests() {
   auto dir =
