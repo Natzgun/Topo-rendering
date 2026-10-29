@@ -16,4 +16,6 @@ struct TrilinearCellKernel {
 // Native edges and exact face widgets suffice when there is no interior
 // stationary set. Otherwise derive the widget from the exact local quotient.
 TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values);
+// Independent global-band construction retained for differential acceptance.
+TrilinearCellKernel trilinearCellKernelReference(const std::array<float, 8> &values);
 } // namespace topology::detail

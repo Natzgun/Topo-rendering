@@ -1,6 +1,7 @@
 #pragma once
 #include "topology/medical/TrilinearBuild.hpp"
 #include "topology/medical/TrilinearStationaryValues.hpp"
+#include "TrilinearPagedVector.hpp"
 #include <cstdint>
 #include <limits>
 
@@ -10,13 +11,20 @@ namespace topology::detail {
 struct TrilinearImplicitGraph {
   using Id = std::uint32_t;
   static constexpr Id absent = std::numeric_limits<Id>::max();
+  static constexpr Id radicalTag = Id(1) << 31;
   struct Link { Id target, next; };
   const MedicalVolume *source = nullptr;
-  std::vector<TrilinearCriticalValue> events;
-  std::vector<Id> heads;
-  std::vector<Link> links;
+  TrilinearPagedVector<Id> eventRefs;
+  TrilinearPagedVector<boost::multiprecision::cpp_rational, 8> rationals;
+  TrilinearPagedVector<TrilinearCriticalValue, 8> radicals;
+  TrilinearPagedVector<Id> heads;
+  TrilinearPagedVector<Link> links;
   std::size_t nativeCount() const { return source->density.size(); }
   std::size_t size() const { return heads.size(); }
+  std::size_t allocatedBytes() const {
+    return heads.allocatedBytes() + links.allocatedBytes() + eventRefs.allocatedBytes() +
+        rationals.allocatedBytes() + radicals.allocatedBytes();
+  }
   TrilinearCriticalValue value(Id id) const;
   int compare(Id a, Id b) const;
   template <class F> void neighbors(Id id, F visit) const {

@@ -2,6 +2,7 @@
 #include "TrilinearImplicitGraph.hpp"
 #include <algorithm>
 #include <numeric>
+#include <string>
 
 namespace topology {
 namespace {
@@ -64,6 +65,7 @@ std::vector<std::array<Id, 2>> combine(CompactTree join, CompactTree split,
   std::vector<bool> alive(n, true), queued(n);
   // A stack avoids a queue whose stale duplicate entries grow with edge count.
   std::vector<Id> pending;
+  pending.reserve(n); // At most one queued entry per live node; no growth transient.
   const auto enqueue = [&](Id node) {
     if (node != absent && alive[node] && !queued[node]) { pending.push_back(node); queued[node] = true; }
   };
@@ -99,12 +101,17 @@ std::vector<std::array<Id, 2>> combine(CompactTree join, CompactTree split,
 } // namespace
 TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
     const TrilinearBuildOptions &options) {
+  if (source.density.size() > std::min(options.maxSweepBytes, options.maxWorkingBytes)/48)
+    throw std::length_error("Native CT exceeds the trilinear working-container budget");
   auto graph = detail::trilinearImplicitGraph(source, options);
   const auto n = graph.size();
   // Conservative container allowance for sweeps, combination and reduction.
   // Exact event arithmetic and the borrowed CT are accounted separately from it.
-  if (n > options.maxSweepBytes/96)
-    throw std::length_error("Trilinear sweep container budget exceeded");
+  const auto graphBytes = graph.allocatedBytes();
+  if (n > options.maxSweepBytes/48 || graphBytes > options.maxWorkingBytes ||
+      n > (options.maxWorkingBytes - graphBytes)/48)
+    throw std::length_error("Trilinear sweep container budget exceeded: " + std::to_string(n) +
+        " graph nodes, " + std::to_string(graphBytes + 48*n) + " projected live bytes");
   std::vector<Id> order(n);
   std::iota(order.begin(), order.end(), 0);
   options.checkpoint(TrilinearBuildStage::Order, 0, n);
@@ -148,6 +155,7 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
   result.complex.dimensions = source.dimensions;
   std::vector<Id> kept(n, absent);
   std::vector<ContourRegion> regions(n);
+  std::size_t criticalCount = 0;
   for (Id id : order) if (sets.root(id) == id) {
     bool regular = degree[id] == 2;
     if (regular) {
@@ -156,25 +164,46 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
       regular = a*b < 0;
     }
     if (!regular) {
-      kept[id] = result.nodes.size();
-      regions[id] = {ContourRegion::Kind::Node, kept[id]};
-      // Node heights stay exact HU; rank is for combinatorial ordering only.
-      result.nodes.push_back({graph.value(id), result.nodes.size(), id});
+      kept[id] = 0;
+      ++criticalCount;
     }
+  }
+  const std::size_t base = (order.capacity() + sets.parent.capacity() + degree.capacity() +
+      offsets.capacity() + adjacent.capacity() + kept.capacity())*sizeof(Id) +
+      regions.capacity()*sizeof(ContourRegion) + source.density.size()*sizeof(ContourRegion);
+  const std::size_t criticalBytes = sizeof(TrilinearContourComplex::Node) +
+      sizeof(TrilinearContourTree::Arc) + 16*sizeof(Id);
+  const std::size_t required = base + criticalBytes*criticalCount + 2*sizeof(TrilinearRational);
+  if (required > options.maxSweepBytes || required > options.maxWorkingBytes - graphBytes)
+    throw std::length_error("Reduced trilinear tree exceeds the working-container budget: " +
+        std::to_string(criticalCount) + " critical nodes, " + std::to_string(required + graphBytes) + " projected live bytes");
+  if (!criticalCount) throw std::logic_error("Trilinear quotient has no critical node");
+  result.nodes.reserve(criticalCount);
+  result.arcs.reserve(criticalCount - 1);
+  for (Id id : order) if (kept[id] != absent) {
+    kept[id] = result.nodes.size();
+    regions[id] = {ContourRegion::Kind::Node, kept[id]};
+    result.nodes.push_back({graph.value(id), result.nodes.size(), id});
   }
   for (Id id = 0; id < n; ++id) if (kept[id] != absent)
     for (Id j = offsets[id]; j < offsets[id + 1]; ++j) {
       Id previous = id, next = adjacent[j];
-      std::vector<Id> interior;
       while (kept[next] == absent) {
-        interior.push_back(next);
         const Id a = adjacent[offsets[next]], b = adjacent[offsets[next] + 1];
         const Id following = a == previous ? b : a;
         previous = next; next = following;
       }
       if (id > next) continue;
       const ContourRegion region{ContourRegion::Kind::Arc, unsigned(result.arcs.size())};
-      for (Id node : interior) regions[node] = region;
+      // A second linear walk assigns regular owners without a potentially
+      // multi-gigabyte temporary vector for a long monotone contour chain.
+      Id ownerPrevious = id, owner = adjacent[j];
+      while (kept[owner] == absent) {
+        regions[owner] = region;
+        const Id a = adjacent[offsets[owner]], b = adjacent[offsets[owner] + 1];
+        const Id following = a == ownerPrevious ? b : a;
+        ownerPrevious = owner; owner = following;
+      }
       unsigned a = kept[id], b = kept[next];
       if (graph.compare(id, next) > 0) std::swap(a, b);
       result.arcs.push_back({a, b});
@@ -188,15 +217,12 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
     if (result.vertexRegions[id].kind == ContourRegion::Kind::Outside)
       throw std::logic_error("Native CT vertex lost its contour owner");
   }
-  for (const auto &node : result.nodes) result.complex.heights.push_back(node.value);
-  auto &heights = result.complex.heights;
-  heights.erase(std::unique(heights.begin(), heights.end(), [](const auto &a, const auto &b) {
-    return compareTrilinearCriticalValues(a, b) == 0;
-  }), heights.end());
-  result.complex.cuts.push_back(heights.front().a);
-  for (unsigned i = 1; i < heights.size(); ++i)
-    result.complex.cuts.push_back(trilinearBetweenValues(heights[i - 1], heights[i]));
-  result.complex.cuts.push_back(heights.back().a);
+  // Production nodes already retain the exact sorted critical heights. Keep
+  // only box extrema for measure bounds, not duplicate height/separator arrays.
+  for (unsigned node : {0u, unsigned(result.nodes.size() - 1)})
+    if (result.nodes[node].value.b != 0 && result.nodes[node].value.d != 0)
+      throw std::logic_error("Full-box extrema must be native rational values");
+  result.complex.cuts = {result.nodes.front().value.a, result.nodes.back().value.a};
   const auto critical = result.nodes.size();
   std::vector<Id> heads(critical, absent);
   struct Link { Id neighbor, arc, next; };

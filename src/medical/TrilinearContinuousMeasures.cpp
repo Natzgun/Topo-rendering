@@ -88,9 +88,16 @@ TrilinearContinuousMeasures trilinearContinuousMeasures(const TrilinearContourTr
       values[i] = evaluate(cell, p); mean += values[i]/8;
     }
     const auto range = std::minmax_element(values.begin(), values.end());
-    const auto event = std::upper_bound(tree.complex.heights.begin(), tree.complex.heights.end(),
-        ExactRoot{*range.first, 0, 0}, [](const auto &a, const auto &b) { return compare(a, b) < 0; });
-    const bool crossing = event != tree.complex.heights.end() && compare(*event, {*range.second, 0, 0}) < 0;
+    bool crossing;
+    if (tree.nativeSource) {
+      const auto event = std::upper_bound(tree.nodes.begin(), tree.nodes.end(),
+          ExactRoot{*range.first, 0, 0}, [](const auto &a, const auto &node) { return compare(a, node.value) < 0; });
+      crossing = event != tree.nodes.end() && compare(event->value, {*range.second, 0, 0}) < 0;
+    } else {
+      const auto event = std::upper_bound(tree.complex.heights.begin(), tree.complex.heights.end(),
+          ExactRoot{*range.first, 0, 0}, [](const auto &a, const auto &b) { return compare(a, b) < 0; });
+      crossing = event != tree.complex.heights.end() && compare(*event, {*range.second, 0, 0}) < 0;
+    }
     if (crossing) {
       if (box.depth < limits.maxDepth) {
         const unsigned axis = box.depth % 3;

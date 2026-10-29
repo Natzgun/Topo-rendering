@@ -1,5 +1,6 @@
 #include "topology/medical/TrilinearContourTree.hpp"
 #include "../src/medical/TrilinearExact.hpp"
+#include "../src/medical/TrilinearPagedVector.hpp"
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -15,7 +16,8 @@ void check(const MedicalVolume &source, bool lookup = false) {
   const auto reference = trilinearContourTree(TrilinearField(source));
   require(production.nodes.size() == reference.nodes.size() && production.arcs.size() == reference.arcs.size(),
           "Production and reference reduced contour tree sizes disagree");
-  require(production.complex.vertexNodes.empty() && production.complex.nodes.empty(),
+  require(production.complex.vertexNodes.empty() && production.complex.nodes.empty() &&
+              production.complex.heights.empty() && production.complex.cuts.size() == 2,
           "Production construction materialized reference event bands");
   std::vector<unsigned> aDegree(production.nodes.size()), bDegree(reference.nodes.size());
   for (const auto &arc : production.arcs) { ++aDegree[arc.from]; ++aDegree[arc.to]; }
@@ -70,6 +72,12 @@ void check(const MedicalVolume &source, bool lookup = false) {
 } // namespace
 int main() {
   try {
+    detail::TrilinearPagedVector<unsigned, 4> pages;
+    pages.push_back(0);
+    const auto *firstAddress = &pages[0];
+    for (unsigned i = 1; i < 5000; ++i) pages.push_back(i);
+    require(firstAddress == &pages[0], "Paged graph growth moved an existing payload block");
+    for (unsigned i = 0; i < 5000; ++i) require(pages.at(i) == i, "Paged graph indexing lost an entry");
     for (unsigned code = 0; code < 256; ++code) {
       MedicalVolume source; source.dimensions = {2, 2, 2};
       for (unsigned i = 0; i < 8; ++i) source.density.push_back((code >> i) & 1);
@@ -95,12 +103,66 @@ int main() {
     fractional.voxelToPatient[2][2] = 5;
     fractional.voxelToPatient[1][0] = 1;
     check(fractional, true);
+    MedicalVolume chain; chain.dimensions = {4098, 2, 2};
+    for (int z = 0; z < 2; ++z) for (int y = 0; y < 2; ++y) for (int x = 0; x < 4098; ++x)
+      chain.density.push_back(float(x));
+    TrilinearBuildOptions chainOptions;
+    chainOptions.maxWorkingBytes = chainOptions.maxSweepBytes = 1024*1024;
+    const auto longTree = trilinearProductionTree(chain, chainOptions);
+    require(longTree.nodes.size() == 2 && longTree.arcs.size() == 1 &&
+                trilinearProductionSample(longTree, {2048.5, .5, .5}).region.kind == ContourRegion::Kind::Arc,
+            "Long monotone chains lost ownership or required unbudgeted path scratch");
+    MedicalVolume tiled; tiled.dimensions = {18, 18, 18};
+    unsigned state = 73019;
+    for (unsigned i = 0; i < 18*18*18; ++i) {
+      state = state*1664525u + 1013904223u;
+      tiled.density.push_back((state >> 31) & 1);
+    }
+    TrilinearBuildOptions serialOptions, parallelOptions;
+    serialOptions.kernelThreads = 1;
+    parallelOptions.kernelThreads = 4;
+    TrilinearKernelProfile profile;
+    parallelOptions.kernelProfile = [&](auto p) {
+      require(p.cells >= profile.cells && p.interiorCells >= profile.interiorCells,
+              "Kernel profile counters went backwards");
+      profile = p;
+    };
+    const auto serial = trilinearProductionTree(tiled, serialOptions);
+    const auto parallel = trilinearProductionTree(tiled, parallelOptions);
+    require(profile.cells == 17*17*17 && profile.interiorCells > 0 && profile.kernelWorkerSeconds > 0 &&
+                profile.prepareWallSeconds > 0 && profile.coordinatorWallSeconds >= 0,
+            "Kernel profile lost cells or phase timings");
+    require(serial.nodes.size() == parallel.nodes.size() && serial.arcs.size() == parallel.arcs.size(),
+            "Parallel local kernels changed the reduced tree size");
+    for (unsigned i = 0; i < serial.nodes.size(); ++i)
+      require(compareTrilinearCriticalValues(serial.nodes[i].value, parallel.nodes[i].value) == 0 &&
+                  serial.nodes[i].anchor == parallel.nodes[i].anchor,
+              "Parallel local kernels changed exact critical identities");
+    for (unsigned i = 0; i < serial.arcs.size(); ++i)
+      require(serial.arcs[i].from == parallel.arcs[i].from && serial.arcs[i].to == parallel.arcs[i].to,
+              "Parallel local kernels changed contour incidence");
+    for (unsigned i = 0; i < tiled.density.size(); ++i)
+      require(serial.vertexRegions[i].kind == parallel.vertexRegions[i].kind &&
+                  serial.vertexRegions[i].index == parallel.vertexRegions[i].index,
+              "Parallel local kernels changed native ownership");
+    unsigned checks = 0;
+    parallelOptions.cancelled = [&] { return ++checks > 2; };
+    bool parallelCancelled = false;
+    try { trilinearProductionTree(tiled, parallelOptions); }
+    catch (const TrilinearBuildCancelled &) { parallelCancelled = true; }
+    require(parallelCancelled, "Parallel kernel batch ignored coordinator cancellation");
     TrilinearBuildOptions options;
     options.maxSweepBytes = 1;
     bool refused = false;
     try { trilinearProductionTree(constant, options); }
     catch (const std::length_error &) { refused = true; }
     require(refused, "Sweep budget was ignored");
+    TrilinearBuildOptions workingLimit;
+    workingLimit.maxWorkingBytes = 1;
+    refused = false;
+    try { trilinearProductionTree(constant, workingLimit); }
+    catch (const std::length_error &) { refused = true; }
+    require(refused, "Combined graph/sweep budget was ignored");
     options.maxSweepBytes = 1024*1024;
     bool cancel = false, cancelled = false;
     options.cancelled = [&] { return cancel; };

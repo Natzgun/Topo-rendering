@@ -103,7 +103,80 @@ bool trilinearCellNeedsInterior(const std::array<float, 8> &values) {
         ks*radical(-s*linear[1], -(e + k), n, denominator) < 0) return true;
   return false;
 }
-TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values) {
+namespace {
+struct LocalQuotient {
+  TrilinearContourComplex complex;
+  std::array<int, 6> faces;
+};
+LocalQuotient localQuotient(const std::array<float, 8> &values) {
+  LocalQuotient result;
+  result.faces.fill(-1);
+  auto &complex = result.complex;
+  complex.dimensions = {2, 2, 2};
+  complex.vertexNodes.resize(8);
+  std::array<double, 8> doubles;
+  std::copy(values.begin(), values.end(), doubles.begin());
+  const TrilinearCell cell(doubles);
+  std::array<std::optional<ExactRoot>, 6> faces;
+  for (float value : values) complex.heights.push_back({binary(value), 0, 0});
+  for (int face = 0; face < 6; ++face) {
+    faces[face] = trilinearCellFaceValue(values, face);
+    if (faces[face]) complex.heights.push_back(*faces[face]);
+  }
+  for (const auto &event : trilinearBodyStationaryValues(cell))
+    complex.heights.push_back(event.value);
+  auto &heights = complex.heights;
+  std::sort(heights.begin(), heights.end(), [](const auto &a, const auto &b) { return compare(a, b) < 0; });
+  heights.erase(std::unique(heights.begin(), heights.end(),
+      [](const auto &a, const auto &b) { return compare(a, b) == 0; }), heights.end());
+  complex.cuts.push_back(heights.front().a);
+  for (unsigned i = 1; i < heights.size(); ++i)
+    complex.cuts.push_back(trilinearBetweenValues(heights[i - 1], heights[i]));
+  complex.cuts.push_back(heights.back().a);
+  std::array<unsigned, 12> previous{};
+  for (unsigned batch = 0; batch < heights.size(); ++batch) {
+    const auto band = trilinearBandConnectivity(cell, complex.cuts[batch], complex.cuts[batch + 1]);
+    std::array<unsigned, 12> nodes{};
+    for (unsigned edge = 0; edge < 12; ++edge) if (band.component[edge] == int(edge)) {
+      nodes[edge] = complex.nodes.size();
+      complex.nodes.push_back({heights[batch], batch, edge});
+    }
+    for (unsigned corner = 0; corner < 8; ++corner)
+      if (compare(heights[batch], {binary(values[corner]), 0, 0}) == 0)
+        complex.vertexNodes[corner] = nodes.at(band.component[corner >> 1]);
+    for (int face = 0; face < 6; ++face) if (faces[face] && compare(heights[batch], *faces[face]) == 0) {
+      const int axis = face / 2, along = (axis + 1) % 3;
+      // First edge along the face's u direction, in local 12-edge ordering.
+      const unsigned corner = (face % 2) << axis;
+      const unsigned edge = 4*along + ((corner >> ((along + 1) % 3)) & 1) +
+          2*((corner >> ((along + 2) % 3)) & 1);
+      result.faces[face] = nodes.at(band.component[edge]);
+    }
+    if (batch) {
+      std::vector<std::array<unsigned, 2>> incidence;
+      for (unsigned edge = 0; edge < 12; ++edge) {
+        const unsigned axis = edge / 4, u = (axis + 1) % 3, v = (axis + 2) % 3;
+        const unsigned corner = ((edge % 4) & 1) << u | ((edge % 4) >> 1) << v;
+        const auto a = binary(values[corner]), b = binary(values[corner | (1 << axis)]);
+        if (complex.cuts[batch] < std::min(a, b) || complex.cuts[batch] > std::max(a, b)) continue;
+        incidence.push_back({previous[edge], nodes.at(band.component[edge])});
+      }
+      std::sort(incidence.begin(), incidence.end());
+      incidence.erase(std::unique(incidence.begin(), incidence.end()), incidence.end());
+      // Every level component has a cube-edge anchor. Two distinct components
+      // cannot share a band pair: that would be parallel edges in the Reeb graph
+      // of a contractible cube. Thus edge anchors suffice without a second exact
+      // level decomposition between every adjacent pair of bands.
+      for (const auto &pair : incidence) complex.arcs.push_back({pair[0], pair[1], batch, 0});
+    }
+    for (unsigned edge = 0; edge < 12; ++edge) if (band.component[edge] >= 0)
+      previous[edge] = nodes[band.component[edge]];
+  }
+  if (complex.nodes.empty() || complex.arcs.size() + 1 != complex.nodes.size())
+    throw std::logic_error("Direct local quotient is not a tree");
+  return result;
+}
+TrilinearCellKernel compileKernel(const std::array<float, 8> &values, bool reference) {
   TrilinearCellKernel result; result.faces.fill(-1);
   if (!trilinearCellNeedsInterior(values)) {
     for (unsigned i = 0; i < 8; ++i) {
@@ -119,15 +192,17 @@ TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values) {
   }
   MedicalVolume local; local.dimensions = {2, 2, 2}; local.density.assign(values.begin(), values.end());
   const TrilinearField field(local);
-  const auto complex = trilinearContourComplex(field);
+  auto direct = reference ? LocalQuotient{} : localQuotient(values);
+  const auto complex = reference ? trilinearContourComplex(field) : std::move(direct.complex);
   std::vector<std::vector<unsigned>> adjacent(complex.nodes.size());
   for (const auto &arc : complex.arcs) {
     adjacent[arc.from].push_back(arc.to); adjacent[arc.to].push_back(arc.from);
   }
   std::vector<bool> portal(complex.nodes.size());
   for (unsigned node : complex.vertexNodes) portal[node] = true;
-  std::array<int, 6> faceNodes; faceNodes.fill(-1);
-  for (int face = 0; face < 6; ++face) if (const auto value = trilinearCellFaceValue(values, face)) {
+  std::array<int, 6> faceNodes = direct.faces;
+  if (reference) faceNodes.fill(-1);
+  for (int face = 0; reference && face < 6; ++face) if (const auto value = trilinearCellFaceValue(values, face)) {
     const auto it = std::find_if(complex.heights.begin(), complex.heights.end(), [&](const auto &h) { return compare(h, *value) == 0; });
     const auto batch = std::size_t(it - complex.heights.begin());
     const auto band = trilinearBandComponents(field, complex.cuts[batch], complex.cuts[batch + 1]);
@@ -140,6 +215,7 @@ TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values) {
       }
     if (faceNodes[face] < 0) throw std::logic_error("Shared-face portal lost in local quotient");
   }
+  for (int node : faceNodes) if (node >= 0) portal[node] = true;
   std::vector<int> ids(complex.nodes.size(), -1);
   for (unsigned u = 0; u < ids.size(); ++u) {
     bool regular = adjacent[u].size() == 2;
@@ -157,5 +233,12 @@ TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values) {
     if (u < next) result.edges.push_back({unsigned(ids[u]), unsigned(ids[next])});
   }
   return result;
+}
+} // namespace
+TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values) {
+  return compileKernel(values, false);
+}
+TrilinearCellKernel trilinearCellKernelReference(const std::array<float, 8> &values) {
+  return compileKernel(values, true);
 }
 } // namespace topology::detail

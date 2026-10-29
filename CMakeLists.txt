@@ -40,7 +40,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearProductionSample.cpp
     src/medical/TrilinearNativeMeasures.cpp
     src/graphics/VolumeLighting.cpp)
-target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
+target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
 target_include_directories(topology_core PUBLIC ${BOOST_MULTIPRECISION_INCLUDE_DIR})
 target_compile_options(topology_core PRIVATE -Wall -Wextra -Wpedantic)

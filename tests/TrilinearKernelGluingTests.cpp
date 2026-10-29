@@ -64,7 +64,7 @@ void check(const MedicalVolume &source) {
   const Assembly assembly(source);
   const auto implicit = trilinearImplicitGraph(source);
   std::vector<ExactRoot> heights = assembly.values;
-  heights.insert(heights.end(), implicit.events.begin(), implicit.events.end());
+  for (std::size_t i = implicit.nativeCount(); i < implicit.size(); ++i) heights.push_back(implicit.value(i));
   std::sort(heights.begin(), heights.end(), [](const auto &a, const auto &b) { return compare(a, b) < 0; });
   heights.erase(std::unique(heights.begin(), heights.end(), [](const auto &a, const auto &b) {
     return compare(a, b) == 0;
