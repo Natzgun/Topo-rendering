@@ -1,5 +1,6 @@
 #include "topology/medical/TrilinearExploration.hpp"
 #include "TrilinearExact.hpp"
+#include "TrilinearNativeMeasures.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -47,20 +48,25 @@ long double score(const TrilinearBranchMeasures &m, TrilinearBranchCriterion cri
 Graph trilinearOrderingGraph(const TrilinearContourTree &tree) {
   Graph graph;
   for (const auto &node : tree.nodes) {
-    if (node.batch > 16777216)
-      throw std::length_error("Branch ordering rank exceeds exact float integer range");
     GraphNode n; n.position.y = node.batch; graph.nodes.push_back(n);
   }
   for (const auto &arc : tree.arcs) graph.edges.push_back({arc.from, arc.to, {}});
   return graph;
 }
 TrilinearExploration::TrilinearExploration(const TrilinearContourTree &tree,
-    const MedicalVolume &source, std::size_t maxAncestorAccumulations)
+    const MedicalVolume &source, std::size_t maxAncestorAccumulations,
+    const TrilinearBuildOptions &options)
     : hierarchy(trilinearOrderingGraph(tree), [&](unsigned a, unsigned b) {
         return distance(tree.nodes[a].value, tree.nodes[b].value);
+      }, [&](unsigned a, unsigned b) {
+        return compareTrilinearCriticalValues(tree.nodes[a].value, tree.nodes[b].value) < 0;
+      }, [&] {
+        options.checkpoint(TrilinearBuildStage::Measures, 0, 2*source.density.size());
       }) {
   if (source.dimensions != tree.complex.dimensions || source.density.size() != tree.vertexRegions.size())
     throw std::invalid_argument("Branch measures require the original tree source grid");
+  if (tree.nativeSource && tree.nativeSource != &source)
+    throw std::invalid_argument("Production branch measures require the unchanged borrowed source");
   for (int c = 0; c < 4; ++c)
     for (int r = 0; r < 4; ++r)
       if (!std::isfinite(source.voxelToPatient[c][r]))
@@ -76,6 +82,17 @@ TrilinearExploration::TrilinearExploration(const TrilinearContourTree &tree,
   for (unsigned b = 0; b < measures.size(); ++b) {
     const auto &branch = hierarchy.branches[b];
     measures[b].persistenceHu = distance(tree.nodes[branch.extremum].value, tree.nodes[branch.saddle].value);
+  }
+  if (tree.nativeSource) {
+    std::vector<long double> attachments(measures.size());
+    for (unsigned b = 0; b < attachments.size(); ++b) {
+      const auto &value = tree.nodes[hierarchy.branches[b].saddle].value;
+      const int sign = detail::compare(value, {0, 0, 0});
+      attachments[b] = sign*distance(value, {0, 0, 0});
+    }
+    detail::trilinearNativeMeasures(tree, source, hierarchy, measures, nativeBranch,
+        attachments, voxel, maxAncestorAccumulations, options);
+    return;
   }
   std::size_t visits = 0;
   for (std::size_t i = 0; i < source.density.size(); ++i) {

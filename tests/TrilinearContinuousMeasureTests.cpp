@@ -13,6 +13,17 @@ int main() {
     const auto tree = trilinearContourTree(TrilinearField(peaks));
     const TrilinearExploration exploration(tree, peaks);
     const auto exact = trilinearContinuousMeasures(tree, exploration, peaks);
+    const auto production = trilinearProductionTree(peaks);
+    const TrilinearExploration productionExploration(production, peaks);
+    const auto productionContinuous = trilinearContinuousMeasures(production, productionExploration, peaks);
+    unsigned productionChild = 0;
+    while (productionExploration.hierarchy.branches[productionChild].parent < 0) ++productionChild;
+    require(productionContinuous.converged && productionContinuous.unresolvedVolumeMm3 == 0 &&
+                productionContinuous.branches[productionChild].ownVolume.lower == 8 &&
+                productionContinuous.branches[productionChild].ownVolume.upper == 8 &&
+                compareTrilinearCriticalValues(productionContinuous.branches[productionChild].ownHypervolume.lower,
+                                               {1, 0, 0}) == 0,
+            "Production Algorithm 1 ownership changed continuous geometric measures");
     unsigned child = 0;
     while (exploration.hierarchy.branches[child].parent < 0) ++child;
     const unsigned root = exploration.parentOrSelf(child);

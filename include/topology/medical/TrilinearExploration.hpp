@@ -9,8 +9,8 @@ struct TrilinearBranchMeasures {
   long double ownVolumeMm3 = 0, subtreeVolumeMm3 = 0;
   long double ownHypervolumeHuMm3 = 0, subtreeHypervolumeHuMm3 = 0;
 };
-// Graph heights are exact-order ranks ONLY for combinatorial pruning/display
-// connectivity. They are not HU and must not be used as TF input/axis labels.
+// Graph heights are display ranks, not HU or topology predicates. Branch pruning
+// uses a separate exact node-value comparator, including above 2^24 events.
 Graph trilinearOrderingGraph(const TrilinearContourTree &tree);
 struct TrilinearExploration {
   ContourBranches hierarchy;
@@ -19,8 +19,11 @@ struct TrilinearExploration {
   long double domainVolumeMm3 = 0;
   // Volumes use clipped native dual-cell support, not exact continuous branch
   // geometry. Hypervolume is sum(weight*abs(HU-branchAttachmentHU)).
+  // The work budget counts ancestor visits in the reference path and native
+  // samples in the production O(N log B) subtree-aggregation path.
   TrilinearExploration(const TrilinearContourTree &tree, const MedicalVolume &source,
-      std::size_t maxAncestorAccumulations = 1000000);
+      std::size_t maxAncestorAccumulations = 1000000,
+      const TrilinearBuildOptions &options = {});
   std::vector<unsigned> representatives(TrilinearBranchCriterion criterion,
                                         long double threshold) const;
   unsigned parentOrSelf(unsigned branch) const;

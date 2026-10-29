@@ -20,6 +20,10 @@ struct ContourBranches {
   // Separate scalar persistence from graph ordering (e.g. exact-height ranks).
   ContourBranches(const Graph &graph,
       const std::function<long double(unsigned, unsigned)> &persistenceBetween);
+  ContourBranches(const Graph &graph,
+      const std::function<long double(unsigned, unsigned)> &persistenceBetween,
+      const std::function<bool(unsigned, unsigned)> &less,
+      const std::function<void()> &checkpoint = {});
   unsigned owner(ContourRegion region) const;
   unsigned locate(unsigned low, unsigned high, float value,
                   const Graph &graph) const;

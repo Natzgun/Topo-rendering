@@ -2,8 +2,8 @@
 
 `TrilinearExploration` decomposes the reference contour tree into persistence-
 ordered branches with parent/child relations and native sample ownership.
-The existing branch pruner receives exact-order node ranks and a separate HU
-persistence callback: rank distances are never mistaken for HU persistence.
+The existing branch pruner receives separate exact node-order and HU-persistence
+callbacks: rounded display ranks never decide ordering or HU persistence.
 The original PL constructor retains its behavior.
 
 ## Defined measures
@@ -31,6 +31,12 @@ Persistence/reporting metrics use long-double approximations refined by exact
 rational comparisons; they never decide scalar-field connectivity or modify HU.
 
 ## Exploration without scalar simplification
+
+Production support aggregation uses HU-ordered Euler-subtree/Fenwick sums instead
+of walking all ancestors for every sample. Integral native HU use exact counting
+order, not quantization. Fractional HU remain unchanged. The production work budget
+counts native samples; the reference budget counts ancestor accumulations.
+Hierarchy construction and aggregation support cancellation callbacks.
 
 `representatives(criterion,threshold)` supports HU persistence, subtree support
 volume or support hypervolume. Roots always survive; hiding a parent hides its

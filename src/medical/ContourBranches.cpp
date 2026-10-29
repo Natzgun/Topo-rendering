@@ -14,8 +14,16 @@ ContourBranches::ContourBranches(const Graph &g)
       }) {}
 ContourBranches::ContourBranches(const Graph &g,
     const std::function<long double(unsigned, unsigned)> &persistenceBetween)
+    : ContourBranches(g, persistenceBetween, [&](unsigned a, unsigned b) {
+        return g.nodes[a].position.y < g.nodes[b].position.y;
+      }) {}
+ContourBranches::ContourBranches(const Graph &g,
+    const std::function<long double(unsigned, unsigned)> &persistenceBetween,
+    const std::function<bool(unsigned, unsigned)> &less,
+    const std::function<void()> &checkpoint)
     : arcBranch(g.edges.size(), std::numeric_limits<unsigned>::max()),
       nodeBranch(g.nodes.size(), std::numeric_limits<unsigned>::max()) {
+  if (checkpoint) checkpoint();
   if (g.cycleRank() != 0)
     throw std::invalid_argument("Branch decomposition requires a forest");
   struct Edge {
@@ -25,11 +33,11 @@ ContourBranches::ContourBranches(const Graph &g,
   std::vector<Edge> edges;
   std::vector<std::set<unsigned>> adjacent(g.nodes.size());
   std::vector<std::vector<unsigned>> waiting(g.nodes.size());
-  const auto value = [&](unsigned n) { return g.nodes[n].position.y; };
   const auto other = [&](unsigned e, unsigned n) {
     return edges[e].a == n ? edges[e].b : edges[e].a;
   };
   for (unsigned i = 0; i < g.edges.size(); ++i) {
+    if (!(i % 4096) && checkpoint) checkpoint();
     const auto &e = g.edges[i];
     edges.push_back({e.from, e.to, {i}, {}, {}});
     adjacent[e.from].insert(i);
@@ -54,8 +62,7 @@ ContourBranches::ContourBranches(const Graph &g,
     auto it = adjacent[saddle].begin();
     const unsigned x = *it++, y = *it;
     const unsigned a = other(x, saddle), b = other(y, saddle);
-    if (std::min(value(a), value(b)) >= value(saddle) ||
-        value(saddle) >= std::max(value(a), value(b)))
+    if (!((less(a, saddle) && less(saddle, b)) || (less(b, saddle) && less(saddle, a))))
       return;
     Edge joined{a, b, {}, {saddle}, std::move(waiting[saddle])};
     const auto merge = [](auto &target, auto &source) {
@@ -89,7 +96,9 @@ ContourBranches::ContourBranches(const Graph &g,
   }
   for (unsigned n = 0; n < g.nodes.size(); ++n)
     collapse(n);
+  std::size_t steps = 0;
   while (!queue.empty()) {
+    if (!(steps++ % 4096) && checkpoint) checkpoint();
     const auto [priority, leaf, id] = queue.top();
     queue.pop();
     if (adjacent[leaf].size() != 1 || *adjacent[leaf].begin() != id)
@@ -99,14 +108,14 @@ ContourBranches::ContourBranches(const Graph &g,
     const bool root = adjacent[saddle].size() == 1;
     unsigned below = 0, above = 0;
     for (unsigned e : adjacent[saddle]) {
-      below += value(other(e, saddle)) < value(saddle);
-      above += value(other(e, saddle)) > value(saddle);
+      below += less(other(e, saddle), saddle);
+      above += less(saddle, other(e, saddle));
     }
     // A cancellation must leave a monotone continuation through the saddle.
     // In particular, never prune the unique descending arm of a split saddle.
     if (!root && below && above &&
-        ((value(leaf) < value(saddle) && below == 1) ||
-         (value(leaf) > value(saddle) && above == 1)))
+        ((less(leaf, saddle) && below == 1) ||
+         (less(saddle, leaf) && above == 1)))
       continue;
     branches.push_back({-1, 0, leaf, saddle, static_cast<float>(priority), std::move(edge.arcs)});
     nodeBranch[leaf] = branch;

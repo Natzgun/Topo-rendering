@@ -42,7 +42,9 @@ TrilinearContinuousMeasures trilinearContinuousMeasures(const TrilinearContourTr
   if (source.voxelToPatient[0][3] != 0 || source.voxelToPatient[1][3] != 0 ||
       source.voxelToPatient[2][3] != 0 || source.voxelToPatient[3][3] != 1)
     throw std::invalid_argument("Patient transform must be affine, not projective");
-  for (std::size_t i = 0; i < source.density.size(); ++i)
+  if (tree.nativeSource && tree.nativeSource != &source)
+    throw std::invalid_argument("Continuous measures require the unchanged borrowed source");
+  for (std::size_t i = 0; !tree.nativeSource && i < source.density.size(); ++i)
     if (compare({binary(source.density[i]), 0, 0}, tree.complex.nodes[tree.complex.vertexNodes[i]].value) != 0)
       throw std::invalid_argument("Native HU changed after tree construction");
   Rational m[3][3];
@@ -63,13 +65,18 @@ TrilinearContinuousMeasures trilinearContinuousMeasures(const TrilinearContourTr
     result.branches[b].subtreeHypervolume.lower.d = attachment.d;
   }
   std::vector<Box> pending;
-  for (int z = 0; z < dims.z - 1; ++z)
-    for (int y = 0; y < dims.y - 1; ++y)
-      for (int x = 0; x < dims.x - 1; ++x)
-        pending.push_back({{x, y, z}, {0, 0, 0}, {1, 1, 1}, 0});
+  const auto cellDims = dims - 1;
+  const std::size_t cellCount = std::size_t(cellDims.x)*cellDims.y*cellDims.z;
+  std::size_t nextCell = cellCount;
   std::size_t updates = 0;
-  while (!pending.empty() && result.visitedBoxes < limits.maxBoxes &&
+  while ((!pending.empty() || nextCell) && result.visitedBoxes < limits.maxBoxes &&
          result.unresolvedVolumeMm3 > limits.targetUnresolvedMm3) {
+    if (pending.empty()) {
+      const auto id = --nextCell; // Preserve the previous reference traversal order.
+      const glm::ivec3 cell(id % cellDims.x, (id / cellDims.x) % cellDims.y,
+                           id / (std::size_t(cellDims.x)*cellDims.y));
+      pending.push_back({cell, {0, 0, 0}, {1, 1, 1}, 0});
+    }
     const Box box = pending.back(); pending.pop_back(); ++result.visitedBoxes;
     const auto cell = field.cell(box.cell);
     std::array<Rational, 8> values;
