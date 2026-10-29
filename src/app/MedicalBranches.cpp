@@ -8,6 +8,7 @@ void MedicalView::selectBranch(int branch) {
   selectedBranch_ = branch;
   selected_ = -1;
   if (trilinear_) {
+    volumeRenderer_.selectBranch(branch);
     if (branch >= 0) {
       const auto extremum = branches_->branches.at(branch).extremum;
       for (unsigned i = 0; i < visibleNodes_.size(); ++i)
@@ -17,7 +18,7 @@ void MedicalView::selectBranch(int branch) {
         slice_ = anchor / (std::size_t(organ_.dimensions.x)*organ_.dimensions.y);
     }
     playing_ = false;
-    return; // Trilinear ray classification and linked rendering belong to stage 5.
+    return; // Native branch highlighting uses GPU ownership, not a voxel mask.
   }
   volumeRenderer_.select(organ_, nullptr);
   volumeRenderer_.selectBranch(branch);

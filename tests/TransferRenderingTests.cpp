@@ -1,6 +1,7 @@
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/graphics/Window.hpp"
 #include "VolumeAppearanceTests.hpp"
+#include "TrilinearGpuTests.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -488,6 +489,7 @@ int main(int argc, char **argv) {
   topology::tests::boundaryTests(renderer);
   qualityTests(renderer);
   visibilityTests(renderer, argc == 2 ? argv[1] : "");
+  topology::tests::nativeTrilinearGpuTests(renderer);
   // Optional same-data comparison, without graph computation or UI changes.
   if (argc == 3)
     appearanceComparison(renderer, argv[1], argv[2]);

@@ -10,6 +10,7 @@ does not close that gate. GPU trilinear classification remains stage 5.
 ```bash
 ./build-core/trilinear_production
 ./build-core/trilinear_production --ct-dir ct-org
+./build-core/trilinear_production --ct-dir ct-org --kernel-threads 8 --explore
 ./build/topology_lab --ct --ct-dir ct-org --medical-mode trilinear
 ```
 
@@ -17,6 +18,19 @@ The headless default is the two-peak example. Real-data commands use the current
 loader without organ cropping or resampling. SIGINT cancels headless construction;
 the viewer shows worker progress and a Cancel button. The existing PL mode stays
 independent.
+`--explore` also constructs the branch hierarchy, native support measures and
+bounded continuous measures while retaining the same completed tree in memory.
+
+Independent interior kernels are compiled in bounded batches with at most eight
+workers by default. `--kernel-threads 1` selects serial preprocessing for comparison;
+values 1..64 are supported. All callbacks and global event insertion stay on the
+coordinator thread. Serial and parallel construction must produce identical exact
+nodes, arcs and native owners.
+
+`--profile` reports cumulative filtering/kernel worker-seconds separately from
+batch preparation/coordinator wall-seconds. Worker times sum across threads; they
+are not elapsed-time estimates. Profiling is opt-in to avoid per-cell clock calls
+in normal construction.
 
 ## Construction and lookup
 
@@ -32,8 +46,17 @@ independent.
    ownership. The rectangular full domain must yield a connected tree.
 
 No complete-grid band query is performed for each event height. Interior kernels
-still use an exact one-cell quotient fallback; millions of these can make
-preprocessing expensive. Small-example timings are not full-CT throughput claims.
+now assemble their cube quotient directly from exact local bands and cube-edge
+incidence, without global-grid wrappers or additional separator-level passes.
+The same bands supply face portal ownership. Neighboring cells reuse canonical
+face values, and local-to-global ID scratch is reused across cells.
+
+The former global-reference one-cell constructor remains available as
+`trilinearCellKernelReference`. Differential tests compare critical signatures and
+corner/face portal filtration partitions, including all 6,561 ternary cells.
+This remains an exact band-based method, not a closed-form analytical classifier.
+On one release corpus run its kernel-only time was 1.50 s versus 3.05 s for the
+reference; this is **not** a full-CT throughput claim.
 
 `trilinearProductionSample` evaluates the tensor field and Algorithm 1 endpoint
 decisions exactly at binary64 index positions. Descending/ascending native
@@ -46,11 +69,23 @@ govern branch pruning. Display positions are never TF inputs or topology predica
 
 ## Memory, progress and cancellation
 
-`TrilinearBuildOptions` bounds graph-container and sweep-container allocations and
-provides progress/cancellation callbacks. These bounds exclude the borrowed CT,
+`TrilinearBuildOptions` bounds graph, sweep and combined working-container
+allocations and provides progress/cancellation callbacks. Critical output is
+precounted and reserved once; its storage is checked against the live graph and
+actual scratch capacities before allocation. These bounds exclude the borrowed CT,
 arbitrary-precision heap allocations, display copies and GPU resources: they are
 **not** a whole-process RSS guarantee. Budget refusal is explicit, never a reason
 to silently crop, quantize or reduce resolution.
+Paged adjacency/event storage keeps old payload blocks in place when it grows,
+avoiding temporary multi-gigabyte vector copies. Only small pointer tables move;
+their transient allocation is included in the graph-container check.
+Rational events store only their rational payload, not two unused radical terms.
+Shared widget links are deduplicated. Critical heights are read directly from the
+reduced nodes rather than copied into a second full event schedule.
+Reduction assigns owners along long regular chains with a second walk rather
+than retaining a path-sized temporary vector. The combine work stack is reserved
+once and bounded by its queued-node flags; these traversals do not hide growth
+transients beyond the planned scratch storage.
 
 ## Branch exploration, not field simplification
 
@@ -70,8 +105,10 @@ cell seeding avoids allocating an adaptive box for every native cell. Nonzero
 uncertainty is not shown as a completed integral. Continuous-bound detail criteria
 preserve potentially significant unresolved branches.
 
-The DVR still applies its global TF in this mode. Per-ray branch classification,
-applying local TFs, linked slice/3D picking and CPU/GPU agreement are stage 5.
+The [native GPU path](trilinear-gpu.md) now applies branch TFs during trilinear
+rays and links tree/slice/3D selection. Uncertified GPU samples are explicit rather
+than guessed; CPU query fallbacks remain exact. Full-CT performance and uncertainty
+coverage are still pending acceptance.
 Cancellation tubes and reversible field changes remain additional stage 6.
 Original HU are never modified by these display operations.
 
@@ -88,3 +125,8 @@ Original HU are never modified by these display operations.
 
 Run `ctest --test-dir build --output-on-failure -R 'trilinear|branch|volume_lighting'`.
 The viewer smoke is registered with GPU tests and an available Python interpreter.
+
+The [stage-5 CPU ray reference](trilinear-ray-reference.md) now applies branch TFs
+after exact sample classification. It also resolves uncertain queries from the
+native GPU path. GPU tests cover regular samples, plateaus, boundaries, explicit
+degenerate fallback, local/inherited TFs and physical opacity.

@@ -1,5 +1,6 @@
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/graphics/VolumeLighting.hpp"
+#include "../medical/TrilinearExact.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -22,8 +23,8 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(1, &transferTexture_);
   glGenTextures(1, &coverageTexture_);
   glGenTextures(1, &lightingFieldTexture_);
-  glGenTextures(4, topologyTextures_);
-  glGenBuffers(2, topologyBuffers_);
+  glGenTextures(6, topologyTextures_);
+  glGenBuffers(4, topologyBuffers_);
   transferFunction(TransferFunction{});
 }
 VolumeRenderer::~VolumeRenderer() {
@@ -31,11 +32,12 @@ VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(1, &transferTexture_);
   glDeleteTextures(1, &coverageTexture_);
   glDeleteTextures(1, &lightingFieldTexture_);
-  glDeleteTextures(4, topologyTextures_);
-  glDeleteBuffers(2, topologyBuffers_);
+  glDeleteTextures(6, topologyTextures_);
+  glDeleteBuffers(4, topologyBuffers_);
   glDeleteVertexArrays(1, &vao_);
 }
 void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
+  globalTransfer_ = transfer;
   const auto table = transfer.table();
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_1D, transferTexture_);
@@ -47,6 +49,10 @@ void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
   glActiveTexture(GL_TEXTURE0);
 }
 void VolumeRenderer::upload(const OrganVolume &volume) {
+  trilinearTree_ = nullptr;
+  trilinearExploration_ = nullptr;
+  trilinearTransfer_ = nullptr;
+  nativeUniformMaterial_ = false;
   topologyEnabled_ = false;
   branchCount_ = 0;
   selectedBranch_ = -1;
@@ -155,6 +161,9 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   glDisable(GL_CULL_FACE);
   shader_.use();
   shader_.set("topologyEnabled", topologyEnabled_);
+  shader_.set("trilinearMode", trilinearTree_ != nullptr);
+  shader_.set("nativeUniformMaterial", nativeUniformMaterial_);
+  shader_.set("nativeNodeCount", trilinearTree_ ? int(trilinearTree_->nodes.size()) : 0);
   shader_.set("branchCount", branchCount_);
   shader_.set("selectedBranch", selectedBranch_);
   shader_.set("queryMode", queryMode_);
@@ -215,6 +224,8 @@ void VolumeRenderer::configureRendering(const VolumeRenderSettings &settings) {
 }
 
 void VolumeRenderer::bindTextures() {
+  bindTexture(shader_, "nativeNodes", 10, GL_TEXTURE_BUFFER, topologyTextures_[4]);
+  bindTexture(shader_, "nativeArcs", 11, GL_TEXTURE_BUFFER, topologyTextures_[5]);
   bindTexture(shader_, "densityTexture", 0, GL_TEXTURE_3D, textures_[0]);
   bindTexture(shader_, "maskTexture", 1, GL_TEXTURE_3D, textures_[1]);
   bindTexture(shader_, "scalarTexture", 2, GL_TEXTURE_3D, textures_[2]);
@@ -230,6 +241,9 @@ void VolumeRenderer::bindTextures() {
 
 void VolumeRenderer::topology(const ContourSegmentation &s,
                               const ContourBranches &b) {
+  trilinearTree_ = nullptr;
+  trilinearExploration_ = nullptr;
+  trilinearTransfer_ = nullptr;
   if (s.dimensions != dimensions_ || s.centers.empty())
     throw std::invalid_argument(
         "Retained contour domain does not match volume");
@@ -266,6 +280,10 @@ void VolumeRenderer::topology(const ContourSegmentation &s,
 void VolumeRenderer::branchTransfer(const ContourSegmentation &s,
                                     const ContourBranches &b,
                                     const BranchTransfer &tf) {
+  uploadBranchTransfer(b, tf, [&](unsigned node) { return s.graph.nodes[node].position.y; });
+}
+void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const BranchTransfer &tf,
+    const std::function<float(unsigned)> &height) {
   std::vector<int> rows(b.branches.size(), -1);
   std::vector<glm::vec4> tables;
   for (unsigned i = 0; i < b.branches.size(); ++i)
@@ -280,13 +298,16 @@ void VolumeRenderer::branchTransfer(const ContourSegmentation &s,
   for (unsigned i = 0; i < b.branches.size(); ++i) {
     const auto &branch = b.branches[i];
     records.emplace_back(branch.parent, branch.depth,
-                         s.graph.nodes[branch.saddle].position.y,
+                          height(branch.saddle),
                          tf.representative[i]);
     const int source = tf.source(i, b);
     records.emplace_back(source < 0 ? -1 : rows[source], 0, 0, 0);
   }
   GLint limit = 0;
   glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &limit);
+  nativeUniformMaterial_ = !records.empty();
+  for (std::size_t i = 1; i < b.branches.size(); ++i)
+    nativeUniformMaterial_ &= records[2*i + 1].x == records[1].x;
   for (int i = 0; i < 2; ++i) {
     const auto &data = i == 0 ? records : tables;
     if (data.size() > static_cast<size_t>(limit))
@@ -337,11 +358,24 @@ glm::vec4 VolumeRenderer::query(const Camera &camera, float center, float width,
   queryMode_ = 0;
   return result;
 }
-glm::vec2 VolumeRenderer::classify(glm::vec3 position) {
+glm::vec2 VolumeRenderer::classifyGpu(glm::vec3 position) {
   queryMode_ = 2;
   queryPosition_ = position;
   const auto result = query(Camera{}, 0, 1, 1, -1, {}, {0, 0, 1, 1});
   return {result.x - 1, result.y};
+}
+glm::vec2 VolumeRenderer::classify(glm::vec3 position) {
+  const auto gpu = classifyGpu(position);
+  if (gpu.x != -2 || !trilinearTree_) return gpu;
+  const auto sample = trilinearProductionSample(*trilinearTree_, glm::dvec3(position));
+  return {sample.region.kind == ContourRegion::Kind::Outside ? -1.f :
+      float(trilinearExploration_->hierarchy.owner(sample.region)), sample.value.convert_to<float>()};
+}
+glm::vec4 VolumeRenderer::materialGpu(glm::vec3 position, float center, float width) {
+  queryMode_ = 4;
+  queryPosition_ = position;
+  queryBand_ = false;
+  return query(Camera{}, center, width, 1, -1, {}, {0, 0, 1, 1});
 }
 int VolumeRenderer::pick(glm::vec2 uv, Viewport vp, const Camera &camera,
                          float center, float width, float opacity, int slice,
@@ -356,9 +390,9 @@ int VolumeRenderer::pick(glm::vec2 uv, Viewport vp, const Camera &camera,
   queryBandWidth_ = bandWidth;
   queryBand_ = band;
   vp.x = vp.y = 0;
-  return static_cast<int>(
-             query(camera, center, width, opacity, slice, settings, vp).x) -
-         1;
+  const int result = int(query(camera, center, width, opacity, slice, settings, vp).x) - 1;
+  return result == -2 && trilinearTree_ ?
+      cpuTrilinearPick(pickUv_, vp, camera, center, width, opacity, slice, settings) : result;
 }
 glm::vec4 VolumeRenderer::visibility(glm::vec2 uv, Viewport vp,
                                      const Camera &camera, float center,
@@ -369,7 +403,11 @@ glm::vec4 VolumeRenderer::visibility(glm::vec2 uv, Viewport vp,
     return {-1, 0, 1, 0};
   prepareRayQuery(uv, vp, 3);
   vp.x = vp.y = 0;
-  return query(camera, center, width, opacity, -1, settings, vp);
+  const auto result = query(camera, center, width, opacity, -1, settings, vp);
+  if (result.x != -2 || !trilinearTree_) return result;
+  const auto cpu = cpuTrilinearRay(pickUv_, vp, camera, center, width, opacity, settings);
+  return {float(cpu.firstFocusTransmittance), float(cpu.premultiplied.a),
+      float(cpu.foregroundScale), cpu.firstFocusTransmittance >= 0 ? 1.f : 0.f};
 }
 
 void VolumeRenderer::prepareRayQuery(glm::vec2 uv, Viewport viewport, int mode) {

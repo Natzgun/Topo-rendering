@@ -74,7 +74,7 @@ void MedicalView::displayControls(float range) {
                      organ_.maximum);
   ImGui::EndDisabled();
   ImGui::SetNextItemWidth(125);
-  const bool plDisplay = segmentation_ && topologyRendering_;
+  const bool plDisplay = (segmentation_ || trilinear_) && topologyRendering_;
   float &displayWidth = plDisplay ? topologyWidth_ : width_;
   float &displayCenter = plDisplay ? topologyCenter_ : center_;
   const bool heightDisplay = plDisplay && field_ == 1;

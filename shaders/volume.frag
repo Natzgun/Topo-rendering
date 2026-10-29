@@ -15,6 +15,10 @@ uniform bool topologyEnabled;
 uniform sampler3D centerVertices, cornerVertices;
 uniform samplerBuffer branchRecords, branchTables;
 uniform int branchCount, selectedBranch, queryMode;
+uniform bool trilinearMode;
+uniform bool nativeUniformMaterial;
+uniform int nativeNodeCount;
+uniform samplerBuffer nativeNodes, nativeArcs;
 uniform vec3 queryPosition, pickUv, pickPixel;
 uniform bool revealFocus, shadows;
 uniform float contextOpacity, focusTransmittance, shadowDistanceMm,
@@ -38,7 +42,7 @@ vec3 displayColor(vec3 c) {
 
 // The contour forest and this interpolant share the same twelve tetrahedra.
 // Labels are fetched at vertices, never interpolated or rounded at samples.
-vec2 contourSample(vec3 p, out vec3 gradient) {
+vec2 plContourSample(vec3 p, out vec3 gradient) {
   gradient = vec3(0);
   if (any(lessThan(p, vec3(-0.5))) || any(greaterThan(p, dimensions - 0.5)))
     return vec2(0, -1);
@@ -94,6 +98,111 @@ vec2 contourSample(vec3 p, out vec3 gradient) {
   }
   return vec2(value, l);
 }
+// Outward-rounded binary32 enclosures. A doubtful predicate returns -2 rather
+// than guessing a contour branch. Exact CPU queries can resolve that result.
+float up(float x) {
+  // Widen through the normal range: graphics hardware may flush subnormals.
+  if (abs(x) < 1.17549435e-38) return 1.17549435e-38;
+  uint bits = floatBitsToUint(x);
+  return uintBitsToFloat(x > 0.0 ? bits + 1u : bits - 1u);
+}
+float down(float x) { return -up(-x); }
+vec2 intervalAdd(vec2 a, vec2 b) {
+  if (a == vec2(0)) return b;
+  if (b == vec2(0)) return a;
+  return vec2(down(a.x + b.x), up(a.y + b.y));
+}
+vec2 intervalLerp(vec2 a, vec2 b, float t) {
+  if (t == 0.0 || (a == b && a.x == a.y)) return a;
+  if (t == 1.0) return b;
+  vec2 difference = vec2(down(b.x - a.y), up(b.y - a.x));
+  return intervalAdd(a, vec2(down(difference.x*t), up(difference.y*t)));
+}
+vec2 tensorBounds(float v[8], vec3 q) {
+  vec2 a = intervalLerp(vec2(v[0]), vec2(v[1]), q.x);
+  vec2 b = intervalLerp(vec2(v[2]), vec2(v[3]), q.x);
+  vec2 c = intervalLerp(vec2(v[4]), vec2(v[5]), q.x);
+  vec2 d = intervalLerp(vec2(v[6]), vec2(v[7]), q.x);
+  return intervalLerp(intervalLerp(a, b, q.y), intervalLerp(c, d, q.y), q.z);
+}
+int intervalOrder(vec2 a, vec2 b) {
+  if (a.y < b.x) return -1;
+  if (a.x > b.y) return 1;
+  return a.x == a.y && a == b ? 0 : 2;
+}
+bool independentAxis(float v[8], int axis) {
+  for (int i = 0; i < 8; ++i)
+    if ((i & (1 << axis)) == 0 && v[i] != v[i | (1 << axis)]) return false;
+  return true;
+}
+int nativeCorner(vec3 p) { return int(p.x) + 2*int(p.y) + 4*int(p.z); }
+vec2 nativeContourSample(vec3 p, out vec3 gradient) {
+  gradient = vec3(0);
+  for (int axis = 0; axis < 3; ++axis) {
+    uint bits = floatBitsToUint(p[axis]) & 0x7fffffffu;
+    if (bits != 0u && bits < 0x00800000u) return vec2(0, -2);
+  }
+  if (any(lessThan(p, vec3(0))) || any(greaterThan(p, dimensions - 1.0))) return vec2(0, -1);
+  ivec3 cell = min(ivec3(floor(p)), ivec3(dimensions) - 2);
+  vec3 q = p - vec3(cell);
+  for (int axis = 0; axis < 3; ++axis) {
+    uint bits = floatBitsToUint(q[axis]) & 0x7fffffffu;
+    if (bits != 0u && bits < 0x00800000u) return vec2(0, -2);
+  }
+  float v[8];
+  for (int i = 0; i < 8; ++i)
+    v[i] = texelFetch(densityTexture, cell + ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1), 0).r;
+  float hu = mix(mix(mix(v[0], v[1], q.x), mix(v[2], v[3], q.x), q.y),
+                 mix(mix(v[4], v[5], q.x), mix(v[6], v[7], q.x), q.y), q.z);
+  gradient.x = mix(mix(v[1]-v[0], v[3]-v[2], q.y), mix(v[5]-v[4], v[7]-v[6], q.y), q.z);
+  gradient.y = mix(mix(v[2]-v[0], v[3]-v[1], q.x), mix(v[6]-v[4], v[7]-v[5], q.x), q.z);
+  gradient.z = mix(mix(v[4]-v[0], v[5]-v[1], q.x), mix(v[6]-v[2], v[7]-v[3], q.x), q.y);
+  // No owner is asserted (-3). Identical effective material across all branches
+  // permits compositing without any ownership decision, only when no focus or
+  // query needs an ID. Local/inherited overrides still use their common table.
+  if (nativeUniformMaterial && selectedBranch < 0 && queryMode == 0) return vec2(hu, -3);
+  vec2 value = tensorBounds(v, q);
+  if (q == round(q)) return vec2(hu, texelFetch(centerVertices, cell + ivec3(q), 0).z);
+  bool constant = true;
+  for (int i = 1; i < 8; ++i) constant = constant && v[i] == v[0];
+  if (constant) return vec2(v[0], texelFetch(centerVertices, cell, 0).z);
+  vec3 lower = q, upper = q;
+  lower.x = 0.0; upper.x = 1.0;
+  int order = independentAxis(v, 0) ? 0 : intervalOrder(tensorBounds(v, lower), tensorBounds(v, upper));
+  if (order == 2) return vec2(hu, -2);
+  if (order > 0) { vec3 swap = lower; lower = upper; upper = swap; }
+  for (int axis = 1; axis < 3; ++axis) {
+    vec3 other = lower;
+    lower[axis] = 0.0; other[axis] = 1.0;
+    order = independentAxis(v, axis) ? 0 : intervalOrder(tensorBounds(v, lower), tensorBounds(v, other));
+    if (order == 2) return vec2(hu, -2);
+    if (order > 0) lower = other;
+    other = upper;
+    upper[axis] = 0.0; other[axis] = 1.0;
+    order = independentAxis(v, axis) ? 0 : intervalOrder(tensorBounds(v, upper), tensorBounds(v, other));
+    if (order == 2) return vec2(hu, -2);
+    if (order < 0) upper = other;
+  }
+  int a = int(texelFetch(centerVertices, cell + ivec3(lower), 0).x);
+  int b = int(texelFetch(centerVertices, cell + ivec3(upper), 0).y);
+  for (int step = 0; step < nativeNodeCount; ++step) {
+    int node = texelFetch(nativeNodes, 2*a).y >= texelFetch(nativeNodes, 2*b).y ? a : b;
+    vec4 record = texelFetch(nativeNodes, 2*node), extra = texelFetch(nativeNodes, 2*node + 1);
+    if (value.x == value.y && record.w == extra.y && value.x == record.w) return vec2(hu, extra.x);
+    if (a == b) break;
+    int arc = int(record.z);
+    if (arc < 0) break;
+    vec4 edge = texelFetch(nativeArcs, arc);
+    float low = texelFetch(nativeNodes, 2*int(edge.x) + 1).y;
+    float high = texelFetch(nativeNodes, 2*int(edge.y)).w;
+    if (value.x > low && value.y < high) return vec2(hu, edge.z);
+    if (node == a) a = int(record.x); else b = int(record.x);
+  }
+  return vec2(hu, -2);
+}
+vec2 contourSample(vec3 p, out vec3 gradient) {
+  return trilinearMode ? nativeContourSample(p, gradient) : plContourSample(p, gradient);
+}
 vec2 contourSample(vec3 p) {
   vec3 gradient;
   return contourSample(p, gradient);
@@ -123,6 +232,7 @@ float coverage(vec3 p) {
 float domainCoverage(vec3 p, int branch) {
   if (!topologyEnabled) return coverage(p);
   if (branch < 0) return 0.0;
+  if (trilinearMode) return 1.0;
   // Fade extinction only inside the retained PL domain. The half-coverage
   // boundary reaches zero rather than terminating at nonzero opacity.
   // Classification and branch IDs remain exact; no outside samples are added.
@@ -148,11 +258,12 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
     return vec4(0);
   vec2 sample = topologyEnabled ? contourSample(p * dimensions - 0.5, gradient) : vec2(0, -1);
   branch = int(sample.y);
-  float weight = domainCoverage(p, branch);
+  if (branch == -2) return vec4(1, 0, 1, 0);
+  float weight = branch == -3 ? 1.0 : domainCoverage(p, branch);
   float mask = round(texture(maskTexture, p).r * 255.0);
   if (weight <= 0.0 || (sublevelOnly && (mask < 0.5 || texture(scalarTexture, p).r > threshold)))
     return vec4(0);
-  vec4 m = optical(topologyEnabled ? sample.x : texture(densityTexture, p).r, branch);
+  vec4 m = optical(topologyEnabled ? sample.x : texture(densityTexture, p).r, branch == -3 ? 0 : branch);
   if (topologyEnabled && selectedBranch >= 0) {
     if (focus(branch)) m.rgb = mix(m.rgb, gold, 0.2);
     else m.a *= contextOpacity;
@@ -183,7 +294,9 @@ float lightTransmission(vec3 p, vec3 light) {
   for (int i = 0; i < 12; ++i) {
     int branch; vec3 gradient;
     vec3 q = p + indexDirection * ((float(i) + 0.5) * ds) / dimensions;
-    tau += materialAt(q, branch, gradient).a * max(opacity, 0.0) * ds;
+    vec4 material = materialAt(q, branch, gradient);
+    if (branch == -2) return 0.0; // Uncertified secondary material is conservatively opaque.
+    tau += material.a * max(opacity, 0.0) * ds;
   }
   return exp(-tau);
 }
@@ -202,7 +315,9 @@ float ambientTransmission(vec3 p, vec3 normal) {
     for (int i = 0; i < 4; ++i) {
       int branch; vec3 gradient;
       vec3 q = p + direction * ((float(i) + 0.5) * ds) / dimensions;
-      tau += materialAt(q, branch, gradient).a * max(opacity, 0.0) * ds;
+      vec4 material = materialAt(q, branch, gradient);
+      if (branch == -2) { tau = 1e20; break; }
+      tau += material.a * max(opacity, 0.0) * ds;
     }
     transmission += exp(-tau);
   }
@@ -265,6 +380,12 @@ void main() {
     color = vec4(sample.y + 1.0, sample.x, 0, 1);
     return;
   }
+  if (queryMode == 4) {
+    int branch; vec3 gradient;
+    vec4 material = materialAt((queryPosition + 0.5)/dimensions, branch, gradient);
+    color = branch == -2 ? vec4(-1) : material;
+    return;
+  }
   if (slice >= 0) {
     vec2 p = screenUv - 0.5;
     if (aspectCorrection > 1.0)
@@ -280,11 +401,15 @@ void main() {
     if (topologyEnabled && queryMode == 1) {
       vec2 sample = contourSample(t * dimensions - 0.5);
       int branch = int(sample.y);
-      color = vec4(branch < 0 ? 0.0 : texelFetch(branchRecords, 2 * branch).w + 1.0, 0, 0, 1);
+      color = vec4(branch == -2 ? -1.0 : branch < 0 ? 0.0 : texelFetch(branchRecords, 2 * branch).w + 1.0, 0, 0, 1);
       return;
     }
     float mask = round(texture(maskTexture, t).r * 255.0);
     vec3 c = vec3(intensity(t));
+    if (topologyEnabled && trilinearMode && contourSample(t*dimensions - 0.5).y == -2.0) {
+      color = vec4(1, 0, 1, 1);
+      return;
+    }
     bool included = !sublevelOnly || texture(scalarTexture, t).r <= threshold;
     if (sublevelOnly && mask < 0.5)
       c = background;
@@ -314,17 +439,20 @@ void main() {
   vec3 a = (sceneToVoxel * vec4(nearPoint.xyz / nearPoint.w, 1)).xyz;
   vec3 b = (sceneToVoxel * vec4(farPoint.xyz / farPoint.w, 1)).xyz;
   vec3 direction = normalize(b - a);
+  // Native trilinear rays stop at native sample bounds, not the padded PL box.
+  vec3 boxLow = trilinearMode && topologyEnabled ? vec3(0) : vec3(-0.5);
+  vec3 boxHigh = trilinearMode && topologyEnabled ? dimensions - 1.0 : dimensions - 0.5;
   // Slab intersection handles rays parallel to a box face explicitly.
   float entry = 0.0, exit = 1e20;
   for (int axis = 0; axis < 3; ++axis) {
     if (abs(direction[axis]) < 1e-7) {
-      if (a[axis] < -0.5 || a[axis] > dimensions[axis] - 0.5) {
+      if (a[axis] < boxLow[axis] || a[axis] > boxHigh[axis]) {
         color = empty;
         return;
       }
     } else {
-      float t0 = (-0.5 - a[axis]) / direction[axis];
-      float t1 = (dimensions[axis] - 0.5 - a[axis]) / direction[axis];
+      float t0 = (boxLow[axis] - a[axis]) / direction[axis];
+      float t1 = (boxHigh[axis] - a[axis]) / direction[axis];
       entry = max(entry, min(t0, t1));
       exit = min(exit, max(t0, t1));
     }
@@ -336,6 +464,10 @@ void main() {
   float mmPerVoxel = length(mat3(voxelToPatient) * direction);
   // Physical spacing prevents thick-slice directions from taking large steps.
   float stepSize = max(sampleStepMm / mmPerVoxel, (exit - entry) / 4096.0);
+  if (trilinearMode && topologyEnabled && (exit - entry)*mmPerVoxel > 4096.0*sampleStepMm) {
+    color = queryMode == 1 ? vec4(-1, 0, 0, 1) : queryMode == 3 ? vec4(-2, 0, 1, 0) : vec4(1, 0, 1, 1);
+    return; // No silent native-ray step coarsening to fit a shader loop budget.
+  }
   // Stable per-pixel phase: sample inside every complete/partial segment.
   // No frame seed, so the image does not flicker while stationary.
   float phase =
@@ -374,6 +506,10 @@ void main() {
     vec3 t = (a + direction * distance + 0.5) / dimensions;
     vec3 plGradient; int branch;
     vec4 classified = materialAt(t, branch, plGradient);
+    if (branch == -2) {
+      color = queryMode == 1 ? vec4(-1, 0, 0, 1) : queryMode == 3 ? vec4(-2, 0, 1, 0) : vec4(1, 0, 1, 1);
+      return; // Visible uncertainty, never an invented owner or a PL fallback.
+    }
     vec3 c = classified.rgb;
     if (linearCompositing) c = linearColor(c);
     float extinction = classified.a;

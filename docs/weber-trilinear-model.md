@@ -5,8 +5,9 @@ labels retained as annotations, not used to cut the analysis domain. The existin
 **Contour tree (PL)** viewer remains unchanged. An exact CPU reference now builds
 trilinear trees and branch measures on bounded inputs. An
 [event-driven constructor and native trilinear branch UI](trilinear-production-tree.md)
-are now implemented; **full `volume-8` acceptance is still pending**. GPU trilinear
-classification is not exposed as completed rendering.
+are now implemented; **full `volume-8` acceptance is still pending**. The
+[native GPU rendering path](trilinear-gpu.md) applies branch TFs and links selection,
+with explicit unresolved-sample diagnostics, not guessed topology.
 
 ## Scalar-field contract
 
@@ -46,10 +47,12 @@ in a future branch hierarchy; they do **not** replace critical-point detection.
    criterion-based detail, parent selection and inherited TF compatibility.
    Uncertain branches are preserved by continuous-bound filtering. The interactive
    branch UI now supports criteria, detail levels, parent selection and inherited
-   local TF editing in a separate trilinear mode. Applying those TFs during
-   trilinear ray casting remains stage 5; full-CT UI acceptance is pending.
-5. Integrate GPU lookup using the same field and verify CPU/GPU agreement before
-   exposing the new mode. Scalar cancellation tubes remain a separate feature.
+    local TF editing in a separate trilinear mode; full-CT UI acceptance is pending.
+5. **Implemented with acceptance limits:** native tensor GPU sampling, branch TFs,
+   linked selection and exact CPU query fallback. Fixture CPU/GPU tests pass;
+   uncertified GPU ownership remains explicit. Full-CT memory, frame/query time
+   and uncertainty coverage must be measured before full-system acceptance.
+   Scalar cancellation tubes remain a separate feature.
 
 A critical node is not an anatomical volume. A small selected region may be real,
 noise, a selection-scale issue, or optical occlusion. Changing interpolants is not

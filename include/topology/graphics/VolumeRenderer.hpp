@@ -4,6 +4,8 @@
 #include "topology/graphics/TransferFunction.hpp"
 #include "topology/graphics/BranchTransfer.hpp"
 #include "topology/graphics/VolumeRenderSettings.hpp"
+#include "topology/medical/TrilinearRay.hpp"
+#include <functional>
 
 namespace topology {
 class VolumeRenderer {
@@ -21,11 +23,19 @@ public:
                       const ContourBranches &branches,
                       const BranchTransfer &transfer);
   void selectBranch(int branch) { selectedBranch_ = branch; }
+  // Borrowed objects must outlive the renderer's trilinear mode.
+  void topology(const TrilinearContourTree &tree, const TrilinearExploration &exploration,
+                const BranchTransfer &transfer);
+  void branchTransfer(const TrilinearExploration &exploration, const BranchTransfer &transfer);
   void topologyEnabled(bool enabled) {
     topologyEnabled_ = enabled && branchCount_ > 0;
   }
   // GPU query uses exactly the same classifier and visibility as rendering.
   glm::vec2 classify(glm::vec3 cropPosition);
+  // -2 means uncertified GPU arithmetic; classify() resolves that query on CPU.
+  glm::vec2 classifyGpu(glm::vec3 indexPosition);
+  // Native material query for CPU/GPU parity; vec4(-1) is uncertified.
+  glm::vec4 materialGpu(glm::vec3 indexPosition, float centerHu, float widthHu);
   int pick(glm::vec2 uv, Viewport viewport, const Camera &camera, float center,
            float width, float opacity, int slice,
            const VolumeRenderSettings &settings, float threshold = 0,
@@ -52,7 +62,19 @@ private:
   glm::ivec3 dimensions_{};
   float sliceAspect_ = 1, minimumSpacing_ = 1;
   bool selected_ = false;
-  GLuint topologyTextures_[4]{}, topologyBuffers_[2]{};
+  GLuint topologyTextures_[6]{}, topologyBuffers_[4]{};
+  const TrilinearContourTree *trilinearTree_ = nullptr;
+  const TrilinearExploration *trilinearExploration_ = nullptr;
+  const BranchTransfer *trilinearTransfer_ = nullptr;
+  TransferFunction globalTransfer_;
+  bool nativeUniformMaterial_ = false;
+  void uploadBranchTransfer(const ContourBranches &branches, const BranchTransfer &transfer,
+                           const std::function<float(unsigned)> &height);
+  int cpuTrilinearPick(glm::vec2 uv, Viewport viewport, const Camera &camera,
+                      float center, float width, float opacity, int slice,
+                      const VolumeRenderSettings &settings) const;
+  TrilinearRayResult cpuTrilinearRay(glm::vec2 uv, Viewport viewport, const Camera &camera,
+      float center, float width, float opacity, const VolumeRenderSettings &settings) const;
   bool topologyEnabled_ = false;
   int branchCount_ = 0, selectedBranch_ = -1, queryMode_ = 0;
   glm::vec3 queryPosition_{};

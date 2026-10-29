@@ -39,6 +39,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearProductionTree.cpp
     src/medical/TrilinearProductionSample.cpp
     src/medical/TrilinearNativeMeasures.cpp
+    src/medical/TrilinearRay.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -67,7 +68,8 @@ if(TOPOLOGY_BUILD_VIEWER)
         src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
         src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/app/MedicalView.cpp
         src/app/IntensityView.cpp src/app/MedicalBranches.cpp
-        src/app/MedicalAnalysis.cpp src/app/MedicalDisplay.cpp src/app/MedicalTrilinear.cpp)
+        src/app/MedicalAnalysis.cpp src/app/MedicalDisplay.cpp src/app/MedicalTrilinear.cpp
+        src/graphics/VolumeTrilinear.cpp)
     target_link_libraries(topology_lab PRIVATE topology_core imgui Threads::Threads)
     target_compile_definitions(topology_lab PRIVATE
         TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
@@ -141,7 +143,12 @@ if(BUILD_TESTING)
     add_executable(trilinear_production_measure_tests tests/TrilinearProductionMeasureTests.cpp)
     target_link_libraries(trilinear_production_measure_tests PRIVATE topology_core)
     add_test(NAME trilinear_production_measures COMMAND trilinear_production_measure_tests)
+    add_executable(trilinear_ray_tests tests/TrilinearRayTests.cpp)
+    target_link_libraries(trilinear_ray_tests PRIVATE topology_core)
+    add_test(NAME trilinear_ray_reference COMMAND trilinear_ray_tests)
     add_test(NAME trilinear_production_smoke COMMAND trilinear_production)
+    add_test(NAME trilinear_production_exploration_smoke COMMAND trilinear_production --explore)
+    add_test(NAME trilinear_production_ray_smoke COMMAND trilinear_production --ray-reference)
     add_executable(branch_tests tests/BranchTests.cpp)
     target_link_libraries(branch_tests PRIVATE topology_core)
     add_test(NAME branch_invariants COMMAND branch_tests)
@@ -163,7 +170,7 @@ if(BUILD_TESTING)
             tests/VolumeAppearanceTests.cpp
             tests/VolumePerformance.cpp
             src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
-            src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp)
+            src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/graphics/VolumeTrilinear.cpp)
         target_link_libraries(transfer_rendering_tests PRIVATE topology_core
             PkgConfig::GLFW OpenGL::GL)
         target_compile_definitions(transfer_rendering_tests PRIVATE

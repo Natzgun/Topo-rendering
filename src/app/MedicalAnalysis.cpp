@@ -149,6 +149,7 @@ void MedicalView::receiveResult() {
         volumeRenderer_.branchTransfer(*segmentation_, *branches_, *branchTransfer_);
       }
       if (trilinear_) {
+        volumeRenderer_.topology(*trilinear_, *exploration_, *branchTransfer_);
         trilinearCriterion_ = 0; trilinearThreshold_ = persistence_;
         showBranches_ = true;
       }

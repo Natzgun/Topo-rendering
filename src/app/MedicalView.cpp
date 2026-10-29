@@ -187,7 +187,7 @@ bool MedicalView::frame(int fw, int fh) {
     return ImGui::GetTime() < volumeInteractionUntil_
                ? renderSettings_.forInteraction() : renderSettings_;
   };
-  volumeRenderer_.topologyEnabled(segmentation_ && topologyRendering_);
+  volumeRenderer_.topologyEnabled((segmentation_ || trilinear_) && topologyRendering_);
   if (!io.WantCaptureMouse) {
     if (inside(volumePos, volumeSize)) {
       if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
@@ -201,7 +201,7 @@ bool MedicalView::frame(int fw, int fh) {
     if (inside(slicePos, sliceSize))
       slice_ = std::clamp(slice_ + static_cast<int>(io.MouseWheel), 0,
                           organ_.dimensions.z - 1);
-    if (segmentation_ && topologyRendering_ &&
+    if ((segmentation_ || trilinear_) && topologyRendering_ &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
       const bool inSlice = inside(slicePos, sliceSize);
       if (inSlice || inside(volumePos, volumeSize)) {
@@ -320,8 +320,8 @@ bool MedicalView::frame(int fw, int fh) {
   const float bandWidth = range / intervals_ * 0.15f;
   volumeRenderer_.draw(
       vp(volumePos, volumeSize), camera_,
-      segmentation_ && topologyRendering_ ? topologyCenter_ : center_,
-      segmentation_ && topologyRendering_ ? topologyWidth_ : width_, opacity_,
+      (segmentation_ || trilinear_) && topologyRendering_ ? topologyCenter_ : center_,
+      (segmentation_ || trilinear_) && topologyRendering_ ? topologyWidth_ : width_, opacity_,
       threshold, bandWidth, band_, -1, false, displaySettings());
   volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, center_, width_,
                        opacity_, threshold, bandWidth, band_, slice_);

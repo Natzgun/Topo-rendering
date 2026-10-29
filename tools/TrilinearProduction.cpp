@@ -1,5 +1,7 @@
-#include "topology/medical/TrilinearContourTree.hpp"
+#include "topology/medical/TrilinearContinuousMeasures.hpp"
+#include "topology/medical/TrilinearRay.hpp"
 #include <chrono>
+#include <charconv>
 #include <csignal>
 #include <iostream>
 #include <string>
@@ -18,20 +20,45 @@ MedicalVolume example() {
 int main(int argc, char **argv) {
   try {
     std::string directory;
+    bool explore = false;
+    bool rayReference = false;
+    TrilinearBuildOptions options;
+    TrilinearKernelProfile profile;
     for (int i = 1; i < argc; ++i) {
       const std::string argument = argv[i];
       if (argument == "--help") {
-        std::cout << "Usage: trilinear_production [--ct-dir DIR]\n"
+        std::cout << "Usage: trilinear_production [--ct-dir DIR] [--kernel-threads N] [--explore] [--profile] [--ray-reference]\n"
                      "Default: two-peak analytical field. SIGINT cancels construction.\n";
         return 0;
       }
+      if (argument == "--explore") { explore = true; continue; }
+      if (argument == "--ray-reference") { rayReference = explore = true; continue; }
+      if (argument == "--profile") {
+        options.kernelProfile = [&](auto p) {
+          profile = p;
+          if (p.cells % (4096*256) && p.cells != 16) return;
+          std::cerr << "kernel profile: " << p.cells << " cells, " << p.interiorCells << " interior; filter worker s "
+                    << p.filterWorkerSeconds << "; kernel worker s " << p.kernelWorkerSeconds
+                    << "; preparation wall s " << p.prepareWallSeconds << "; coordinator wall s "
+                    << p.coordinatorWallSeconds << '\n';
+        };
+        continue;
+      }
+      if (argument == "--kernel-threads" && i + 1 < argc) {
+        const std::string value = argv[++i];
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), options.kernelThreads);
+        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+            !options.kernelThreads || options.kernelThreads > 64)
+          throw std::invalid_argument("Expected --kernel-threads 1..64");
+        continue;
+      }
       if (argument != "--ct-dir" || i + 1 == argc)
-        throw std::invalid_argument("Expected --ct-dir DIR or --help");
+        throw std::invalid_argument("Expected --ct-dir DIR, --kernel-threads N, --explore, --profile, --ray-reference or --help");
       directory = argv[++i];
     }
     std::signal(SIGINT, interrupt);
     const auto source = directory.empty() ? example() : loadMedicalVolume(directory);
-    TrilinearBuildOptions options;
+    std::cerr << "Kernel worker limit: " << (options.kernelThreads ? std::to_string(options.kernelThreads) : "auto (at most 8)") << '\n';
     options.cancelled = [] { return interrupted != 0; };
     auto last = std::chrono::steady_clock::now();
     auto lastStage = TrilinearBuildStage::Ownership;
@@ -45,11 +72,34 @@ int main(int argc, char **argv) {
     };
     const auto start = std::chrono::steady_clock::now();
     const auto tree = trilinearProductionTree(source, options);
+    if (options.kernelProfile)
+      std::cout << "Kernel profile final: cells " << profile.cells << "; interior " << profile.interiorCells
+                << "; filter worker seconds " << profile.filterWorkerSeconds << "; kernel worker seconds "
+                << profile.kernelWorkerSeconds << "; preparation wall seconds " << profile.prepareWallSeconds
+                << "; coordinator wall seconds " << profile.coordinatorWallSeconds << '\n';
     const auto sample = trilinearProductionSample(tree, glm::dvec3(source.dimensions - 1)/2.);
     std::cout << "Full native CT " << source.dimensions.x << 'x' << source.dimensions.y << 'x' << source.dimensions.z
               << "; nodes " << tree.nodes.size() << "; arcs " << tree.arcs.size()
               << "; owned native samples " << tree.vertexRegions.size()
               << "; center HU " << sample.value << "; seconds "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << '\n';
+    if (explore) {
+      const auto begin = std::chrono::steady_clock::now();
+      const TrilinearExploration exploration(tree, source, source.density.size(), options);
+      const auto continuous = trilinearContinuousMeasures(tree, exploration, source);
+      std::cout << "Branches " << exploration.hierarchy.branches.size()
+                << "; physical domain mm^3 " << continuous.domainVolumeMm3
+                << "; unresolved continuous mm^3 " << continuous.unresolvedVolumeMm3
+                << "; exploration seconds "
+                << std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() << '\n';
+      if (rayReference) {
+        const BranchTransfer transfer(exploration.hierarchy);
+        auto origin = glm::dvec3(source.dimensions - 1)/2.;
+        origin.x = -1;
+        const auto ray = trilinearRay(tree, exploration, transfer, TransferFunction{}, origin, {1, 0, 0}, {}, options);
+        std::cout << "CPU reference ray: samples " << ray.samples << "; length mm " << ray.distanceMm
+                  << "; transmittance " << ray.transmittance << "; picked branch " << ray.firstBranch << '\n';
+      }
+    }
   } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }

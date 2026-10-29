@@ -15,6 +15,8 @@ void MedicalView::trilinearBranchEditor() {
   if (!showBranches_) return;
   ImGui::SetNextWindowSize({530, 650}, ImGuiCond_FirstUseEver);
   if (!ImGui::Begin("Trilinear branches / full CT", &showBranches_)) { ImGui::End(); return; }
+  bool transferChanged = false;
+  ImGui::Checkbox("Native branch rendering", &topologyRendering_);
   ImGui::TextWrapped("Display grouping preserves native HU and saved TF edits. "
       "Small branches remain available; support estimates are not continuous volume.");
   bool changed = ImGui::Combo("Detail criterion", &trilinearCriterion_,
@@ -32,6 +34,7 @@ void MedicalView::trilinearBranchEditor() {
         trilinearCriterion_ == 3 ? TrilinearContinuousCriterion::Volume : TrilinearContinuousCriterion::Hypervolume,
         TrilinearRational(double(trilinearThreshold_)));
     filterGraph();
+    transferChanged = true;
   }
   ImGui::Text("Unresolved continuous volume: %.6g mm^3", continuous_->unresolvedVolumeMm3.convert_to<double>());
   ImGui::TextWrapped("Continuous-bound criteria keep potentially significant unresolved branches. "
@@ -77,22 +80,26 @@ void MedicalView::trilinearBranchEditor() {
     topologyWidth_ = std::max(1.f, topologyWidth_);
     auto &tf = branchTransfer_->overrides[b];
     if (!tf) {
-      if (ImGui::Button("Create local TF"))
+      if (ImGui::Button("Create local TF")) {
         tf = inherited < 0 ? transfer_ : *branchTransfer_->overrides[inherited];
-    } else if (ImGui::Button("Inherit TF")) tf.reset();
+        transferChanged = true;
+      }
+    } else if (ImGui::Button("Inherit TF")) { tf.reset(); transferChanged = true; }
     if (tf) for (unsigned i = 0; i < tf->points.size(); ++i) {
       ImGui::PushID(int(i));
       ImGui::Text("%.1f HU", topologyCenter_ + topologyWidth_*(float(i)/(tf->points.size() - 1) - .5f));
-      ImGui::ColorEdit3("Color", &tf->points[i].x);
+      transferChanged |= ImGui::ColorEdit3("Color", &tf->points[i].x);
       ImGui::SameLine();
       ImGui::SetNextItemWidth(140);
-      ImGui::SliderFloat("Extinction (1/mm)", &tf->points[i].w, 0, 1, "%.3f");
+      transferChanged |= ImGui::SliderFloat("Extinction (1/mm)", &tf->points[i].w, 0, 1, "%.3f");
       ImGui::PopID();
     }
   }
   ImGui::Separator();
-  ImGui::TextWrapped("Stage 4: tree selection and inherited TF editing. "
-      "The DVR still uses its global TF; trilinear ray classification and linked 3D selection are stage 5.");
+  if (transferChanged) volumeRenderer_.branchTransfer(*exploration_, *branchTransfer_);
+  ImGui::TextWrapped("Stage 5: native trilinear branch TFs and linked selection. "
+      "Magenta marks uncertified GPU classification or an exceeded ray budget; it is not a branch. "
+      "Right-click queries retry uncertain classification with the exact CPU reference.");
   ImGui::End();
 }
 } // namespace topology

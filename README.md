@@ -35,7 +35,9 @@ The separate event-driven implementation is available as
 `./build-core/trilinear_production --ct-dir ct-org` and in the viewer with
 `--ct --medical-mode trilinear`. See [construction and branch UI](docs/trilinear-production-tree.md)
 for exact lookup, memory limits, cancellation and the pending full-CT acceptance gate.
-Local TF editing is available; applying those TFs to trilinear rays remains stage 5.
+The [native GPU path](docs/trilinear-gpu.md) now applies local/inherited TFs to
+trilinear rays and links tree/slice/3D selection. Uncertified samples are explicit;
+full-CT memory/performance acceptance is still pending.
 
 ## Teaching surfaces
 
