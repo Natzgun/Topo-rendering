@@ -43,7 +43,12 @@ int main() {
                 std::abs(x.y - z.y) < .00001f,
             "Equal physical offsets must have equal Gaussian attenuation");
     require(volume.scalar == originalScalar && volume.mask == originalMask,
-            "Lighting preprocessing must not mutate scalar samples or labels");
+              "Lighting preprocessing must not mutate scalar samples or labels");
+    volume.density = volume.scalar;
+    volume.scalar.clear();
+    require(volumeLightingField(volume) == field,
+            "Native HU lighting fallback changed the scalar field or required an unnecessary duplicate");
+    volume.scalar = originalScalar;
     volume.mask.assign(volume.mask.size(), 0);
     for (const auto &value : volumeLightingField(volume))
       require(value == glm::vec2(0), "Empty mask must produce an empty field");

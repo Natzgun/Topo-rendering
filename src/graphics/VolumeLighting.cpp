@@ -10,7 +10,8 @@ std::vector<glm::vec2> volumeLightingField(const OrganVolume &volume) {
   if (dimensions.x < 1 || dimensions.y < 1 || dimensions.z < 1)
     throw std::invalid_argument("Lighting field requires positive dimensions");
   const size_t count = size_t(dimensions.x) * dimensions.y * dimensions.z;
-  if (volume.scalar.size() != count || volume.mask.size() != count)
+  const auto &scalar = volume.scalar.empty() ? volume.density : volume.scalar;
+  if (scalar.size() != count || volume.mask.size() != count)
     throw std::invalid_argument("Lighting field does not match volume dimensions");
   glm::vec3 spacing;
   for (int axis = 0; axis < 3; ++axis) {
@@ -25,7 +26,7 @@ std::vector<glm::vec2> volumeLightingField(const OrganVolume &volume) {
   std::vector<glm::vec2> field(count, glm::vec2(0)), filtered(count);
   for (size_t i = 0; i < count; ++i)
     if (volume.mask[i])
-      field[i] = {volume.scalar[i], 1};
+      field[i] = {scalar[i], 1};
 
   // Separable convolution is performed once at upload, never per ray sample.
   // Both channels use identical weights; their ratio preserves constant scalar

@@ -97,7 +97,7 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
         i == 1 ? GL_UNSIGNED_BYTE : GL_FLOAT,
         i == 1 ? static_cast<const void *>(volume.mask.data())
                : static_cast<const void *>(i == 0 ? volume.density.data()
-                                                  : volume.scalar.data()));
+                                                   : (volume.scalar.empty() ? volume.density.data() : volume.scalar.data())));
   }
   // Rendering coverage is independent of the discrete organ/ROI codes.
   std::vector<uint8_t> coverage(volume.mask.size());
