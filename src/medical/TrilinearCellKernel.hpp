@@ -5,6 +5,8 @@ namespace topology::detail {
 // Exact integer filter (bounded inputs) or arbitrary-precision fallback.
 // Constant cells need no extra widget: their connected edge plateau is complete.
 bool trilinearCellNeedsInterior(const std::array<float, 8> &values);
+std::optional<TrilinearCriticalValue> trilinearCellFaceValue(
+    const std::array<float, 8> &values, int face);
 struct TrilinearCellKernel {
   std::vector<TrilinearCriticalValue> values;
   std::vector<std::array<unsigned, 2>> edges;

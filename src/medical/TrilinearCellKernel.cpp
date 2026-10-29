@@ -18,9 +18,19 @@ int radical(Fixed a, Fixed b, const Fixed &n, const Fixed &d) {
   const int magnitude = s(Fixed(a*a*d - b*b*n));
   return magnitude == 0 ? 0 : magnitude > 0 ? s(a) : s(b);
 }
-std::optional<ExactRoot> faceValue(const std::array<float, 8> &values, int face) {
+} // namespace
+std::optional<ExactRoot> trilinearCellFaceValue(const std::array<float, 8> &values, int face) {
+  if (face < 0 || face >= 6)
+    throw std::out_of_range("Expected cell face 0..5");
   const int axis = face / 2, side = face % 2, u = (axis + 1) % 3, v = (axis + 2) % 3;
   const unsigned first = side << axis;
+  // Strict saddle coordinates require opposite signs on both pairs of edge
+  // differences. Comparisons of native values are exact and need no rational
+  // allocation. This also rejects affine and constant faces.
+  const auto a0 = values[first], a1 = values[first | (1 << u)];
+  const auto b0 = values[first | (1 << v)], b1 = values[first | (1 << u) | (1 << v)];
+  if (!((a0 < a1 && b0 > b1) || (a0 > a1 && b0 < b1)) ||
+      !((a0 < b0 && a1 > b1) || (a0 > b0 && a1 < b1))) return std::nullopt;
   const Rational a = binary(values[first]);
   const Rational b = binary(values[first | (1 << u)]) - a;
   const Rational c = binary(values[first | (1 << v)]) - a;
@@ -30,7 +40,6 @@ std::optional<ExactRoot> faceValue(const std::array<float, 8> &values, int face)
   if (x <= 0 || x >= 1 || y <= 0 || y >= 1) return std::nullopt;
   return ExactRoot{Rational(a - b*c/d), 0, 0};
 }
-} // namespace
 bool trilinearCellNeedsInterior(const std::array<float, 8> &values) {
   if (std::any_of(values.begin(), values.end(), [](float v) { return !std::isfinite(v); }))
     throw std::invalid_argument("Cell kernels require finite native scalar values");
@@ -101,7 +110,7 @@ TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values) {
       result.corners[i] = i; result.values.push_back({binary(values[i]), 0, 0});
       for (int a = 0; a < 3; ++a) if (!(i & (1 << a))) result.edges.push_back({i, i | (1u << a)});
     }
-    for (int face = 0; face < 6; ++face) if (const auto value = faceValue(values, face)) {
+    for (int face = 0; face < 6; ++face) if (const auto value = trilinearCellFaceValue(values, face)) {
       const unsigned id = result.values.size(); result.faces[face] = id; result.values.push_back(*value);
       for (unsigned i = 0; i < 8; ++i) if (int((i >> (face / 2)) & 1) == face % 2)
         result.edges.push_back({id, i});
@@ -118,7 +127,7 @@ TrilinearCellKernel trilinearCellKernel(const std::array<float, 8> &values) {
   std::vector<bool> portal(complex.nodes.size());
   for (unsigned node : complex.vertexNodes) portal[node] = true;
   std::array<int, 6> faceNodes; faceNodes.fill(-1);
-  for (int face = 0; face < 6; ++face) if (const auto value = faceValue(values, face)) {
+  for (int face = 0; face < 6; ++face) if (const auto value = trilinearCellFaceValue(values, face)) {
     const auto it = std::find_if(complex.heights.begin(), complex.heights.end(), [&](const auto &h) { return compare(h, *value) == 0; });
     const auto batch = std::size_t(it - complex.heights.begin());
     const auto band = trilinearBandComponents(field, complex.cuts[batch], complex.cuts[batch + 1]);

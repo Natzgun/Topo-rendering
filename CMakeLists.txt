@@ -35,6 +35,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearExploration.cpp
     src/medical/TrilinearContinuousMeasures.cpp
     src/medical/TrilinearCellKernel.cpp
+    src/medical/TrilinearImplicitGraph.cpp
     src/graphics/VolumeLighting.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})

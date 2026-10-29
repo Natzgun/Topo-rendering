@@ -57,10 +57,13 @@ independent exact global band components. This compares ownership, not only
 component counts, and checks that no continuous component lacks a native anchor.
 This small explicit assembly is test-only; it is not the proposed CT memory layout.
 
-The remaining production work is implicit global adjacency, certified shared-face
-assembly, compact join/split sweeps and combination, full-CT ownership storage,
-progress/cancellation, and measured memory/time. Interactive trilinear branch
-exploration remains unconnected until those results are available.
+`TrilinearImplicitGraph` now assembles these connections over the complete native
+field. Native six-neighbor edges are implicit; rolling face-ID frontiers retain
+shared-face identity without a whole-volume dictionary. Additional links and
+event values have explicit container budgets and cancellable cell progress.
+The gluing acceptance test now also checks this implicit representation against
+the independent exact global components. This assembly prerequisite alone does
+not establish full-CT tree construction time, memory or interactive acceptance.
 
 ## Native CT audit, not tree construction
 

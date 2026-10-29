@@ -1,5 +1,6 @@
 #include "../src/medical/TrilinearCellKernel.hpp"
 #include "../src/medical/TrilinearExact.hpp"
+#include "../src/medical/TrilinearImplicitGraph.hpp"
 #include "topology/medical/TrilinearLevelComponents.hpp"
 #include <algorithm>
 #include <iostream>
@@ -61,7 +62,9 @@ struct Assembly {
 };
 void check(const MedicalVolume &source) {
   const Assembly assembly(source);
+  const auto implicit = trilinearImplicitGraph(source);
   std::vector<ExactRoot> heights = assembly.values;
+  heights.insert(heights.end(), implicit.events.begin(), implicit.events.end());
   std::sort(heights.begin(), heights.end(), [](const auto &a, const auto &b) { return compare(a, b) < 0; });
   heights.erase(std::unique(heights.begin(), heights.end(), [](const auto &a, const auto &b) {
     return compare(a, b) == 0;
@@ -87,10 +90,29 @@ void check(const MedicalVolume &source) {
       if (active(edge[0]) && active(edge[1])) parent[root(edge[0])] = root(edge[1]);
     const auto exact = trilinearBandComponents(field, upper ? level : binary(*bounds.first),
                                                upper ? binary(*bounds.second) : level);
+    std::vector<unsigned> implicitParent(implicit.size());
+    std::iota(implicitParent.begin(), implicitParent.end(), 0);
+    const auto implicitRoot = [&](unsigned id) {
+      while (implicitParent[id] != id) {
+        implicitParent[id] = implicitParent[implicitParent[id]];
+        id = implicitParent[id];
+      }
+      return id;
+    };
+    const auto implicitActive = [&](unsigned id) {
+      const int sign = compare(implicit.value(id), {level, 0, 0});
+      return upper ? sign >= 0 : sign <= 0;
+    };
+    for (unsigned id = 0; id < implicit.size(); ++id) if (implicitActive(id))
+      implicit.neighbors(id, [&](unsigned neighbor) {
+        if (implicitActive(neighbor)) implicitParent[implicitRoot(id)] = implicitRoot(neighbor);
+      });
     // A native x-edge is a complete anchor for each active native vertex.
     // Check a bijection of components, not just agreement of component counts.
     std::map<unsigned, std::size_t> forward;
     std::map<std::size_t, unsigned> backward;
+    std::map<unsigned, std::size_t> implicitForward;
+    std::map<std::size_t, unsigned> implicitBackward;
     const auto dims = source.dimensions;
     for (unsigned i = 0; i < source.density.size(); ++i) if (active(i)) {
       glm::ivec3 p(i % dims.x, (i / dims.x) % dims.y, i / (std::size_t(dims.x)*dims.y));
@@ -101,8 +123,13 @@ void check(const MedicalVolume &source) {
       const auto b = backward.emplace(component, root(i));
       require((a.second || a.first->second == component) && (b.second || b.first->second == root(i)),
               "Glued kernels disagree with global exact filtration connectivity");
+      const auto c = implicitForward.emplace(implicitRoot(i), component);
+      const auto e = implicitBackward.emplace(component, implicitRoot(i));
+      require((c.second || c.first->second == component) && (e.second || e.first->second == implicitRoot(i)),
+              "Implicit native graph disagrees with exact global filtration connectivity");
     }
     require(forward.size() == exact.count, "Glued kernel lost an unanchored continuous component");
+    require(implicitForward.size() == exact.count, "Implicit graph lost a continuous component");
   }
 }
 } // namespace
@@ -134,6 +161,18 @@ int main() {
     plateau.dimensions = {3, 3, 3};
     plateau.density.assign(27, 7);
     check(plateau);
+    TrilinearBuildOptions options;
+    options.cancelled = [] { return true; };
+    bool cancelled = false;
+    try { trilinearImplicitGraph(plateau, options); }
+    catch (const TrilinearBuildCancelled &) { cancelled = true; }
+    require(cancelled, "Implicit construction ignored cancellation");
+    options.cancelled = {};
+    options.maxGraphBytes = 1;
+    bool refused = false;
+    try { trilinearImplicitGraph(plateau, options); }
+    catch (const std::length_error &) { refused = true; }
+    require(refused, "Implicit construction ignored its container budget");
     std::cout << "PASS shared-face kernel gluing against exact global sublevel/superlevel components\n";
   } catch (const std::exception &error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }
