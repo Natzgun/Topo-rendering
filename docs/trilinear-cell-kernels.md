@@ -42,6 +42,21 @@ connectivity oracle at rational event heights and intervening rational levels.
 This is differential validation, not a claim that a global production tree has
 already been built.
 
+### Shared-face assembly acceptance
+
+`trilinear_kernel_gluing_tests` assembles 72 two-cell fixtures across all three
+axes, eight seeded eight-cell boxes, and a constant eight-cell plateau.
+It identifies shared faces by normal
+axis and global lower coordinates. If several native or face portals map to one
+local quotient node, equal-height edges preserve all global portal identities.
+No portal is dropped because it aliases another local node.
+
+For every rational event height and intervening rational separator, the assembled
+graph's closed sublevel/superlevel components must be in bijection with the
+independent exact global band components. This compares ownership, not only
+component counts, and checks that no continuous component lacks a native anchor.
+This small explicit assembly is test-only; it is not the proposed CT memory layout.
+
 The remaining production work is implicit global adjacency, certified shared-face
 assembly, compact join/split sweeps and combination, full-CT ownership storage,
 progress/cancellation, and measured memory/time. Interactive trilinear branch
