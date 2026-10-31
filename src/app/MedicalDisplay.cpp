@@ -41,6 +41,8 @@ void MedicalView::analysisControls() {
   ImGui::BeginDisabled(bool(branches_));
   if (ImGui::SliderInt("Display min. voxels", &minimumSize_, 0, 512))
     filterGraph();
+  if (minimumSize_ > 0 && !branches_)
+    ImGui::TextWrapped("Filtered drawing: deleting nodes/edges can break paths and hide cycles. Set 0 for the full graph.");
   ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::Text("%zu / %zu nodes", visible_.nodes.size(), graph_.nodes.size());

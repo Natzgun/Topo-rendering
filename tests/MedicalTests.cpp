@@ -51,14 +51,23 @@ unsigned components(const OrganVolume &v, float level, bool descending) {
 void checkForest(const OrganVolume &v, bool descending) {
   const auto tree = volumeMergeTree(v, descending);
   require(tree.cycleRank() == 0, "Merge/split output must be a forest");
+  std::vector<int> owner(v.mask.size(), -1);
+  std::vector<std::vector<unsigned>> adjacency(tree.nodes.size());
+  for (const auto &edge : tree.edges) {
+    adjacency[edge.from].push_back(edge.to);
+    adjacency[edge.to].push_back(edge.from);
+  }
   std::vector<unsigned> coverage(v.mask.size());
-  for (const auto &node : tree.nodes)
+  for (unsigned nodeId = 0; nodeId < tree.nodes.size(); ++nodeId) {
+    const auto &node = tree.nodes[nodeId];
     for (unsigned id : node.members) {
       require(id < v.mask.size() && v.mask[id], "Invalid merge ROI membership");
       require(v.scalar[id] >= node.lower && v.scalar[id] <= node.upper,
               "ROI outside branch range");
       ++coverage[id];
+      if (owner[id] < 0) owner[id] = static_cast<int>(nodeId);
     }
+  }
   for (unsigned i = 0; i < v.mask.size(); ++i)
     if (v.mask[i])
       require(coverage[i] > 0, "Lost merge ROI voxel");
@@ -77,6 +86,35 @@ void checkForest(const OrganVolume &v, bool descending) {
         --count;
     require(count == static_cast<int>(components(v, value, descending)),
             "Merge tree disagrees with brute-force filtration");
+    // Equal beta0 alone could hide wrong branch ancestry. Compare the actual
+    // partition: every pair of active voxels must connect in both or neither.
+    const auto included = [&](unsigned id) {
+      return v.mask[id] && (descending ? v.scalar[id] >= value : v.scalar[id] <= value);
+    };
+    for (unsigned seed = 0; seed < v.mask.size(); ++seed) {
+      if (!included(seed)) continue;
+      std::vector<uint8_t> voxels(v.mask.size()), nodes(tree.nodes.size());
+      std::vector<unsigned> queue{seed};
+      voxels[seed] = 1;
+      for (size_t head = 0; head < queue.size(); ++head)
+        v.neighbors(queue[head], [&](unsigned n) {
+          if (included(n) && !voxels[n]) {
+            voxels[n] = 1;
+            queue.push_back(n);
+          }
+        });
+      queue.assign(1, static_cast<unsigned>(owner[seed]));
+      nodes[queue[0]] = 1;
+      for (size_t head = 0; head < queue.size(); ++head)
+        for (unsigned n : adjacency[queue[head]])
+          if (active(n) && !nodes[n]) {
+            nodes[n] = 1;
+            queue.push_back(n);
+          }
+      for (unsigned id = 0; id < v.mask.size(); ++id)
+        if (included(id))
+          require(voxels[id] == nodes[owner[id]], "Merge tree changed component ancestry");
+    }
   }
 }
 void checkMapper(const OrganVolume &v, int bands, float overlap) {
@@ -102,6 +140,14 @@ void checkMapper(const OrganVolume &v, int bands, float overlap) {
           queue.push_back(n);
       });
     require(left.empty(), "Mapper cluster not face connected");
+    // Connectivity alone is insufficient: each cluster must be maximal in
+    // the full interval preimage, not an arbitrary connected subset.
+    const std::set<unsigned> members(node.members.begin(), node.members.end());
+    for (unsigned id : node.members)
+      v.neighbors(id, [&](unsigned n) {
+        if (v.scalar[n] >= node.lower && v.scalar[n] <= node.upper)
+          require(members.count(n), "Mapper split an interval component");
+      });
   }
   for (unsigned i = 0; i < v.mask.size(); ++i)
     if (v.mask[i])
@@ -304,6 +350,37 @@ int main(int argc, char **argv) {
       grid.dimensions = {3, 2, 1};
       checkForest(grid, false);
       checkForest(grid, true);
+      checkMapper(grid, 4, 0.35f);
+    }
+    // A band quotient can create a cycle on a filled, contractible square.
+    // Never interpret its graph cycle rank as a measured anatomical tunnel.
+    auto square = line({0, 1, 3, 2});
+    square.dimensions = {2, 2, 1};
+    require(volumeBandGraph(square, 4).cycleRank() == 1,
+            "Band-preview counterexample changed; revisit its documented limits");
+    checkForest(square, false);
+    checkForest(square, true);
+    // Mapper on sampled vertices need not preserve connectivity across an
+    // edge whose endpoints never share a cover interval.
+    const auto jump = line({0, 10});
+    require(volumeMapper(jump, 4, .35f).componentCount() == 2 &&
+                volumeMergeTree(jump).componentCount() == 1,
+            "Sampled Mapper connectivity must not be confused with domain connectivity");
+    unsigned random = 17;
+    for (unsigned trial = 0; trial < 64; ++trial) {
+      auto grid = line(std::vector<float>(18));
+      grid.dimensions = {3, 3, 2};
+      grid.count = 0;
+      for (unsigned i = 0; i < grid.mask.size(); ++i) {
+        random = 1664525u * random + 1013904223u;
+        grid.density[i] = (random >> 16) % 4;
+        grid.mask[i] = i == 0 || (random >> 24) % 3 != 0;
+        grid.count += grid.mask[i];
+      }
+      grid.setField(ScalarField::Hounsfield);
+      checkForest(grid, false);
+      checkForest(grid, true);
+      checkMapper(grid, 4, .35f);
     }
     {
       Graph graph;

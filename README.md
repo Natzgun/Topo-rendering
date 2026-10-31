@@ -115,6 +115,8 @@ tunnels. See [architecture](docs/architecture.md) for domain and ROI details.
 **Display min. voxels** hides nodes and incident edges without changing the
 computed graph or statistics. Hidden nodes and sparse Mapper overlap can make
 the drawing disconnected. Graph cycles are not anatomical-handle estimates.
+The filter defaults to zero (full graph). See the [algorithm audit](docs/topology-algorithm-audit.md)
+for independent checks on LiST, Mapper sensitivity and the missing exact Reeb extractor.
 
 ## Controls
 

@@ -151,10 +151,11 @@ bool MedicalView::frame(int fw, int fh) {
     if (ImGui::Button("Retry"))
       request();
   } else if (loaded_) {
-    ImGui::Text("%u %s voxels | %zu nodes | %zu edges | %d cycles | %.0f ms",
+    ImGui::Text("%u %s voxels | Full graph: %zu nodes | %zu edges | %d graph cycles | %.0f ms",
                 organ_.count, trilinear_ ? "native" : "organ", graph_.nodes.size(), graph_.edges.size(),
                 graphCycles_, computeMs_);
-    ImGui::TextDisabled("Viewer %.0f FPS | %.1f ms/frame", io.Framerate,
+    ImGui::TextDisabled("Visible: %zu nodes / %zu edges | Viewer %.0f FPS | %.1f ms/frame",
+                        visible_.nodes.size(), visible_.edges.size(), io.Framerate,
                         1000.f / std::max(1.f, io.Framerate));
   }
   ImGui::End();
