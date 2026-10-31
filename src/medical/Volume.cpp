@@ -149,8 +149,12 @@ Image readImage(const std::filesystem::path &path) {
 } // namespace
 
 MedicalVolume loadMedicalVolume(const std::string &directory) {
-  auto ct = readImage(std::filesystem::path(directory) / "volume-8.nii.gz");
-  auto labels = readImage(std::filesystem::path(directory) / "labels-8.nii.gz");
+  const auto root = std::filesystem::path(directory);
+  const auto listCt = root / "volume" / "volume-8.nii";
+  const auto listLabels = root / "segmentations" / "segmentation-8.nii";
+  const bool list = std::filesystem::exists(listCt) || std::filesystem::exists(listLabels);
+  auto ct = readImage(list ? listCt : root / "volume-8.nii.gz");
+  auto labels = readImage(list ? listLabels : root / "labels-8.nii.gz");
   if (ct.dimensions != labels.dimensions)
     throw std::runtime_error("CT / label dimensions differ");
   for (int c = 0; c < 4; ++c)
@@ -158,14 +162,16 @@ MedicalVolume loadMedicalVolume(const std::string &directory) {
       if (std::abs(ct.affine[c][r] - labels.affine[c][r]) > 0.001f)
         throw std::runtime_error("CT / label affines differ");
   MedicalVolume volume;
+  volume.listSegmentation = list;
   volume.dimensions = ct.dimensions;
   volume.voxelToPatient = ct.affine;
   volume.density = std::move(ct.values);
   volume.labels.reserve(labels.values.size());
   std::array<bool, 7> present{};
   for (float v : labels.values) {
-    if (v < -0.001f || v > 6.001f)
-      throw std::runtime_error("Label value outside CT-ORG range");
+    const int maxLabel = list ? 2 : 6;
+    if (v < -0.001f || v > maxLabel + 0.001f)
+      throw std::runtime_error(list ? "Label value outside LiST range" : "Label value outside CT-ORG range");
     const int label = static_cast<int>(std::round(v));
     if (label < 0 || label > 6 || std::abs(v - label) > 0.001f)
       throw std::runtime_error("Invalid CT-ORG label after NIfTI scaling");
@@ -203,11 +209,11 @@ void OrganVolume::setField(ScalarField field) {
   }
 }
 OrganVolume cropOrgan(const MedicalVolume &volume, int label,
-                      ScalarField field) {
+                       ScalarField field, int contextLabel) {
   const auto dims = volume.dimensions;
   glm::ivec3 low = dims, high(-1);
   for (unsigned i = 0; i < volume.labels.size(); ++i)
-    if (volume.labels[i] == label) {
+    if (volume.labels[i] == label || (contextLabel > 0 && volume.labels[i] == contextLabel)) {
       const glm::ivec3 p(i % dims.x, (i / dims.x) % dims.y,
                          i / (dims.x * dims.y));
       low = glm::min(low, p);
@@ -227,6 +233,7 @@ OrganVolume cropOrgan(const MedicalVolume &volume, int label,
       organ.dimensions.x * organ.dimensions.y * organ.dimensions.z;
   organ.density.resize(size);
   organ.mask.resize(size);
+  if (contextLabel > 0) organ.contextMask.resize(size);
   organ.sourceIds.resize(size);
   for (unsigned i = 0; i < size; ++i) {
     const auto p = organ.coordinates(i) + low;
@@ -234,8 +241,11 @@ OrganVolume cropOrgan(const MedicalVolume &volume, int label,
     organ.sourceIds[i] = src;
     organ.density[i] = volume.density[src];
     organ.mask[i] = volume.labels[src] == label;
+    if (contextLabel > 0) organ.contextMask[i] = volume.labels[src] == contextLabel;
     organ.count += organ.mask[i];
   }
+  if (!organ.count)
+    throw std::runtime_error("Requested organ is absent");
   organ.setField(field);
   return organ;
 }
@@ -243,5 +253,12 @@ const char *organName(int label) {
   static const char *names[] = {"Background", "Liver", "Bladder", "Lungs",
                                 "Kidneys",    "Bone",  "Brain"};
   return label >= 0 && label <= 6 ? names[label] : "Unknown";
+}
+const char *organName(const MedicalVolume &volume, int label) {
+  if (volume.listSegmentation) {
+    static const char *names[] = {"Background", "Liver", "Tumor"};
+    return label >= 0 && label <= 2 ? names[label] : "Unknown";
+  }
+  return organName(label);
 }
 } // namespace topology

@@ -91,6 +91,13 @@ void MedicalView::displayControls(float range) {
   ImGui::SameLine();
   ImGui::SetNextItemWidth(125);
   ImGui::SliderInt("Slice (k)", &slice_, 0, organ_.dimensions.z - 1);
+  if (!organ_.contextMask.empty()) {
+    ImGui::Checkbox("Liver context (teal)", &showLiverContext_);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(125);
+    ImGui::SliderFloat("Liver extinction (1/mm)", &liverContextExtinction_, 0, .05f, "%.3f");
+    ImGui::TextDisabled("Tumor: orange | Graph and picking: tumor only");
+  }
   if (ImGui::Button("Transfer function..."))
     ImGui::OpenPopup("DVR transfer function");
   if (branches_) {

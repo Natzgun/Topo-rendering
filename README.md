@@ -74,8 +74,21 @@ the starting threshold (19–90) for reproducible renders.
 
 ## CT organs
 
-Place matching `volume-0.nii.gz` and `labels-0.nii.gz` in `ct-org/`, or use
-`--ct-dir`. Present labels in case 0: liver (1), bladder (2), lungs (3),
+For the local LiST case 8, load its uncompressed CT and segmentation with:
+
+```bash
+./build/topology_lab --ct --ct-dir dataset/LiST --organ 1 --field hu --medical-mode mapper
+```
+
+LiST label 1 selects liver and label 2 selects tumor; choose either in the
+organ menu or with `--organ`. When tumor is selected, its orange mask is shown
+with a translucent teal liver context. The graph and selection still analyze
+only tumor voxels; the liver context can be hidden or made more transparent in
+**DISPLAY**. The native trilinear mode instead analyzes the complete CT and can
+take substantial time and memory.
+
+For CT-ORG, place matching `volume-8.nii.gz` and `labels-8.nii.gz` in `ct-org/`,
+or use `--ct-dir`. CT-ORG labels include liver (1), bladder (2), lungs (3),
 kidneys (4), and bone (5).
 
 ```bash

@@ -42,6 +42,50 @@ void saveImage(const std::string &path, const std::vector<glm::vec3> &pixels) {
             glm::clamp(pixels[y * imageSize + x][c], 0.f, 1.f) * 255));
   require(file.good(), "Cannot write comparison image");
 }
+void anatomicalContextTests(VolumeRenderer &renderer) {
+  OrganVolume v;
+  v.dimensions = {16, 16, 16};
+  v.density.assign(4096, 40);
+  v.scalar = v.density;
+  v.mask.assign(4096, 0);
+  v.contextMask.assign(4096, 1);
+  for (int z = 5; z < 11; ++z) for (int y = 5; y < 11; ++y) for (int x = 5; x < 11; ++x) {
+    const auto i = v.index({x, y, z});
+    v.mask[i] = 1;
+    v.contextMask[i] = 0;
+    ++v.count;
+  }
+  renderer.upload(v);
+  renderer.anatomicalContext(true, .05f);
+  Camera camera; camera.yaw = camera.pitch = 0;
+  VolumeRenderSettings plain{false, false, false, .5f};
+  const auto slice = image(renderer, camera, plain, 8, 1);
+  unsigned orange = 0, teal = 0;
+  for (const auto &p : slice) {
+    orange += p.r > p.g * 1.5f && p.r > .5f;
+    teal += p.g > p.r * 1.3f && p.b > p.r * 1.3f;
+  }
+  require(orange > 100 && teal > 100, "Tumor and liver must have distinct slice colors");
+  const auto together = image(renderer, camera, plain, -1, 1);
+  renderer.anatomicalContext(false, .05f);
+  const auto tumorOnly = image(renderer, camera, plain, -1, 1);
+  require(difference(together, tumorOnly) > .01f,
+          "Anatomical context toggle did not affect volume rendering");
+  const auto s = volumeContourSegmentation(v, ScalarField::Hounsfield, true);
+  const ContourBranches branches(s.graph);
+  renderer.topology(s, branches);
+  const auto tumorOwner = renderer.classify({8, 8, 8});
+  const auto liverOwner = renderer.classify({1, 1, 1});
+  renderer.anatomicalContext(true, .05f);
+  require(renderer.classify({8, 8, 8}) == tumorOwner && tumorOwner.x >= 0 &&
+              renderer.classify({1, 1, 1}) == liverOwner && liverOwner.x == -1,
+          "Liver context must not change tumor PL ownership");
+  require(difference(image(renderer, camera, plain, -1, 1), tumorOnly) > .01f,
+          "Liver context disappeared in contour-tree rendering");
+  require(v.mask[0] == 0 && v.contextMask[0] == 1,
+          "Rendering context must not modify tumor membership");
+  renderer.anatomicalContext(true, .008f);
+}
 void qualityTests(VolumeRenderer &renderer) {
   OrganVolume volume;
   volume.dimensions = {16, 16, 12};
@@ -485,6 +529,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   branchTests(renderer);
+  anatomicalContextTests(renderer);
   transferTests(renderer);
   topology::tests::boundaryTests(renderer);
   qualityTests(renderer);

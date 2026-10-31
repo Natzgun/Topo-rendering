@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numeric>
 #include <set>
@@ -117,7 +118,7 @@ void checkMapper(const OrganVolume &v, int bands, float overlap) {
     }
 }
 void writeFixture(const std::filesystem::path &path, bool labels,
-                  bool shifted = false, bool truncated = false) {
+                  bool shifted = false, bool truncated = false, int labelValue = 1) {
   std::array<unsigned char, 352> h{};
   const auto put = [&](auto value, unsigned offset) {
     std::memcpy(h.data() + offset, &value, sizeof(value));
@@ -129,8 +130,8 @@ void writeFixture(const std::filesystem::path &path, bool labels,
   put(int16_t{4}, 70);
   put(int16_t{16}, 72);
   put(352.f, 108);
-  put(labels ? 1.f / 65535.f : 1.f, 112);
-  put(labels ? 32768.f / 65535.f : -1024.f, 116);
+  put(labels ? float(labelValue) / 65535.f : 1.f, 112);
+  put(labels ? float(labelValue) * 32768.f / 65535.f : -1024.f, 116);
   h[123] = 2;
   put(int16_t{1}, 254);
   put(-0.7f, 280);
@@ -199,6 +200,54 @@ void niftiTests() {
     rejected = true;
   }
   require(rejected, "Truncated NIfTI accepted");
+
+  const auto list = dir / "LiST";
+  std::filesystem::create_directories(list / "volume");
+  std::filesystem::create_directories(list / "segmentations");
+  const auto uncompressFixture = [](const auto &input, const auto &output) {
+    gzFile file = gzopen(input.string().c_str(), "rb");
+    require(file, "Cannot open compressed fixture");
+    std::ofstream out(output, std::ios::binary);
+    std::array<char, 512> buffer{};
+    int n = 0;
+    while ((n = gzread(file, buffer.data(), buffer.size())) > 0)
+      out.write(buffer.data(), n);
+    gzclose(file);
+    require(n == 0 && out.good(), "Cannot write uncompressed fixture");
+  };
+  writeFixture(dir / "volume-0.nii.gz", false);
+  writeFixture(dir / "labels-0.nii.gz", true, false, false, 2);
+  uncompressFixture(dir / "volume-0.nii.gz", list / "volume/volume-8.nii");
+  uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-8.nii");
+  const auto tumor = loadMedicalVolume(list.string());
+  require(tumor.listSegmentation && tumor.organs == std::vector<int>{2} &&
+              tumor.labels[13] == 2 && tumor.density[13] == 13 &&
+              std::string(organName(tumor, 2)) == "Tumor" &&
+              std::string(organName(source, 2)) == "Bladder",
+          "LiST labels, HU or dataset-specific names incorrect");
+  require(cropOrgan(tumor, 2, ScalarField::Hounsfield).count == 1,
+          "LiST tumor mask did not reach rendering crop");
+  auto mixed = tumor;
+  mixed.labels[0] = 1;
+  const auto context = cropOrgan(mixed, 2, ScalarField::Hounsfield, 1);
+  require(context.count == 1 && context.mask[13] == 1 && context.mask[0] == 0 &&
+              context.contextMask[0] == 1 && context.contextMask[13] == 0 &&
+              context.sourceIds[13] == 13 && mixed.labels[0] == 1,
+          "Liver context must not enter the tumor topology mask or alter source labels");
+  const auto forest = volumeMergeTree(context, false);
+  unsigned members = 0;
+  for (const auto &node : forest.nodes) members += node.members.size();
+  require(members == 1, "Liver context entered the tumor merge tree");
+  writeFixture(dir / "labels-0.nii.gz", true, true, false, 2);
+  uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-8.nii");
+  rejected = false;
+  try { loadMedicalVolume(list.string()); } catch (const std::exception &) { rejected = true; }
+  require(rejected, "Misaligned LiST segmentation accepted");
+  writeFixture(dir / "labels-0.nii.gz", true, false, false, 3);
+  uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-8.nii");
+  rejected = false;
+  try { loadMedicalVolume(list.string()); } catch (const std::exception &) { rejected = true; }
+  require(rejected, "Unsupported LiST label accepted");
 }
 } // namespace
 int main(int argc, char **argv) {

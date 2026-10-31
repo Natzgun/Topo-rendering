@@ -102,10 +102,10 @@ bool MedicalView::frame(int fw, int fh) {
   ImGui::BeginDisabled(busy);
   ImGui::SetNextItemWidth(200);
   ImGui::BeginDisabled(mode_ == 5);
-  if (ImGui::BeginCombo("Organ", organName(label_))) {
+  if (ImGui::BeginCombo("Organ", source_ ? organName(*source_, label_) : organName(label_))) {
     if (source_)
       for (int label : source_->organs)
-        if (ImGui::Selectable(organName(label), label_ == label)) {
+        if (ImGui::Selectable(organName(*source_, label), label_ == label)) {
           label_ = label;
           request();
         }
@@ -188,6 +188,7 @@ bool MedicalView::frame(int fw, int fh) {
                ? renderSettings_.forInteraction() : renderSettings_;
   };
   volumeRenderer_.topologyEnabled((segmentation_ || trilinear_) && topologyRendering_);
+  volumeRenderer_.anatomicalContext(showLiverContext_, liverContextExtinction_);
   if (!io.WantCaptureMouse) {
     if (inside(volumePos, volumeSize)) {
       if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {

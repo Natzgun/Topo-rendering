@@ -2,6 +2,9 @@
 in vec2 uv;
 out vec4 color;
 uniform sampler3D densityTexture, maskTexture, scalarTexture, coverageTexture;
+uniform sampler3D anatomicalContextTexture;
+uniform bool anatomicalContextEnabled, anatomicalContextAvailable;
+uniform float anatomicalContextExtinction;
 uniform sampler1D transferTexture;
 uniform mat4 inverseView, sceneToVoxel, voxelToPatient, gradientToPatient;
 uniform vec3 dimensions;
@@ -28,6 +31,8 @@ uniform bool smoothNormals, ambientOcclusion, linearCompositing;
 uniform float normalRadiusMm, aoDistanceMm, aoStrength;
 const vec3 background = vec3(0.055, 0.077, 0.105);
 const vec3 gold = vec3(1.0, 0.76, 0.30);
+const vec3 liverContextColor = vec3(0.10, 0.65, 0.68);
+const vec3 tumorColor = vec3(1.0, 0.24, 0.04);
 
 vec3 linearColor(vec3 c) {
   c = max(c, vec3(0));
@@ -261,9 +266,18 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   if (branch == -2) return vec4(1, 0, 1, 0);
   float weight = branch == -3 ? 1.0 : domainCoverage(p, branch);
   float mask = round(texture(maskTexture, p).r * 255.0);
+  // Context is display-only: no graph owner, ROI, pick or scalar sweep.
+  if (anatomicalContextEnabled && mask < 0.5 && weight <= 0.0 && queryMode == 0) {
+    float context = texture(anatomicalContextTexture, p).r;
+    return vec4(liverContextColor, context * anatomicalContextExtinction);
+  }
   if (weight <= 0.0 || (sublevelOnly && (mask < 0.5 || texture(scalarTexture, p).r > threshold)))
     return vec4(0);
   vec4 m = optical(topologyEnabled ? sample.x : texture(densityTexture, p).r, branch == -3 ? 0 : branch);
+  if (anatomicalContextAvailable) {
+    m.rgb = tumorColor;
+    m.a = max(m.a, 0.12);
+  }
   if (topologyEnabled && selectedBranch >= 0) {
     if (focus(branch)) m.rgb = mix(m.rgb, gold, 0.2);
     else m.a *= contextOpacity;
@@ -415,8 +429,11 @@ void main() {
       c = background;
     if (sublevelOnly && mask > 0.5 && !included)
       c *= 0.22;
+    if (anatomicalContextEnabled && texture(anatomicalContextTexture, t).r > 0.5)
+      c = mix(c, liverContextColor, 0.65);
     if (mask > 0.5 && included)
-      c = mix(c, vec3(0.2, 0.8, 0.75), sublevelOnly ? 0.7 : 0.22);
+      c = mix(c, anatomicalContextAvailable ? tumorColor : vec3(0.2, 0.8, 0.75),
+              anatomicalContextAvailable ? 0.85 : sublevelOnly ? 0.7 : 0.22);
     if (mask > 1.5 && included)
       c = mix(c, gold, 0.7);
     if (topologyEnabled && selectedBranch >= 0) {

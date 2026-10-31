@@ -54,7 +54,8 @@ void MedicalView::request() {
       result.organ.count = result.source->density.size();
       const auto range = std::minmax_element(result.organ.density.begin(), result.organ.density.end());
       result.organ.minimum = *range.first; result.organ.maximum = *range.second;
-    } else result.organ = cropOrgan(*result.source, label, static_cast<ScalarField>(field));
+    } else result.organ = cropOrgan(*result.source, label, static_cast<ScalarField>(field),
+                                    result.source->listSegmentation && label == 2 ? 1 : 0);
     if (mode == 5) { /* Full-domain trilinear analysis above; never crop by labels. */ }
     else if (mode == 0)
       result.graph = volumeMapper(result.organ, intervals, overlap);
@@ -86,7 +87,7 @@ void MedicalView::request() {
     for (auto &edge : result.graph.edges)
       edge.path = {result.graph.nodes[edge.from].position,
                    result.graph.nodes[edge.to].position};
-    std::cout << "CT " << (mode == 5 ? "full native domain" : organName(label)) << " / "
+    std::cout << "CT " << (mode == 5 ? "full native domain" : organName(*result.source, label)) << " / "
               << (field == 0 ? "HU" : "superior mm") << " / mode " << mode
               << ": " << result.organ.count << " voxels, "
               << result.graph.nodes.size() << " nodes, "

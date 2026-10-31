@@ -23,6 +23,7 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(1, &transferTexture_);
   glGenTextures(1, &coverageTexture_);
   glGenTextures(1, &lightingFieldTexture_);
+  glGenTextures(1, &anatomicalContextTexture_);
   glGenTextures(6, topologyTextures_);
   glGenBuffers(4, topologyBuffers_);
   transferFunction(TransferFunction{});
@@ -32,6 +33,7 @@ VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(1, &transferTexture_);
   glDeleteTextures(1, &coverageTexture_);
   glDeleteTextures(1, &lightingFieldTexture_);
+  glDeleteTextures(1, &anatomicalContextTexture_);
   glDeleteTextures(6, topologyTextures_);
   glDeleteBuffers(4, topologyBuffers_);
   glDeleteVertexArrays(1, &vao_);
@@ -57,6 +59,9 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
   branchCount_ = 0;
   selectedBranch_ = -1;
   dimensions_ = volume.dimensions;
+  hasAnatomicalContext_ = !volume.contextMask.empty();
+  if (hasAnatomicalContext_ && volume.contextMask.size() != volume.mask.size())
+    throw std::invalid_argument("Anatomical context dimensions differ from organ mask");
   voxelToPatient_ = volume.voxelToPatient;
   minimumSpacing_ = std::min({glm::length(glm::vec3(voxelToPatient_[0])),
                               glm::length(glm::vec3(voxelToPatient_[1])),
@@ -117,6 +122,19 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
     glTexParameteri(GL_TEXTURE_3D, axis, GL_CLAMP_TO_EDGE);
   glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, dimensions_.x, dimensions_.y,
                dimensions_.z, 0, GL_RED, GL_UNSIGNED_BYTE, coverage.data());
+  if (hasAnatomicalContext_) {
+    std::vector<uint8_t> context(volume.contextMask.size());
+    std::transform(volume.contextMask.begin(), volume.contextMask.end(), context.begin(),
+                   [](uint8_t value) { return value ? 255 : 0; });
+    glActiveTexture(GL_TEXTURE12);
+    glBindTexture(GL_TEXTURE_3D, anatomicalContextTexture_);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+      glTexParameteri(GL_TEXTURE_3D, axis, GL_CLAMP_TO_EDGE);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, dimensions_.x, dimensions_.y,
+                 dimensions_.z, 0, GL_RED, GL_UNSIGNED_BYTE, context.data());
+  }
   // A normalized, organ-weighted Gaussian field is used for shading only.
   // The PL interpolant, thresholds and native source arrays remain unchanged.
   const auto lighting = volumeLightingField(volume);
@@ -161,6 +179,9 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   glDisable(GL_CULL_FACE);
   shader_.use();
   shader_.set("topologyEnabled", topologyEnabled_);
+  shader_.set("anatomicalContextEnabled", hasAnatomicalContext_ && contextEnabled_);
+  shader_.set("anatomicalContextAvailable", hasAnatomicalContext_);
+  shader_.set("anatomicalContextExtinction", std::clamp(contextExtinction_, 0.f, .1f));
   shader_.set("trilinearMode", trilinearTree_ != nullptr);
   shader_.set("nativeUniformMaterial", nativeUniformMaterial_);
   shader_.set("nativeNodeCount", trilinearTree_ ? int(trilinearTree_->nodes.size()) : 0);
@@ -224,6 +245,7 @@ void VolumeRenderer::configureRendering(const VolumeRenderSettings &settings) {
 }
 
 void VolumeRenderer::bindTextures() {
+  bindTexture(shader_, "anatomicalContextTexture", 12, GL_TEXTURE_3D, anatomicalContextTexture_);
   bindTexture(shader_, "nativeNodes", 10, GL_TEXTURE_BUFFER, topologyTextures_[4]);
   bindTexture(shader_, "nativeArcs", 11, GL_TEXTURE_BUFFER, topologyTextures_[5]);
   bindTexture(shader_, "densityTexture", 0, GL_TEXTURE_3D, textures_[0]);

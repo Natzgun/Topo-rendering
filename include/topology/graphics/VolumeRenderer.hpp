@@ -16,6 +16,10 @@ public:
   VolumeRenderer &operator=(const VolumeRenderer &) = delete;
   void upload(const OrganVolume &volume);
   void transferFunction(const TransferFunction &transfer);
+  void anatomicalContext(bool enabled, float extinction) {
+    contextEnabled_ = enabled;
+    contextExtinction_ = extinction;
+  }
   void select(const OrganVolume &volume, const std::vector<unsigned> *members);
   void topology(const ContourSegmentation &segmentation,
                 const ContourBranches &branches);
@@ -57,6 +61,9 @@ private:
   Shader shader_;
   GLuint textures_[3]{}, transferTexture_ = 0, coverageTexture_ = 0, vao_ = 0;
   GLuint lightingFieldTexture_ = 0;
+  GLuint anatomicalContextTexture_ = 0;
+  bool hasAnatomicalContext_ = false, contextEnabled_ = true;
+  float contextExtinction_ = .008f;
   glm::mat4 sceneToVoxel_{1};
   glm::mat4 voxelToPatient_{1};
   glm::ivec3 dimensions_{};

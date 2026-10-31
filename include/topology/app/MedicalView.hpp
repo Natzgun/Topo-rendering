@@ -77,6 +77,8 @@ private:
   float overlap_ = 0.35f, sweep_ = 0.5f, center_ = 40, width_ = 400,
         opacity_ = 0.35f;
   bool loaded_ = false, band_ = false, playing_ = false;
+  bool showLiverContext_ = true;
+  float liverContextExtinction_ = .008f;
   double computeMs_ = 0;
   double volumeInteractionUntil_ = 0;
   unsigned graphComponents_ = 0;
