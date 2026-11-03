@@ -11,6 +11,12 @@ remain acceptance gates; small fixtures do not close them.**
 ./build/topology_lab --ct --ct-dir ct-org --medical-mode trilinear
 ```
 
+The default domain is the selected organ's rectangular box plus 20 mm, retaining
+all native samples inside. Use **Domain / ROI...** or `--roi-margin-mm` to adjust
+the margin, or `--full-ct` for complete-image analysis. Crop coordinates are local
+indices with a translated patient affine; tree lookup and CPU fallback borrow the
+same retained cropped field. See [domain details](trilinear-production-tree.md).
+
 - Enable **Native branch rendering** in the branch window.
 - Edit a local TF or select **Inherit TF**. Detail grouping preserves hidden edits.
 - Select a branch in the tree/list to highlight it in the volume and slice.

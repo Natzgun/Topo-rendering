@@ -16,8 +16,9 @@ void panel(const char *name, ImVec2 position, ImVec2 size) {
 }
 } // namespace
 MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
-                         int selected)
-    : directory_(std::move(directory)), label_(organ), field_(field),
+                         int selected, bool fullCT, float roiMarginMm)
+    : directory_(std::move(directory)), fullCT_(fullCT), roiMarginMm_(roiMarginMm),
+      label_(organ), field_(field),
       mode_(mode), initialSelection_(selected) {
   camera_.distance = 5.0f;
   graphCamera_.distance = 5.3f;
@@ -99,11 +100,11 @@ bool MedicalView::frame(int fw, int fh) {
   if (ImGui::Button("Teaching surfaces"))
     back = true;
   ImGui::SameLine();
-  ImGui::TextUnformatted(mode_ == 5 ? "CT LAB / complete native trilinear field" : "CT LAB / native organ voxels");
+  ImGui::TextUnformatted("CT LAB / rectangular analysis domain");
   ImGui::BeginDisabled(busy);
   ImGui::SetNextItemWidth(200);
-  ImGui::BeginDisabled(mode_ == 5);
-  if (ImGui::BeginCombo("Organ", source_ ? organName(*source_, label_) : organName(label_))) {
+  ImGui::BeginDisabled(fullCT_);
+  if (ImGui::BeginCombo("ROI organ", source_ ? organName(*source_, label_) : organName(label_))) {
     if (source_)
       for (int label : source_->organs)
         if (ImGui::Selectable(organName(*source_, label), label_ == label)) {
@@ -112,8 +113,10 @@ bool MedicalView::frame(int fw, int fh) {
         }
     ImGui::EndCombo();
   }
+  ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::SetNextItemWidth(260);
+  ImGui::BeginDisabled(mode_ == 5);
   if (ImGui::Combo("Field", &field_,
                    "CT intensity (HU)\0Superior height (mm)\0"))
     request();
@@ -122,7 +125,7 @@ bool MedicalView::frame(int fw, int fh) {
   if (ImGui::Combo(
           "Graph", &mode_,
           "Mapper\0Merge tree (sublevels)\0Split tree (superlevels)\0Reeb "
-           "preview (band adjacency)\0Contour tree (PL)\0Contour tree (trilinear, full CT)\0"))
+           "preview (band adjacency)\0Contour tree (PL)\0Contour tree (trilinear)\0"))
     request();
   ImGui::BeginDisabled(mode_ == 1 || mode_ == 2 || mode_ == 4 || mode_ == 5);
   ImGui::SameLine();
@@ -135,11 +138,39 @@ bool MedicalView::frame(int fw, int fh) {
   ImGui::SameLine();
   if (ImGui::Button("Recompute"))
     request();
+  ImGui::SameLine();
+  if (ImGui::Button("Domain / ROI...")) ImGui::OpenPopup("Analysis domain");
+  if (ImGui::BeginPopup("Analysis domain")) {
+    ImGui::Checkbox("Full CT (expensive)", &fullCT_);
+    ImGui::BeginDisabled(fullCT_);
+    ImGui::SliderFloat("Organ margin (mm)", &roiMarginMm_, 0, 100, "%.1f");
+    ImGui::TextWrapped("Selected organ bounding box; LiST includes liver and tumor. "
+                      "All surrounding CT samples inside the box are retained.");
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("All algorithms analyze the full box, not just the organ or tumor mask. "
+                      "Changing the domain can change the graph. The margin is "
+                      "clipped at CT boundaries; it is not a clinical safety margin.");
+    if (mode_ == 5) {
+      if (!treeCacheStatus_.empty()) ImGui::TextWrapped("%s", treeCacheStatus_.c_str());
+      ImGui::TextWrapped("Completed trilinear trees persist in the dataset's .cache/trilinear-v1 folder. "
+                        "Branch measures are refreshed after loading a tree.");
+    }
+    if (ImGui::Button("Apply domain")) {
+      ImGui::CloseCurrentPopup();
+      request();
+    }
+    if (mode_ == 5 && ImGui::Button("Rebuild tree (ignore cache)")) {
+      ImGui::CloseCurrentPopup();
+      request(true);
+    }
+    ImGui::EndPopup();
+  }
   ImGui::EndDisabled();
   if (busy) {
     ImGui::TextUnformatted("Computing on a worker thread...");
     if (mode_ == 5 && buildState_) {
-      const char *stages[]{"Cells", "Exact ordering", "Join sweep", "Split sweep", "Combination", "Ownership", "Measures"};
+      const char *stages[]{"Cells", "Exact ordering", "Join sweep", "Split sweep", "Combination", "Ownership", "Measures",
+                           "Cache fingerprint", "Reading cache", "Writing cache"};
       const auto done = buildState_->completed.load(), total = buildState_->total.load();
       ImGui::SameLine();
       ImGui::Text("%s: %zu / %zu", stages[unsigned(buildState_->stage.load())], done, total);
@@ -153,11 +184,18 @@ bool MedicalView::frame(int fw, int fh) {
       request();
   } else if (loaded_) {
     ImGui::Text("%u %s voxels | Full graph: %zu nodes | %zu edges | %d graph cycles | %.0f ms",
-                organ_.count, trilinear_ ? "native" : "organ", graph_.nodes.size(), graph_.edges.size(),
+                organ_.count, "box", graph_.nodes.size(), graph_.edges.size(),
                 graphCycles_, computeMs_);
     ImGui::TextDisabled("Visible: %zu nodes / %zu edges | Viewer %.0f FPS | %.1f ms/frame",
                         visible_.nodes.size(), visible_.edges.size(), io.Framerate,
                         1000.f / std::max(1.f, io.Framerate));
+    ImGui::TextDisabled("Analyzed box: %d x %d x %d | Original index offset: %d, %d, %d",
+                          organ_.dimensions.x, organ_.dimensions.y, organ_.dimensions.z,
+                          organ_.offset.x, organ_.offset.y, organ_.offset.z);
+    if (trilinear_) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("| Tree: %s", treeCacheHit_ ? "cached" : "computed");
+    }
   }
   ImGui::End();
   if (!loaded_ || pending_.valid())

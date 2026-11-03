@@ -1,4 +1,5 @@
 #include "topology/app/MedicalView.hpp"
+#include "topology/medical/TrilinearCache.hpp"
 #include "topology/topology/GraphLayout.hpp"
 #include <imgui.h>
 #include <algorithm>
@@ -9,7 +10,7 @@
 #include <stdexcept>
 
 namespace topology {
-void MedicalView::request() {
+void MedicalView::request(bool rebuildTree) {
   if (pending_.valid())
     return;
   if (mode_ == 5) field_ = 0;
@@ -21,6 +22,8 @@ void MedicalView::request() {
   const int label = label_, field = field_, mode = mode_,
             intervals = intervals_;
   const float overlap = overlap_;
+  const bool fullCT = fullCT_;
+  const float roiMarginMm = roiMarginMm_;
   buildState_ = std::make_shared<BuildState>();
   const auto state = buildState_;
   pending_ = std::async(std::launch::async, [=] {
@@ -29,17 +32,30 @@ void MedicalView::request() {
         source ? source
                : std::make_shared<MedicalVolume>(loadMedicalVolume(directory));
     const auto start = std::chrono::steady_clock::now();
+    const auto box = fullCT ? VolumeBox{glm::ivec3(0), result.source->dimensions}
+                           : organVolumeBox(*result.source, label, roiMarginMm);
+    result.roiOffset = box.low;
     if (mode == 5) {
+      result.analysisSource = result.source;
+      if (!fullCT) {
+        result.analysisSource = std::make_shared<MedicalVolume>(cropMedicalVolume(*result.source, box));
+      }
+      const auto &analysis = *result.analysisSource;
       TrilinearBuildOptions options;
       options.cancelled = [state] { return state->cancel.load(); };
       options.progress = [state](auto p) {
         state->completed = p.completed; state->total = p.total; state->stage = p.stage;
       };
-      result.trilinear = std::make_shared<TrilinearContourTree>(trilinearProductionTree(*result.source, options));
-      result.exploration = std::make_shared<TrilinearExploration>(*result.trilinear, *result.source,
-          result.source->density.size(), options);
+      auto cached = cachedTrilinearProductionTree(analysis,
+          std::filesystem::path(directory) / ".cache" / "trilinear-v1", options, rebuildTree);
+      result.treeCacheHit = cached.hit;
+      result.treeCacheStatus = std::move(cached.status);
+      std::cout << result.treeCacheStatus << '\n';
+      result.trilinear = std::make_shared<TrilinearContourTree>(std::move(cached.tree));
+      result.exploration = std::make_shared<TrilinearExploration>(*result.trilinear, analysis,
+          analysis.density.size(), options);
       result.continuous = std::make_shared<TrilinearContinuousMeasures>(
-          trilinearContinuousMeasures(*result.trilinear, *result.exploration, *result.source));
+          trilinearContinuousMeasures(*result.trilinear, *result.exploration, analysis));
       result.branches = std::shared_ptr<ContourBranches>(result.exploration, &result.exploration->hierarchy);
       result.graph = trilinearOrderingGraph(*result.trilinear);
       for (unsigned i = 0; i < result.graph.nodes.size(); ++i) {
@@ -47,16 +63,16 @@ void MedicalView::request() {
         result.graph.nodes[i].position.y = float(v.a.convert_to<long double>() +
             v.b.convert_to<long double>()*std::sqrt(v.d.convert_to<long double>()));
       }
-      result.organ.dimensions = result.source->dimensions;
-      result.organ.voxelToPatient = result.source->voxelToPatient;
-      result.organ.density = result.source->density;
-      result.organ.mask.assign(result.source->density.size(), 1);
-      result.organ.count = result.source->density.size();
+      result.organ.dimensions = analysis.dimensions;
+      result.organ.voxelToPatient = analysis.voxelToPatient;
+      result.organ.offset = result.roiOffset;
+      result.organ.density = analysis.density;
+      result.organ.mask.assign(analysis.density.size(), 1);
+      result.organ.count = analysis.density.size();
       const auto range = std::minmax_element(result.organ.density.begin(), result.organ.density.end());
       result.organ.minimum = *range.first; result.organ.maximum = *range.second;
-    } else result.organ = cropOrgan(*result.source, label, static_cast<ScalarField>(field),
-                                    result.source->listSegmentation && label == 2 ? 1 : 0);
-    if (mode == 5) { /* Full-domain trilinear analysis above; never crop by labels. */ }
+    } else result.organ = cropRectangularVolume(*result.source, box, static_cast<ScalarField>(field));
+    if (mode == 5) { /* Analyze the entire rectangular box, never a label mask. */ }
     else if (mode == 0)
       result.graph = volumeMapper(result.organ, intervals, overlap);
     else if (mode == 1 || mode == 2)
@@ -87,7 +103,7 @@ void MedicalView::request() {
     for (auto &edge : result.graph.edges)
       edge.path = {result.graph.nodes[edge.from].position,
                    result.graph.nodes[edge.to].position};
-    std::cout << "CT " << (mode == 5 ? "full native domain" : organName(*result.source, label)) << " / "
+    std::cout << "CT " << (fullCT ? "full CT box" : "rectangular organ ROI") << " / "
               << (field == 0 ? "HU" : "superior mm") << " / mode " << mode
               << ": " << result.organ.count << " voxels, "
               << result.graph.nodes.size() << " nodes, "
@@ -113,6 +129,9 @@ void MedicalView::receiveResult() {
     if (!result.error.empty())
       throw std::runtime_error(result.error);
     organ_ = std::move(result.organ);
+    analysisSource_ = std::move(result.analysisSource);
+    treeCacheHit_ = result.treeCacheHit;
+    treeCacheStatus_ = std::move(result.treeCacheStatus);
     graph_ = std::move(result.graph);
     segmentation_ = std::move(result.segmentation);
     branches_ = std::move(result.branches);

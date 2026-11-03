@@ -34,7 +34,7 @@ Application::Application(RunOptions options)
   if (medicalMode_)
     medical_ = std::make_unique<MedicalView>(
         options_.ctDirectory, options_.organ, options_.field,
-        options_.medicalMode, options_.selectedNode);
+        options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm);
   rebuildSurface();
 }
 
@@ -73,7 +73,7 @@ void Application::drawHeader(float width) {
     if (!medical_)
       medical_ = std::make_unique<MedicalView>(
           options_.ctDirectory, options_.organ, options_.field,
-          options_.medicalMode, options_.selectedNode);
+          options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm);
   }
   ImGui::SameLine(width - 330);
   ImGui::Text("Scalar field:  f(x, y, z) = y");
@@ -436,7 +436,7 @@ int Application::run() {
         if (!medical_)
           medical_ = std::make_unique<MedicalView>(
               options_.ctDirectory, options_.organ, options_.field,
-              options_.medicalMode, options_.selectedNode);
+              options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm);
       }
       if (ImGui::IsKeyPressed(ImGuiKey_Escape))
         glfwSetWindowShouldClose(window_.handle(), true);

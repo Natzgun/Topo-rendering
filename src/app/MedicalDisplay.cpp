@@ -143,6 +143,8 @@ void MedicalView::displayControls(float range) {
     ImGui::OpenPopup("DVR quality");
   qualityEditor();
   if (ImGui::CollapsingHeader("Method / limitations")) {
+    ImGui::TextWrapped("All methods analyze the rectangular box, including surrounding tissues. "
+                      "Organ labels locate the box; they do not restrict graph membership.");
     ImGui::TextWrapped(
         "Mapper: overlapping scalar intervals. Merge/split: discrete component "
         "forests; equal values processed together. Node ROI selects its branch "

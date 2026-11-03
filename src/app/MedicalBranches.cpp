@@ -14,7 +14,7 @@ void MedicalView::selectBranch(int branch) {
       for (unsigned i = 0; i < visibleNodes_.size(); ++i)
         if (visibleNodes_[i] == extremum) selected_ = int(i);
       const auto anchor = trilinear_->nodes[extremum].anchor;
-      if (anchor < source_->density.size())
+      if (anchor < organ_.density.size())
         slice_ = anchor / (std::size_t(organ_.dimensions.x)*organ_.dimensions.y);
     }
     playing_ = false;

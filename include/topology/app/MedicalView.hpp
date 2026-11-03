@@ -10,7 +10,7 @@ namespace topology {
 class MedicalView {
 public:
   MedicalView(std::string directory, int organ, int field, int mode,
-              int selected);
+              int selected, bool fullCT = false, float roiMarginMm = 20.f);
   ~MedicalView();
   bool frame(int framebufferWidth, int framebufferHeight);
   bool ready() const { return loaded_ && !pending_.valid(); }
@@ -19,6 +19,8 @@ public:
 private:
   struct Result {
     std::shared_ptr<const MedicalVolume> source;
+    std::shared_ptr<const MedicalVolume> analysisSource;
+    glm::ivec3 roiOffset{};
     OrganVolume organ;
     Graph graph;
     std::shared_ptr<ContourSegmentation> segmentation;
@@ -26,9 +28,11 @@ private:
     std::shared_ptr<TrilinearContourTree> trilinear;
     std::shared_ptr<TrilinearExploration> exploration;
     std::shared_ptr<TrilinearContinuousMeasures> continuous;
+    bool treeCacheHit = false;
+    std::string treeCacheStatus;
     std::string error;
   };
-  void request();
+  void request(bool rebuildTree = false);
   void receiveResult();
   void analysisControls();
   void displayControls(float range);
@@ -42,6 +46,12 @@ private:
   void anatomicalAppearance();
   std::string directory_, error_;
   std::shared_ptr<const MedicalVolume> source_;
+  // The trilinear tree borrows this field; keep it separate from the full CT.
+  std::shared_ptr<const MedicalVolume> analysisSource_;
+  bool fullCT_ = false;
+  float roiMarginMm_ = 20.f;
+  bool treeCacheHit_ = false;
+  std::string treeCacheStatus_;
   std::future<Result> pending_;
   struct BuildState {
     std::atomic<bool> cancel{false};

@@ -26,6 +26,13 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("Expected --hu-threshold 19..90");
       } else if (argument == "--ct-dir")
         options.ctDirectory = value();
+      else if (argument == "--full-ct")
+        options.fullCT = true;
+      else if (argument == "--roi-margin-mm") {
+        options.roiMarginMm = std::stof(value());
+        if (!std::isfinite(options.roiMarginMm) || options.roiMarginMm < 0 || options.roiMarginMm > 100)
+          throw std::invalid_argument("Expected --roi-margin-mm 0..100");
+      }
       else if (argument == "--organ") {
         options.organ = std::stoi(value());
         if (options.organ < 1 || options.organ > 6)
@@ -95,6 +102,8 @@ int main(int argc, char **argv) {
                "  --field hu|height --medical-mode "
                 "mapper|merge|split|reeb-preview|contour|trilinear\n"
                "  --select-node N           Select a visible CT graph node\n"
+               "  --roi-margin-mm 0..100    Organ box margin for every medical mode (default 20 mm)\n"
+               "  --full-ct                 Analyze full CT instead of organ box in any medical mode\n"
                "  --frames N                 Render N frames in a hidden "
                "window\n"
                "  --screenshot output.ppm    Save the last frame (first if "

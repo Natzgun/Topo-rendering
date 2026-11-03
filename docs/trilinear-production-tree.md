@@ -1,7 +1,8 @@
 # Native trilinear tree construction and branch exploration
 
-An event-driven CPU constructor and **Contour tree (trilinear, full CT)** analysis
-mode are implemented. They preserve the complete CT domain and native HU.
+An event-driven CPU constructor and **Contour tree (trilinear)** analysis mode
+are implemented. The viewer defaults to a rectangular selected-organ ROI with
+a 20 mm physical margin; native HU are preserved without masking or resampling.
 Full `volume-8` construction is undergoing acceptance; small-fixture success alone
 does not close that gate. GPU trilinear classification remains stage 5.
 
@@ -12,10 +13,18 @@ does not close that gate. GPU trilinear classification remains stage 5.
 ./build-core/trilinear_production --ct-dir ct-org
 ./build-core/trilinear_production --ct-dir ct-org --kernel-threads 8 --explore
 ./build/topology_lab --ct --ct-dir ct-org --medical-mode trilinear
+./build/topology_lab --ct --ct-dir ct-org --medical-mode trilinear --full-ct
 ```
 
-The headless default is the two-peak example. Real-data commands use the current
-loader without organ cropping or resampling. SIGINT cancels headless construction;
+The headless default is the two-peak example. Headless real-data commands still
+use the complete CT. The viewer accepts `--roi-margin-mm 0..100` or `--full-ct`,
+and **Domain / ROI... → Apply domain** changes the domain interactively. LiST
+liver/tumor selections enclose both labels; other selections use their own label.
+All samples inside the box, including background, belong to the analysis domain.
+The crop affine preserves original patient coordinates; the header reports its
+original-index offset. A cropped tree is not guaranteed to match the full-CT tree.
+The margin is clipped at acquisition boundaries, not a clinical safety margin.
+SIGINT cancels headless construction;
 the viewer shows worker progress and a Cancel button. The existing PL mode stays
 independent.
 `--explore` also constructs the branch hierarchy, native support measures and
@@ -31,6 +40,34 @@ nodes, arcs and native owners.
 batch preparation/coordinator wall-seconds. Worker times sum across threads; they
 are not elapsed-time estimates. Profiling is opt-in to avoid per-cell clock calls
 in normal construction.
+
+## Persistent viewer cache
+
+The viewer saves completed production trees under `<ct-dir>/.cache/trilinear-v1/`.
+Entries are keyed by SHA-256 of analyzed HU, dimensions, patient affine and a
+format/algorithm version. Identical fields share entries even across Debug and
+Release builds. Labels and display settings do not affect a tree; a different
+ROI only requires rebuilding when its resulting analyzed field changes.
+
+Exact rational/radical coefficients, arcs and native ownership are persisted;
+no pointers or rounded critical heights are stored. Lookup indices are restored
+against the current retained field. Payload checksums, structural checks and
+allocation budgets reject corrupt or incompatible entries and rebuild normally.
+Unique temporary files and atomic replacement prevent interrupted/concurrent
+writes from publishing partial trees. Cache I/O errors are nonfatal and reported
+in **Domain / ROI...** and the console. Cancellation still propagates.
+
+**Recompute** reuses the cache. **Domain / ROI... → Rebuild tree (ignore cache)**
+replaces the matching entry after successful construction. The cache has no
+automatic eviction: old ROI entries consume disk space until removed. Native
+ownership alone takes five bytes per analyzed sample, plus exact tree records.
+Deleting this dedicated cache directory only removes derived data.
+
+The first run must finish the tree; partial cell processing cannot be resumed.
+Branch hierarchy/support measures, bounded continuous measures, TF edits and GPU
+resources are not cached. A cache hit still hashes/reads data and refreshes those
+derived results. Full-data speedup remains to be measured. Increment the cache
+version whenever production construction semantics or serialization changes.
 
 ## Construction and lookup
 
@@ -120,8 +157,9 @@ Original HU are never modified by these display operations.
 - Compare Algorithm 1 lookup with exact global band lookup, and Fenwick support
   measures with direct ancestor accumulation. Test rounded ranks, cancellation
   and budget refusal.
-- The viewer smoke labels only one of two peaks. It must still show all 45 native
-  samples, three nodes and two arcs, select a branch and produce an OpenGL frame.
+- The viewer smoke exercises the default margin, a zero-margin box around either
+  organ, the full-CT override, and a LiST tumor selection enclosing both liver and
+  tumor. It selects a branch and renders fixtures with cropped and full domains.
 
 Run `ctest --test-dir build --output-on-failure -R 'trilinear|branch|volume_lighting'`.
 The viewer smoke is registered with GPU tests and an available Python interpreter.

@@ -81,12 +81,35 @@ For the local LiST case 8, load its uncompressed CT and segmentation with:
 ./build/topology_lab --ct --ct-dir dataset/LiST --organ 1 --field hu --medical-mode mapper
 ```
 
-LiST label 1 selects liver and label 2 selects tumor; choose either in the
-organ menu or with `--organ`. When tumor is selected, its orange mask is shown
-with a translucent teal liver context. The graph and selection still analyze
-only tumor voxels; the liver context can be hidden or made more transparent in
-**DISPLAY**. The native trilinear mode instead analyzes the complete CT and can
-take substantial time and memory.
+All medical modes analyze and render a **rectangular organ box**, with a
+configurable 20 mm margin by default. Every sample inside the box participates,
+including surrounding tissues and unlabeled voxels. The segmentation only locates
+the box; the graph is no longer restricted to liver or tumor masks.
+
+LiST label 1 is liver and label 2 is tumor; either selection in **ROI organ** or
+`--organ` encloses both labels. Other datasets use the selected organ label.
+
+```bash
+prime-run ./build/topology_lab --ct --ct-dir dataset/LiST --organ 1 \
+  --medical-mode mapper --roi-margin-mm 20
+```
+
+In every medical mode, **Domain / ROI...** changes the margin or enables **Full CT
+(expensive)**; press **Apply domain** to rebuild. `--full-ct` restores full-image
+analysis from the command line. The header reports the analyzed box dimensions
+and its offset in original CT indices. Cropping preserves HU, sample spacing and
+patient coordinates, but changes the analysis domain and potentially its tree.
+Margins are clipped to the CT boundary and are not clinical safety margins.
+The full CT remains in RAM for organ switching; only the chosen box is analyzed
+and uploaded. Interactive box drawing over a full-CT preview is not implemented.
+
+Completed trilinear trees are cached automatically in
+`<ct-dir>/.cache/trilinear-v1/`. Reopening the same field skips tree construction;
+the header shows **Tree: cached**. Branch measures and GPU resources are rebuilt.
+**Domain / ROI... → Rebuild tree (ignore cache)** forces a fresh tree. The first
+run must finish construction; the cache is not a checkpoint for interrupted work.
+Caching other algorithms remains pending; shared rectangular cropping is available
+in Mapper, merge/split, Reeb preview, PL and trilinear modes.
 
 For CT-ORG, place matching `volume-8.nii.gz` and `labels-8.nii.gz` in `ct-org/`,
 or use `--ct-dir`. CT-ORG labels include liver (1), bladder (2), lungs (3),
@@ -106,12 +129,14 @@ with **Recompute**.
 | Mapper | Overlapping intervals on native 6-neighbor voxels; shared-voxel edges |
 | Merge / split | Discrete sublevel / superlevel component forests; simultaneous equal values |
 | Reeb preview | Finite-band adjacency approximation, not exact Reeb extraction |
-| Contour tree (PL) | Continuous tetrahedral interpolant; rejects masks with tunnels |
+| Contour tree (PL) | Continuous tetrahedral interpolant on the filled rectangular box |
+| Contour tree (trilinear) | Native trilinear field on rectangular organ ROI, or explicit full CT |
 
 Contour interpolation retains voxel-center samples, averages HU at shared cube
 corners, and evaluates height in physical coordinates. It can differ from the
-6-neighbor graph. Bladder supports extraction; local liver is rejected with two
-tunnels. See [architecture](docs/architecture.md) for domain and ROI details.
+6-neighbor graph. The library still supports explicit organ masks and rejects
+masked domains with tunnels; the viewer's filled rectangular box avoids those
+mask-induced domain holes. See [architecture](docs/architecture.md) for details.
 
 **Display min. voxels** hides nodes and incident edges without changing the
 computed graph or statistics. Hidden nodes and sparse Mapper overlap can make
