@@ -18,8 +18,11 @@ does not close that gate. GPU trilinear classification remains stage 5.
 
 The headless default is the two-peak example. Headless real-data commands still
 use the complete CT. The viewer accepts `--roi-margin-mm 0..100` or `--full-ct`,
-and **Domain / ROI... → Apply domain** changes the domain interactively. LiST
-liver/tumor selections enclose both labels; other selections use their own label.
+and **Domain / ROI... → Preview domain** changes the domain interactively. The
+interactive viewer shows CT first; **Compute tree** starts exact construction
+without hiding the volume or slices. LiST liver/tumor selections enclose both
+labels by default; `--roi-selected-label` or custom bounds support a smaller local
+box. See [local CT exploration](medical-local-exploration.md). Other selections use their own label.
 All samples inside the box, including background, belong to the analysis domain.
 The crop affine preserves original patient coordinates; the header reports its
 original-index offset. A cropped tree is not guaranteed to match the full-CT tree.
@@ -57,7 +60,7 @@ Unique temporary files and atomic replacement prevent interrupted/concurrent
 writes from publishing partial trees. Cache I/O errors are nonfatal and reported
 in **Domain / ROI...** and the console. Cancellation still propagates.
 
-**Recompute** reuses the cache. **Domain / ROI... → Rebuild tree (ignore cache)**
+**Compute tree** reuses the cache. **Domain / ROI... → Rebuild tree (ignore cache)**
 replaces the matching entry after successful construction. The cache has no
 automatic eviction: old ROI entries consume disk space until removed. Native
 ownership alone takes five bytes per analyzed sample, plus exact tree records.
@@ -65,8 +68,9 @@ Deleting this dedicated cache directory only removes derived data.
 
 The first run must finish the tree; partial cell processing cannot be resumed.
 Branch hierarchy/support measures, bounded continuous measures, TF edits and GPU
-resources are not cached. A cache hit still hashes/reads data and refreshes those
-derived results. Full-data speedup remains to be measured. Increment the cache
+resources are not cached. A cache hit still hashes/reads data and refreshes native
+branch results and GPU resources; continuous bounds are now opt-in in the viewer.
+Full-data speedup remains to be measured. Increment the cache
 version whenever production construction semantics or serialization changes.
 
 ## Construction and lookup
@@ -130,6 +134,8 @@ The branch window supports persistence, native support estimates and conservativ
 continuous volume/hypervolume bounds, with adjustable detail and Show all branches.
 It reports exclusive/descendant-inclusive support, continuous uncertainty, parent
 selection, local TF creation and inheritance. Hidden children retain edits.
+Continuous bounds run on a separate worker only after **Compute continuous bounds
+(optional)** is requested; native branch exploration does not wait for them.
 
 Support metrics are quadrature estimates on clipped native dual cells. Production
 subtree hypervolume uses each ancestor's own attachment through HU-ordered

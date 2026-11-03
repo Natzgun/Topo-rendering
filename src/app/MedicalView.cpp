@@ -18,16 +18,17 @@ void panel(const char *name, ImVec2 position, ImVec2 size) {
 } // namespace
 MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
                          int selected, bool fullCT, float roiMarginMm, bool includeRelatedLabels,
-                         bool autoAnalyze)
+                         bool autoAnalyze, bool autoContinuousMeasures)
     : directory_(std::move(directory)), fullCT_(fullCT), roiMarginMm_(roiMarginMm),
-      includeRelatedLabels_(includeRelatedLabels), label_(organ), field_(field),
+      includeRelatedLabels_(includeRelatedLabels), autoContinuousMeasures_(autoContinuousMeasures),
+      label_(organ), field_(field),
       mode_(mode), initialSelection_(selected) {
   camera_.distance = 5.0f;
   graphCamera_.distance = 5.3f;
   if (field_ == 0)
     anatomicalAppearance();
   renderSettings_.contextOpacity = .15f;
-  request(false, !autoAnalyze);
+  request(false, !(autoAnalyze || selected >= 0));
 }
 MedicalView::~MedicalView() {
   if (buildState_) buildState_->cancel = true;
@@ -93,6 +94,7 @@ void MedicalView::select(int node) {
   }
 }
 bool MedicalView::frame(int fw, int fh) {
+  receiveContinuousMeasures();
   receiveResult();
   const auto &io = ImGui::GetIO();
   const auto size = io.DisplaySize;
@@ -212,20 +214,17 @@ bool MedicalView::frame(int fw, int fh) {
     if (ImGui::Button("Retry"))
       request();
   } else if (loaded_) {
-    ImGui::Text("%u %s voxels | Full graph: %zu nodes | %zu edges | %d graph cycles | %.0f ms",
-                organ_.count, "box", graph_.nodes.size(), graph_.edges.size(),
-                graphCycles_, computeMs_);
-    ImGui::TextDisabled("Visible: %zu nodes / %zu edges | Viewer %.0f FPS | %.1f ms/frame",
-                        visible_.nodes.size(), visible_.edges.size(), io.Framerate,
-                        1000.f / std::max(1.f, io.Framerate));
-    ImGui::TextDisabled("Analyzed box: %d x %d x %d | Original index offset: %d, %d, %d",
-                          organ_.dimensions.x, organ_.dimensions.y, organ_.dimensions.z,
-                          organ_.offset.x, organ_.offset.y, organ_.offset.z);
-    if (trilinear_) {
-      ImGui::SameLine();
-      ImGui::TextDisabled("| Tree: %s", treeCacheHit_ ? "cached" : "computed");
-    } else if (mode_ == 5) {
-      ImGui::TextDisabled("CT preview only: adjust the domain, then press Compute tree.");
+    ImGui::Text("%u samples | Box %d x %d x %d | %s", organ_.count,
+        organ_.dimensions.x, organ_.dimensions.y, organ_.dimensions.z,
+        mode_ == 5 && !trilinear_ ? "CT preview only" :
+        trilinear_ ? treeCacheHit_ ? "Tree: cached" : "Tree: computed" : "Graph ready");
+    if (ImGui::IsItemHovered()) {
+      ImGui::BeginTooltip();
+      ImGui::Text("Original index offset: %d, %d, %d", organ_.offset.x, organ_.offset.y, organ_.offset.z);
+      ImGui::Text("Full graph: %zu nodes / %zu edges / %d cycles", graph_.nodes.size(), graph_.edges.size(), graphCycles_);
+      ImGui::Text("Visible: %zu nodes / %zu edges | %.0f FPS", visible_.nodes.size(), visible_.edges.size(), io.Framerate);
+      if (!graph_.nodes.empty()) ImGui::Text("Analysis: %.0f ms", computeMs_);
+      ImGui::EndTooltip();
     }
   }
   ImGui::End();
@@ -444,7 +443,8 @@ bool MedicalView::frame(int fw, int fh) {
     text->AddText({p.x + 12, p.y + 8}, IM_COL32(210, 225, 235, 255), title);
   };
   caption(volumePos, branches_ && topologyRendering_
-                         ? "PL branch DVR / right-click: select"
+                         ? trilinear_ ? "Trilinear branch DVR / right-click: select"
+                                      : "PL branch DVR / right-click: select"
                          : "DVR / drag to orbit");
   caption({volumePos.x, volumePos.y + volumeSize.y - 26},
           "Research only / not validated for surgical planning");
@@ -461,12 +461,17 @@ bool MedicalView::frame(int fw, int fh) {
                          : mode_ == 1 ? "MERGE FOREST / sublevels"
                          : mode_ == 2 ? "SPLIT FOREST / superlevels"
                          : mode_ == 3 ? "REEB PREVIEW / finite bands"
+                         : mode_ == 5 ? trilinear_ ? "CONTOUR TREE / native trilinear"
+                                                  : "CT PREVIEW / topology not available yet"
                                       : "CONTOUR FOREST / tetrahedral PL");
   char bounds[120];
   std::snprintf(bounds, sizeof(bounds), "%.1f .. %.1f %s | %u components",
                 organ_.minimum, organ_.maximum, field_ == 0 ? "HU" : "mm",
                 graphComponents_);
-  caption({graphTitlePos.x, graphTitlePos.y + 22}, bounds);
+  caption({graphTitlePos.x, graphTitlePos.y + 22}, mode_ == 5 && !trilinear_
+      ? treePending_ ? "Computing exact tree; CT views remain interactive"
+                     : "Adjust Domain / ROI, then press Compute tree"
+      : bounds);
   if (!graph3D_) {
     const auto b = graphView_.bounds(organ_.minimum, organ_.maximum);
     const int digits = std::clamp(static_cast<int>(std::ceil(-std::log10(

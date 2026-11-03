@@ -59,6 +59,15 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     if magic != b"P6" or maximum != b"255" or len(colors) < 10:
         raise AssertionError("CT-only preview did not draw a nonempty native slice")
     print("PASS CT preview renders native slices without constructing a tree")
+    for extra in (["--ct-preview", "--ct-analyze"],
+                  ["--ct-preview", "--ct-continuous-measures"],
+                  ["--ct-preview", "--select-node", "0"]):
+        invalid = subprocess.run(
+            [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", "trilinear", *extra],
+            capture_output=True, text=True, timeout=10,
+        )
+        if invalid.returncode == 0:
+            raise AssertionError(f"Conflicting preview options accepted: {extra}")
     result = subprocess.run(
         [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", "trilinear",
          "--frames", "3", "--select-node", "1", "--screenshot", str(root / "frame.ppm")],
@@ -70,6 +79,8 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         raise AssertionError(f"Full-domain trilinear UI result missing: {result.stdout}")
     if "CT preview rendered while topology pending" not in result.stdout:
         raise AssertionError(f"Trilinear build hid its CT preview: {result.stdout}")
+    if "Continuous measures ready" in result.stdout:
+        raise AssertionError("Default tree construction still waits for optional continuous measures")
     image = (root / "frame.ppm").read_bytes()
     if not image.startswith(b"P6") or len(image) < 10000:
         raise AssertionError("Trilinear branch UI did not produce a valid frame")
@@ -85,6 +96,14 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         raise AssertionError(f"Warm viewer did not reuse persisted tree: {result.stdout}\n{result.stderr}")
     if not (root / "cached.ppm").read_bytes().startswith(b"P6"):
         raise AssertionError("Cached tree did not render a valid frame")
+    result = subprocess.run(
+        [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", "trilinear",
+         "--ct-continuous-measures", "--frames", "3", "--select-node", "1"],
+        capture_output=True, text=True, timeout=60,
+    )
+    if result.returncode or "Continuous measures ready" not in result.stdout:
+        raise AssertionError(f"Optional continuous bounds failed: {result.stdout}\n{result.stderr}")
+    print("PASS branch exploration without continuous bounds and explicit optional computation")
     for extra, expected in [
         (["--roi-margin-mm", "0"], "8 voxels, 2 nodes, 1 edges"),
         (["--roi-margin-mm", "0", "--organ", "2"], "8 voxels, 2 nodes, 1 edges"),

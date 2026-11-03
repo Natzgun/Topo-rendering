@@ -24,6 +24,7 @@ struct RunOptions {
   float roiMarginMm = 20.f;
   bool includeRelatedLabels = true;
   bool ctPreview = false, ctAnalyze = false;
+  bool ctContinuousMeasures = false;
 };
 
 class Application {

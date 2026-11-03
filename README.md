@@ -87,7 +87,10 @@ including surrounding tissues and unlabeled voxels. The segmentation only locate
 the box; the graph is no longer restricted to liver or tumor masks.
 
 LiST label 1 is liver and label 2 is tumor; either selection in **ROI organ** or
-`--organ` encloses both labels. Other datasets use the selected organ label.
+`--organ` encloses both labels by default. Use `--roi-selected-label` for a local
+tumor box, or disable **Include related LiST liver + tumor labels**. Other datasets
+use the selected organ label. **Custom voxel box** accepts original CT bounds for
+a particular lesion; the box still includes surrounding samples, not just its mask.
 
 ```bash
 prime-run ./build/topology_lab --ct --ct-dir dataset/LiST --organ 1 \
@@ -95,17 +98,23 @@ prime-run ./build/topology_lab --ct --ct-dir dataset/LiST --organ 1 \
 ```
 
 In every medical mode, **Domain / ROI...** changes the margin or enables **Full CT
-(expensive)**; press **Apply domain** to rebuild. `--full-ct` restores full-image
-analysis from the command line. The header reports the analyzed box dimensions
-and its offset in original CT indices. Cropping preserves HU, sample spacing and
+(expensive)**. Trilinear mode starts with the native CT preview: press **Preview
+domain** to inspect a box, then **Compute tree** when ready. The volume and slices
+remain interactive during computation and after cancellation. Other modes use
+**Apply domain** to rebuild. `--full-ct` restores full-image
+analysis from the command line. The header reports the analyzed box dimensions;
+hover over it for the offset in original CT indices. Cropping preserves HU, sample spacing and
 patient coordinates, but changes the analysis domain and potentially its tree.
 Margins are clipped to the CT boundary and are not clinical safety margins.
 The full CT remains in RAM for organ switching; only the chosen box is analyzed
 and uploaded. Interactive box drawing over a full-CT preview is not implemented.
+See [local CT exploration](docs/medical-local-exploration.md) for local tumor
+domains, preview-only runs and optional continuous branch measures.
 
 Completed trilinear trees are cached automatically in
 `<ct-dir>/.cache/trilinear-v1/`. Reopening the same field skips tree construction;
-the header shows **Tree: cached**. Branch measures and GPU resources are rebuilt.
+the header shows **Tree: cached** after **Compute tree**. Native branch measures
+and GPU resources are rebuilt; continuous bounds are computed only on request.
 **Domain / ROI... → Rebuild tree (ignore cache)** forces a fresh tree. The first
 run must finish construction; the cache is not a checkpoint for interrupted work.
 Caching other algorithms remains pending; shared rectangular cropping is available

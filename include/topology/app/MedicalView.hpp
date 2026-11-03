@@ -11,10 +11,11 @@ class MedicalView {
 public:
   MedicalView(std::string directory, int organ, int field, int mode,
               int selected, bool fullCT = false, float roiMarginMm = 20.f,
-              bool includeRelatedLabels = true, bool autoAnalyze = false);
+              bool includeRelatedLabels = true, bool autoAnalyze = false,
+              bool autoContinuousMeasures = false);
   ~MedicalView();
   bool frame(int framebufferWidth, int framebufferHeight);
-  bool ready() const { return loaded_ && !pending_.valid(); }
+  bool ready() const { return loaded_ && !pending_.valid() && !pendingMeasures_.valid(); }
   const std::string &error() const { return error_; }
 
 private:
@@ -28,7 +29,6 @@ private:
     std::shared_ptr<ContourBranches> branches;
     std::shared_ptr<TrilinearContourTree> trilinear;
     std::shared_ptr<TrilinearExploration> exploration;
-    std::shared_ptr<TrilinearContinuousMeasures> continuous;
     bool treeCacheHit = false;
     std::string treeCacheStatus;
     std::string error;
@@ -36,6 +36,8 @@ private:
   };
   void request(bool rebuildTree = false, bool previewOnly = true);
   void requestTree(bool rebuildTree);
+  void requestContinuousMeasures();
+  void receiveContinuousMeasures();
   void receiveResult();
   void analysisControls();
   void displayControls(float range);
@@ -73,6 +75,10 @@ private:
   std::shared_ptr<TrilinearContourTree> trilinear_;
   std::shared_ptr<TrilinearExploration> exploration_;
   std::shared_ptr<TrilinearContinuousMeasures> continuous_;
+  std::future<std::shared_ptr<TrilinearContinuousMeasures>> pendingMeasures_;
+  std::shared_ptr<const TrilinearContourTree> measuresTree_;
+  std::string measuresError_;
+  bool autoContinuousMeasures_ = false;
   int trilinearCriterion_ = 0;
   float trilinearThreshold_ = 0;
   std::unique_ptr<BranchTransfer> branchTransfer_;

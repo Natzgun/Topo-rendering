@@ -57,8 +57,7 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       result.organ.minimum = *range.first; result.organ.maximum = *range.second;
       return result; // Publish the CT before starting any topology work.
     } else result.organ = cropRectangularVolume(*result.source, box, static_cast<ScalarField>(field));
-    if (mode == 5) { /* Analyze the entire rectangular box, never a label mask. */ }
-    else if (mode == 0)
+    if (mode == 0)
       result.graph = volumeMapper(result.organ, intervals, overlap);
     else if (mode == 1 || mode == 2)
       result.graph = volumeMergeTree(result.organ, mode == 2);
@@ -128,8 +127,6 @@ void MedicalView::requestTree(bool rebuildTree) {
     result.trilinear = std::make_shared<TrilinearContourTree>(std::move(cached.tree));
     result.exploration = std::make_shared<TrilinearExploration>(*result.trilinear, analysis,
         analysis.density.size(), options);
-    result.continuous = std::make_shared<TrilinearContinuousMeasures>(
-        trilinearContinuousMeasures(*result.trilinear, *result.exploration, analysis));
     result.branches = std::shared_ptr<ContourBranches>(result.exploration, &result.exploration->hierarchy);
     result.graph = trilinearOrderingGraph(*result.trilinear);
     for (unsigned i = 0; i < result.graph.nodes.size(); ++i) {
@@ -168,7 +165,8 @@ void MedicalView::receiveResult() {
     branches_ = std::move(result.branches);
     trilinear_ = std::move(result.trilinear);
     exploration_ = std::move(result.exploration);
-    continuous_ = std::move(result.continuous);
+    continuous_.reset();
+    measuresError_.clear();
     branchTransfer_.reset();
     selectedBranch_ = -1;
     graphView_ = {};
@@ -210,7 +208,7 @@ void MedicalView::receiveResult() {
                            : std::max(1.f, organ_.maximum - organ_.minimum);
     }
     loaded_ = true;
-    slice_ = organ_.dimensions.z / 2;
+    if (!trilinear_) slice_ = organ_.dimensions.z / 2;
     filterGraph();
     if (initialSelection_ >= 0 && !result.preview) {
       if (initialSelection_ >= static_cast<int>(visible_.nodes.size()))
@@ -223,9 +221,40 @@ void MedicalView::receiveResult() {
       std::cout << "CT preview ready: " << organ_.count << " native samples; topology not required\n";
       if (analyzeAfterPreview_) requestTree(rebuildAfterPreview_);
     }
+    if (trilinear_ && autoContinuousMeasures_) requestContinuousMeasures();
   } catch (const std::exception &e) {
     error_ = e.what();
     treePending_ = false; // A failed/cancelled tree must not hide the CT preview.
+    std::cerr << "CT analysis: " << error_ << (loaded_ ? "; CT preview retained\n" : "\n");
   }
+}
+
+void MedicalView::requestContinuousMeasures() {
+  if (!trilinear_ || continuous_ || pendingMeasures_.valid()) return;
+  const auto tree = trilinear_;
+  const auto exploration = exploration_;
+  const auto source = analysisSource_;
+  measuresTree_ = tree;
+  measuresError_.clear();
+  pendingMeasures_ = std::async(std::launch::async, [tree, exploration, source] {
+    return std::make_shared<TrilinearContinuousMeasures>(
+        trilinearContinuousMeasures(*tree, *exploration, *source));
+  });
+}
+
+void MedicalView::receiveContinuousMeasures() {
+  if (!pendingMeasures_.valid() ||
+      pendingMeasures_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  try {
+    auto measures = pendingMeasures_.get();
+    // An old domain's optional work may finish after a new preview/tree is loaded.
+    if (measuresTree_ == trilinear_) {
+      continuous_ = std::move(measures);
+      std::cout << "Continuous measures ready (optional branch bounds)\n";
+    }
+  } catch (const std::exception &e) {
+    if (measuresTree_ == trilinear_) measuresError_ = e.what();
+  }
+  measuresTree_.reset();
 }
 } // namespace topology

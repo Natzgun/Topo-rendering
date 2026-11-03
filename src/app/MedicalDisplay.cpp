@@ -68,10 +68,10 @@ void MedicalView::analysisControls() {
   ImGui::Text("f = %.2f %s | %s", threshold, field_ == 0 ? "HU" : "mm",
               mode_ == 5 ? "native trilinear" : mode_ == 4 ? "tetrahedral PL" : "6-neighbor");
   ImGui::SetNextItemWidth(110);
-  ImGui::BeginDisabled(bool(branches_));
+  ImGui::BeginDisabled(bool(branches_) || mode_ == 5);
   if (ImGui::SliderInt("Display min. voxels", &minimumSize_, 0, 512))
     filterGraph();
-  if (minimumSize_ > 0 && !branches_)
+  if (minimumSize_ > 0 && !branches_ && mode_ != 5)
     ImGui::TextWrapped("Filtered drawing: deleting nodes/edges can break paths and hide cycles. Set 0 for the full graph.");
   ImGui::EndDisabled();
   ImGui::SameLine();
@@ -84,7 +84,9 @@ void MedicalView::analysisControls() {
     ImGui::Text("ROI %d: %zu voxels | [%.2f, %.2f]", selected_,
                 node.members.size(), node.lower, node.upper);
   } else
-    ImGui::TextDisabled("Click a node to inspect its CT region.");
+    ImGui::TextDisabled(mode_ == 5 && !trilinear_
+        ? "CT preview: compute a tree to select branches."
+        : "Click a node to inspect its CT region.");
 }
 
 void MedicalView::displayControls(float range) {

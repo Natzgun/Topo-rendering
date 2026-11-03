@@ -12,6 +12,16 @@ Hidden `--frames N` runs retain automatic analysis for reproducible graph tests;
 add `--ct-preview` to capture the CT without topology. Preview and analysis use
 the same native rectangular field, not a coarse/downsampled approximation.
 
+After the tree appears, persistence, native support estimates, selection and
+branch transfer functions are available immediately. Continuous volume and
+hypervolume bounds are not computed at startup. In **Branches**, press
+**Compute continuous bounds (optional)** to request them on another worker;
+their detail criteria remain disabled until results arrive. These are conservative
+bounds with explicit unresolved volume, not exact completed volume integrals.
+`--ct-continuous-measures` requests this optional stage for scripted runs.
+Changing the domain discards late bounds from the previous tree. An optional job
+already running finishes with its captured source; it does not block CT rendering.
+
 The default LiST analysis box encloses liver and tumor together. For a local
 tumor box, choose **ROI organ: Tumor**, open **Domain / ROI...**, uncheck
 **Include related LiST liver + tumor labels**, and choose a physical margin.

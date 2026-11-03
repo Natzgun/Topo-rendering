@@ -14,14 +14,33 @@ double report(const TrilinearCriticalValue &value) {
 void MedicalView::trilinearBranchEditor() {
   if (!showBranches_) return;
   ImGui::SetNextWindowSize({530, 650}, ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin("Trilinear branches / full CT", &showBranches_)) { ImGui::End(); return; }
+  if (!ImGui::Begin("Trilinear branches / analysis box", &showBranches_)) { ImGui::End(); return; }
   bool transferChanged = false;
   ImGui::Checkbox("Native branch rendering", &topologyRendering_);
   ImGui::TextWrapped("Display grouping preserves native HU and saved TF edits. "
       "Small branches remain available; support estimates are not continuous volume.");
-  bool changed = ImGui::Combo("Detail criterion", &trilinearCriterion_,
-      "Persistence (HU)\0Native support (mm^3, estimate)\0Native hypervolume (HU*mm^3, estimate)\0"
-      "Continuous volume upper bound (mm^3)\0Continuous hypervolume upper bound (HU*mm^3)\0");
+  if (!continuous_) {
+    if (pendingMeasures_.valid())
+      ImGui::TextUnformatted("Optional continuous bounds computing; exploration remains available.");
+    else if (ImGui::Button("Compute continuous bounds (optional)"))
+      requestContinuousMeasures();
+    if (!measuresError_.empty()) ImGui::TextWrapped("%s", measuresError_.c_str());
+  }
+  const char *criteria[]{"Persistence (HU)", "Native support (mm^3, estimate)",
+      "Native hypervolume (HU*mm^3, estimate)", "Continuous volume upper bound (mm^3)",
+      "Continuous hypervolume upper bound (HU*mm^3)"};
+  bool changed = false;
+  if (ImGui::BeginCombo("Detail criterion", criteria[trilinearCriterion_])) {
+    for (int i = 0; i < 5; ++i) {
+      ImGui::BeginDisabled(i >= 3 && !continuous_);
+      if (ImGui::Selectable(criteria[i], trilinearCriterion_ == i)) {
+        trilinearCriterion_ = i;
+        changed = true;
+      }
+      ImGui::EndDisabled();
+    }
+    ImGui::EndCombo();
+  }
   changed |= ImGui::InputFloat("Minimum detail", &trilinearThreshold_, 0, 0, "%.4g");
   if (ImGui::Button("Show all branches")) { trilinearThreshold_ = 0; changed = true; }
   if (changed) {
@@ -36,9 +55,11 @@ void MedicalView::trilinearBranchEditor() {
     filterGraph();
     transferChanged = true;
   }
-  ImGui::Text("Unresolved continuous volume: %.6g mm^3", continuous_->unresolvedVolumeMm3.convert_to<double>());
-  ImGui::TextWrapped("Continuous-bound criteria keep potentially significant unresolved branches. "
-      "Bounds are conservative, not completed integration when unresolved volume is nonzero.");
+  if (continuous_) {
+    ImGui::Text("Unresolved continuous volume: %.6g mm^3", continuous_->unresolvedVolumeMm3.convert_to<double>());
+    ImGui::TextWrapped("Continuous-bound criteria keep potentially significant unresolved branches. "
+        "Bounds are conservative, not completed integration when unresolved volume is nonzero.");
+  }
   std::vector<unsigned> visible;
   for (unsigned b = 0; b < branches_->branches.size(); ++b)
     if (branchTransfer_->representative[b] == b) visible.push_back(b);
@@ -58,16 +79,18 @@ void MedicalView::trilinearBranchEditor() {
     const unsigned b = selectedBranch_;
     const auto &branch = branches_->branches[b];
     const auto &m = exploration_->measures[b];
-    const auto &continuous = continuous_->branches[b];
     ImGui::Separator();
     ImGui::Text("Branch %u | parent %d | persistence %.6g HU", b, branch.parent, double(m.persistenceHu));
     ImGui::Text("Native support: own %.6g / subtree %.6g mm^3 (estimate)",
         double(m.ownVolumeMm3), double(m.subtreeVolumeMm3));
     ImGui::Text("Native subtree hypervolume: %.6g HU*mm^3 (estimate)", double(m.subtreeHypervolumeHuMm3));
-    ImGui::Text("Continuous subtree volume: [%.6g, %.6g] mm^3",
-        continuous.subtreeVolume.lower.convert_to<double>(), continuous.subtreeVolume.upper.convert_to<double>());
-    ImGui::Text("Continuous subtree hypervolume: [%.6g, %.6g] HU*mm^3",
-        report(continuous.subtreeHypervolume.lower), report(continuous.subtreeHypervolume.upper));
+    if (continuous_) {
+      const auto &continuous = continuous_->branches[b];
+      ImGui::Text("Continuous subtree volume: [%.6g, %.6g] mm^3",
+          continuous.subtreeVolume.lower.convert_to<double>(), continuous.subtreeVolume.upper.convert_to<double>());
+      ImGui::Text("Continuous subtree hypervolume: [%.6g, %.6g] HU*mm^3",
+          report(continuous.subtreeHypervolume.lower), report(continuous.subtreeHypervolume.upper));
+    }
     ImGui::BeginDisabled(branch.parent < 0);
     if (ImGui::Button("Select parent")) selectBranch(branch.parent);
     ImGui::EndDisabled();

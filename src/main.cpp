@@ -34,6 +34,8 @@ int main(int argc, char **argv) {
         options.ctPreview = true;
       else if (argument == "--ct-analyze")
         options.ctAnalyze = true;
+      else if (argument == "--ct-continuous-measures")
+        options.ctContinuousMeasures = true;
       else if (argument == "--roi-margin-mm") {
         options.roiMarginMm = std::stof(value());
         if (!std::isfinite(options.roiMarginMm) || options.roiMarginMm < 0 || options.roiMarginMm > 100)
@@ -113,6 +115,7 @@ int main(int argc, char **argv) {
                "  --roi-selected-label      Box only the selected label (no LiST liver/tumor union)\n"
                "  --ct-preview              Load trilinear CT without computing topology\n"
                "  --ct-analyze              Start exact trilinear analysis after CT preview\n"
+               "  --ct-continuous-measures  Also compute optional continuous branch bounds\n"
                "  --frames N                 Render N frames in a hidden "
                "window\n"
                "  --screenshot output.ppm    Save the last frame (first if "
@@ -130,10 +133,13 @@ int main(int argc, char **argv) {
     if (options.smokeTest && options.medical)
       throw std::invalid_argument(
           "Use --ct --frames N for medical smoke rendering");
-    if (options.ctPreview && options.ctAnalyze)
-      throw std::invalid_argument("Use only one of --ct-preview and --ct-analyze");
+    if (options.ctPreview && (options.ctAnalyze || options.ctContinuousMeasures))
+      throw std::invalid_argument("--ct-preview cannot request topology or continuous measures");
     if (options.ctPreview && options.selectedNode >= 0)
       throw std::invalid_argument("--ct-preview has no graph to select");
+    if ((options.ctPreview || options.ctAnalyze || options.ctContinuousMeasures) &&
+        (!options.medical || options.medicalMode != 5))
+      throw std::invalid_argument("CT preview/analysis options require --ct --medical-mode trilinear");
     if (options.intensityExample && (options.medical || options.smokeTest))
       throw std::invalid_argument(
           "Use --hu-example separately from --ct and --smoke-test");
