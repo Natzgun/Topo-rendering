@@ -37,6 +37,11 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     for suffix in ("0", "8"):
         write_volume(root / f"volume-{suffix}.nii.gz", False)
         write_volume(root / f"labels-{suffix}.nii.gz", True)
+    if len(sys.argv) > 2:
+        ui = subprocess.run([sys.argv[2], directory], capture_output=True, text=True, timeout=60)
+        if ui.returncode:
+            raise AssertionError(f"Medical popup regression: {ui.stdout}\n{ui.stderr}")
+        print(ui.stdout.strip())
     result = subprocess.run(
         [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", "trilinear",
          "--ct-preview", "--frames", "2", "--screenshot", str(root / "preview.ppm")],

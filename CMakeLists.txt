@@ -186,10 +186,19 @@ if(BUILD_TESTING)
         target_compile_definitions(transfer_rendering_tests PRIVATE
             TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
         add_test(NAME transfer_rendering COMMAND transfer_rendering_tests)
+        # Exercise the real medical UI and ImGui draw ordering, not a mock layout.
+        get_target_property(VIEWER_TEST_SOURCES topology_lab SOURCES)
+        list(REMOVE_ITEM VIEWER_TEST_SOURCES src/main.cpp)
+        add_executable(medical_ui_tests tests/MedicalUiTests.cpp ${VIEWER_TEST_SOURCES})
+        target_link_libraries(medical_ui_tests PRIVATE topology_core imgui Threads::Threads)
+        target_compile_definitions(medical_ui_tests PRIVATE
+            TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+            TOPOLOGY_CT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ct-org")
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_Interpreter_FOUND)
             add_test(NAME trilinear_viewer_smoke COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/TrilinearViewerSmoke.py $<TARGET_FILE:topology_lab>)
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/TrilinearViewerSmoke.py $<TARGET_FILE:topology_lab>
+                $<TARGET_FILE:medical_ui_tests>)
         endif()
     endif()
 endif()

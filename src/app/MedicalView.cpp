@@ -408,7 +408,8 @@ bool MedicalView::frame(int fw, int fh) {
     graphRenderer_.drawGraph(vp(graphPos, graphSize), visible_, organ_.minimum,
                              organ_.maximum, threshold, false, selected_,
                              mode_ == 0, graphView_);
-  auto *text = ImGui::GetForegroundDrawList();
+  // Scene annotations belong above the OpenGL image, but below every ImGui window.
+  auto *text = ImGui::GetBackgroundDrawList();
   if (branches_ && selectedBranch_ >= 0) {
     const auto bounds = graphView_.bounds(organ_.minimum, organ_.maximum);
     const auto matrix = graphCamera_.matrix(graphSize.x / graphSize.y);
