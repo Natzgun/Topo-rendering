@@ -91,6 +91,13 @@ int main() {
     require(liver.low == glm::ivec3(4, 3, 2) && liver.high == glm::ivec3(8, 6, 4) &&
                 liver.low == tumor.low && liver.high == tumor.high,
             "LiST crop must include both liver and tumor for either selection");
+    const auto localTumor = organVolumeBox(v, 2, 0, false);
+    require(localTumor.low == glm::ivec3(6, 4, 2) && localTumor.high == glm::ivec3(8, 6, 4),
+            "Selected-label ROI still includes the whole liver");
+    const auto localSamples = cropRectangularVolume(v, localTumor, ScalarField::Hounsfield);
+    require(localSamples.count == 8 &&
+                std::all_of(localSamples.mask.begin(), localSamples.mask.end(), [](auto m) { return m == 1; }),
+            "Local tumor box must retain unlabeled surrounding samples");
     const auto clipped = organVolumeBox(v, 1, 100);
     require(clipped.low == glm::ivec3(0) && clipped.high == v.dimensions,
             "Large margin was not clipped to acquisition bounds");

@@ -10,7 +10,8 @@ namespace topology {
 class MedicalView {
 public:
   MedicalView(std::string directory, int organ, int field, int mode,
-              int selected, bool fullCT = false, float roiMarginMm = 20.f);
+              int selected, bool fullCT = false, float roiMarginMm = 20.f,
+              bool includeRelatedLabels = true);
   ~MedicalView();
   bool frame(int framebufferWidth, int framebufferHeight);
   bool ready() const { return loaded_ && !pending_.valid(); }
@@ -50,6 +51,8 @@ private:
   std::shared_ptr<const MedicalVolume> analysisSource_;
   bool fullCT_ = false;
   float roiMarginMm_ = 20.f;
+  bool includeRelatedLabels_ = true, customBox_ = false;
+  VolumeBox customBounds_;
   bool treeCacheHit_ = false;
   std::string treeCacheStatus_;
   std::future<Result> pending_;

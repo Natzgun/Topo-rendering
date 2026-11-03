@@ -105,6 +105,14 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         )
         if result.returncode or "12 voxels," not in result.stdout:
             raise AssertionError(f"LiST rectangular {mode} failed: {result.stdout}\n{result.stderr}")
+    for mode in (*other_modes, "trilinear"):
+        result = subprocess.run(
+            [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", mode,
+             "--organ", "2", "--roi-selected-label", "--roi-margin-mm", "0", "--frames", "2"],
+            capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode or "8 voxels," not in result.stdout:
+            raise AssertionError(f"Local tumor {mode} failed: {result.stdout}\n{result.stderr}")
     print("PASS organ-box selection, full CT override and LiST liver/tumor union")
     print("PASS rectangular HU/height/full-CT domains across all medical modes")
     print("PASS persistent tree cache reused across independent viewer processes")

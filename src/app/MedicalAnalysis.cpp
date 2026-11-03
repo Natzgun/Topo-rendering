@@ -24,6 +24,8 @@ void MedicalView::request(bool rebuildTree) {
   const float overlap = overlap_;
   const bool fullCT = fullCT_;
   const float roiMarginMm = roiMarginMm_;
+  const bool includeRelatedLabels = includeRelatedLabels_, customBox = customBox_;
+  const auto customBounds = customBounds_;
   buildState_ = std::make_shared<BuildState>();
   const auto state = buildState_;
   pending_ = std::async(std::launch::async, [=] {
@@ -33,7 +35,8 @@ void MedicalView::request(bool rebuildTree) {
                : std::make_shared<MedicalVolume>(loadMedicalVolume(directory));
     const auto start = std::chrono::steady_clock::now();
     const auto box = fullCT ? VolumeBox{glm::ivec3(0), result.source->dimensions}
-                           : organVolumeBox(*result.source, label, roiMarginMm);
+                           : customBox ? customBounds
+                           : organVolumeBox(*result.source, label, roiMarginMm, includeRelatedLabels);
     result.roiOffset = box.low;
     if (mode == 5) {
       result.analysisSource = result.source;

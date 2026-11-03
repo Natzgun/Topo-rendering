@@ -16,9 +16,9 @@ void panel(const char *name, ImVec2 position, ImVec2 size) {
 }
 } // namespace
 MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
-                         int selected, bool fullCT, float roiMarginMm)
+                         int selected, bool fullCT, float roiMarginMm, bool includeRelatedLabels)
     : directory_(std::move(directory)), fullCT_(fullCT), roiMarginMm_(roiMarginMm),
-      label_(organ), field_(field),
+      includeRelatedLabels_(includeRelatedLabels), label_(organ), field_(field),
       mode_(mode), initialSelection_(selected) {
   camera_.distance = 5.0f;
   graphCamera_.distance = 5.3f;
@@ -143,9 +143,23 @@ bool MedicalView::frame(int fw, int fh) {
   if (ImGui::BeginPopup("Analysis domain")) {
     ImGui::Checkbox("Full CT (expensive)", &fullCT_);
     ImGui::BeginDisabled(fullCT_);
+    ImGui::BeginDisabled(customBox_);
     ImGui::SliderFloat("Organ margin (mm)", &roiMarginMm_, 0, 100, "%.1f");
-    ImGui::TextWrapped("Selected organ bounding box; LiST includes liver and tumor. "
-                      "All surrounding CT samples inside the box are retained.");
+    ImGui::Checkbox("Include related LiST liver + tumor labels", &includeRelatedLabels_);
+    ImGui::TextWrapped("Uncheck for a box around only the selected label, e.g. tumor. "
+                      "All surrounding samples inside the box still participate.");
+    ImGui::EndDisabled();
+    if (source_) {
+      if (ImGui::Checkbox("Custom voxel box", &customBox_) && customBox_) {
+        customBounds_ = {organ_.offset, organ_.offset + organ_.dimensions};
+      }
+      if (customBox_) {
+        ImGui::InputInt3("First sample (x,y,z)", &customBounds_.low.x);
+        ImGui::InputInt3("End exclusive (x,y,z)", &customBounds_.high.x);
+        ImGui::TextWrapped("Original CT indices. Each axis needs at least two samples. "
+                          "Custom bounds replace the organ margin.");
+      }
+    }
     ImGui::EndDisabled();
     ImGui::TextWrapped("All algorithms analyze the full box, not just the organ or tumor mask. "
                       "Changing the domain can change the graph. The margin is "
@@ -155,6 +169,15 @@ bool MedicalView::frame(int fw, int fh) {
       ImGui::TextWrapped("Completed trilinear trees persist in the dataset's .cache/trilinear-v1 folder. "
                         "Branch measures are refreshed after loading a tree.");
     }
+    bool validBox = true;
+    if (source_ && customBox_ && !fullCT_)
+      for (int a = 0; a < 3; ++a)
+        validBox &= customBounds_.low[a] >= 0 &&
+            customBounds_.low[a] <= source_->dimensions[a] - 2 &&
+            customBounds_.high[a] >= customBounds_.low[a] + 2 &&
+            customBounds_.high[a] <= source_->dimensions[a];
+    if (!validBox) ImGui::TextUnformatted("Invalid box: check CT bounds and axis lengths.");
+    ImGui::BeginDisabled(!validBox);
     if (ImGui::Button("Apply domain")) {
       ImGui::CloseCurrentPopup();
       request();
@@ -163,6 +186,7 @@ bool MedicalView::frame(int fw, int fh) {
       ImGui::CloseCurrentPopup();
       request(true);
     }
+    ImGui::EndDisabled();
     ImGui::EndPopup();
   }
   ImGui::EndDisabled();

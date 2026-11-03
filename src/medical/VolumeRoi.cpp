@@ -29,7 +29,8 @@ void validate(const MedicalVolume &v) {
 }
 } // namespace
 
-VolumeBox organVolumeBox(const MedicalVolume &v, int label, float marginMm) {
+VolumeBox organVolumeBox(const MedicalVolume &v, int label, float marginMm,
+                         bool includeRelatedLabels) {
   validate(v);
   if (!std::isfinite(marginMm) || marginMm < 0 || label <= 0 || label > 255 || v.labels.empty())
     throw std::invalid_argument("Organ ROI requires labels and a finite nonnegative margin");
@@ -37,7 +38,7 @@ VolumeBox organVolumeBox(const MedicalVolume &v, int label, float marginMm) {
   bool present = false;
   // LiST separates tumor from liver. Either selection must enclose both, even
   // when a tumor label extends slightly beyond the liver segmentation.
-  const bool liverTumor = v.listSegmentation && (label == 1 || label == 2);
+  const bool liverTumor = includeRelatedLabels && v.listSegmentation && (label == 1 || label == 2);
   for (std::size_t i = 0; i < v.labels.size(); ++i) {
     present |= v.labels[i] == label;
     if (v.labels[i] != label && !(liverTumor && (v.labels[i] == 1 || v.labels[i] == 2))) continue;

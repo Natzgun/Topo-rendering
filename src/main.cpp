@@ -28,6 +28,8 @@ int main(int argc, char **argv) {
         options.ctDirectory = value();
       else if (argument == "--full-ct")
         options.fullCT = true;
+      else if (argument == "--roi-selected-label")
+        options.includeRelatedLabels = false;
       else if (argument == "--roi-margin-mm") {
         options.roiMarginMm = std::stof(value());
         if (!std::isfinite(options.roiMarginMm) || options.roiMarginMm < 0 || options.roiMarginMm > 100)
@@ -104,6 +106,7 @@ int main(int argc, char **argv) {
                "  --select-node N           Select a visible CT graph node\n"
                "  --roi-margin-mm 0..100    Organ box margin for every medical mode (default 20 mm)\n"
                "  --full-ct                 Analyze full CT instead of organ box in any medical mode\n"
+               "  --roi-selected-label      Box only the selected label (no LiST liver/tumor union)\n"
                "  --frames N                 Render N frames in a hidden "
                "window\n"
                "  --screenshot output.ppm    Save the last frame (first if "

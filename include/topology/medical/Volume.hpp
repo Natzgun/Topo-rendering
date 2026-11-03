@@ -53,7 +53,8 @@ MedicalVolume loadMedicalVolume(const std::string &directory);
 // Index-aligned box: low inclusive, high exclusive. All samples are retained,
 // including background and other labels; no masking or resampling is applied.
 struct VolumeBox { glm::ivec3 low{}, high{}; };
-VolumeBox organVolumeBox(const MedicalVolume &volume, int label, float marginMm);
+VolumeBox organVolumeBox(const MedicalVolume &volume, int label, float marginMm,
+                         bool includeRelatedLabels = true);
 MedicalVolume cropMedicalVolume(const MedicalVolume &volume, const VolumeBox &box);
 // Filled rectangular domain for discrete and PL algorithms. sourceIds refer to
 // the original CT; segmentation labels do not exclude any sample in the box.
