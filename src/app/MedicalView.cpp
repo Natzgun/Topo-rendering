@@ -23,6 +23,7 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
   graphCamera_.distance = 5.3f;
   if (field_ == 0)
     anatomicalAppearance();
+  renderSettings_.contextOpacity = .15f;
   request();
 }
 MedicalView::~MedicalView() {

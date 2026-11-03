@@ -223,6 +223,7 @@ void VolumeRenderer::configureRendering(const VolumeRenderSettings &settings) {
   shader_.set("jitter", settings.jitter);
   shader_.set("smoothMask", settings.smoothMask);
   shader_.set("contextOpacity", std::clamp(settings.contextOpacity, 0.f, 1.f));
+  shader_.set("desaturateContext", settings.desaturateContext && settings.contextOpacity < 1.f);
   shader_.set("revealFocus", settings.revealFocus);
   shader_.set("focusTransmittance",
               std::clamp(settings.focusTransmittance, 0.05f, 0.95f));

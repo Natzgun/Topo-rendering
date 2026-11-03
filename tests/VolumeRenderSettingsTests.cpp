@@ -21,6 +21,7 @@ int main() {
               detailed.ambientOcclusion,
           "Detailed lighting must remain available as an explicit choice");
   detailed.contextOpacity = .3f;
+  detailed.desaturateContext = false;
   detailed.revealFocus = true;
   detailed.focusTransmittance = .8f;
   const auto preview = detailed.forInteraction();
@@ -29,9 +30,18 @@ int main() {
               preview.linearCompositing && preview.smoothMask,
           "Interaction must reduce ray cost while retaining smooth appearance");
   require(preview.contextOpacity == detailed.contextOpacity &&
+              preview.desaturateContext == detailed.desaturateContext &&
               preview.revealFocus == detailed.revealFocus &&
               preview.focusTransmittance == detailed.focusTransmittance,
           "Interaction must not reset focus visibility settings");
+  const auto basic = VolumeRenderSettings{}.withSelectionFrom(detailed);
+  const auto anatomical = balanced.withSelectionFrom(detailed);
+  require(basic.contextOpacity == .3f && !basic.desaturateContext &&
+              basic.revealFocus && basic.focusTransmittance == .8f &&
+              !basic.smoothNormals && !basic.shadows &&
+              anatomical.smoothNormals && anatomical.linearCompositing &&
+              anatomical.contextOpacity == .3f && anatomical.revealFocus,
+          "Quality presets must preserve selection controls, not old quality");
   require(detailed.stepVoxels == .25f && detailed.shadows &&
               detailed.ambientOcclusion,
           "Preview derivation must not overwrite stationary quality settings");

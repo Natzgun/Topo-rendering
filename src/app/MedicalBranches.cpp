@@ -96,21 +96,8 @@ void MedicalView::branchEditor() {
   ImGui::EndChild();
   if (selectedBranch_ >= 0) {
     ImGui::Separator();
-    ImGui::SliderFloat("Context extinction", &renderSettings_.contextOpacity, 0,
-                       1, "%.2f");
-    ImGui::Checkbox("Reveal selected branch", &renderSettings_.revealFocus);
-    if (renderSettings_.revealFocus) {
-      ImGui::SliderFloat("Foreground transmittance",
-                         &renderSettings_.focusTransmittance, 0.05f, 0.95f,
-                         "%.2f");
-      ImGui::TextWrapped("View-dependent transparency: only foreground on rays "
-                         "reaching the selected branch is reduced. Anatomy is "
-                         "not moved; target visibility is not guaranteed.");
-    }
-    if (ImGui::Button("Restore full context")) {
-      renderSettings_.contextOpacity = 1;
-      renderSettings_.revealFocus = false;
-    }
+    ImGui::TextWrapped("Use Selection view in ANALYSIS to attenuate context, "
+                       "isolate or reveal this branch.");
     ImGui::TextDisabled(
         "Branches are topological regions, not anatomical labels.");
     const int source = branchTransfer_->source(selectedBranch_, *branches_);

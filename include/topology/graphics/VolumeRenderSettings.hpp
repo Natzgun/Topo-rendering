@@ -8,6 +8,7 @@ struct VolumeRenderSettings {
   float stepVoxels = 0.5f;
   // Display-only controls. No CT, segmentation or scalar topology is modified.
   float contextOpacity = 1.f;
+  bool desaturateContext = true;
   bool revealFocus = false, shadows = false;
   float focusTransmittance = 0.65f;
   float shadowDistanceMm = 30.f, shadowStrength = 0.65f;
@@ -16,6 +17,15 @@ struct VolumeRenderSettings {
        linearCompositing = false;
   float normalRadiusMm = 1.5f, aoDistanceMm = 4.f, aoStrength = 0.35f;
   bool adaptiveQuality = true;
+
+  VolumeRenderSettings withSelectionFrom(const VolumeRenderSettings &other) const {
+    auto settings = *this;
+    settings.contextOpacity = other.contextOpacity;
+    settings.desaturateContext = other.desaturateContext;
+    settings.revealFocus = other.revealFocus;
+    settings.focusTransmittance = other.focusTransmittance;
+    return settings;
+  }
 
   // Interactive default: smooth local lighting without secondary-ray effects.
   static VolumeRenderSettings anatomical() {

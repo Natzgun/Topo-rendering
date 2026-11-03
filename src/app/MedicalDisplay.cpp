@@ -6,7 +6,7 @@
 namespace topology {
 void MedicalView::anatomicalAppearance() {
   transfer_ = TransferFunction::softTissue();
-  renderSettings_ = VolumeRenderSettings::anatomical();
+  renderSettings_ = VolumeRenderSettings::anatomical().withSelectionFrom(renderSettings_);
   center_ = topologyCenter_ = 40;
   width_ = topologyWidth_ = 400;
   opacity_ = 1;
@@ -19,7 +19,37 @@ void MedicalView::analysisControls() {
   ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0);
   if (ImGui::SmallButton("Clear ROI"))
     select(-1);
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Selection..."))
+    ImGui::OpenPopup("Selection display");
   ImGui::EndDisabled();
+  if (ImGui::BeginPopup("Selection display")) {
+    ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0);
+    int selectionView = renderSettings_.contextOpacity >= 1.f ? 0
+                        : renderSettings_.contextOpacity <= 0.f ? 2 : 1;
+    if (ImGui::Combo("Selection view", &selectionView,
+                     "Normal\0Focus + context\0Isolate region\0")) {
+      renderSettings_.contextOpacity = selectionView == 0 ? 1.f
+                                      : selectionView == 2 ? 0.f : .15f;
+      if (selectionView != 1)
+        renderSettings_.revealFocus = false;
+    }
+    if (selectionView == 1) {
+      ImGui::SliderFloat("Context extinction", &renderSettings_.contextOpacity,
+                         .01f, .99f, "%.2f");
+      ImGui::Checkbox("Desaturate context", &renderSettings_.desaturateContext);
+    }
+    if (selectionView != 2) {
+      ImGui::Checkbox("Reveal selected region", &renderSettings_.revealFocus);
+      if (renderSettings_.revealFocus)
+        ImGui::SliderFloat("Foreground transmittance",
+                           &renderSettings_.focusTransmittance, .05f, .95f, "%.2f");
+    }
+    ImGui::TextDisabled("DVR only; CT slice remains a reference.");
+    ImGui::TextDisabled("Reveal reduces foreground; visibility is not guaranteed.");
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
+  }
   ImGui::SetNextItemWidth(-10);
   ImGui::SliderFloat("##scalar", &sweep_, 0, 1, "Sweep %.3f");
   if (ImGui::Button(playing_ ? "Pause" : "Play")) {
@@ -202,10 +232,10 @@ void MedicalView::qualityEditor() {
   ImGui::EndDisabled();
   ImGui::SameLine();
   if (ImGui::Button("Basic lighting"))
-    renderSettings_ = VolumeRenderSettings{};
+    renderSettings_ = VolumeRenderSettings{}.withSelectionFrom(renderSettings_);
   ImGui::SameLine();
   if (ImGui::Button("Detailed lighting (slower)"))
-    renderSettings_ = VolumeRenderSettings::detailed();
+    renderSettings_ = VolumeRenderSettings::detailed().withSelectionFrom(renderSettings_);
   ImGui::TextDisabled("Illustrative appearance, not tissue identification.");
   ImGui::Checkbox("Interactive quality", &renderSettings_.adaptiveQuality);
   ImGui::TextDisabled(

@@ -12,7 +12,7 @@ trilinear contour-tree viewer mode and does not replace this PL pipeline.
 
 1. Choose **Contour tree (PL)** and open **DISPLAY → Branches...**.
 2. Select a graph node/2D arc, a branch in the list, or right-click the slice/DVR.
-   The branch is highlighted in the graph and slice; the DVR subtly tints it.
+   The branch is highlighted in the graph and slice; the DVR tints it gold.
 3. Choose **Create local TF** to edit color and extinction independently.
    **Inherit TF** restores the closest ancestor's settings, falling back to the
    global TF. **Hide branch** zeros its local extinction.
@@ -51,13 +51,21 @@ when the organ, field or method is recomputed.
   **Local volumetric shadows (slower)**. Shadow reach is in physical mm;
   ambient fill and shadow strength control how much detail remains in dark areas.
   Compare with lighting disabled to avoid confusing shadows with tissue boundaries.
-- In **Branches...**, select a branch and enable **Reveal selected branch**.
+- Select a node or branch, then open **ANALYSIS → Selection...**. These controls
+  are shared by voxel-mask ROI, PL and native trilinear branch selection.
+  **Focus + context** starts at a context extinction factor of 0.15, with optional
+  desaturation. **Normal** restores full context; **Isolate region** hides all
+  nonselected volume samples, including liver context and scalar-band overlays.
+  Extinction factors are per-sample multipliers, not final image opacity.
+- Enable **Reveal selected region** to reduce foreground occlusion.
   **Foreground transmittance** controls how much light should reach its first
   nontransparent sample along each intersecting view ray. Rays without such a
-  sample are unchanged. **Context extinction** additionally scales all nonselected
-  branches, including context behind the focus; keep it at 1 to preserve context.
-- **Restore full context** disables these transparency adjustments. Neither mode
-  moves anatomy, changes HU/masks, nor edits the branch TF overrides.
+  sample are unchanged by reveal. **Context extinction** additionally scales all
+  nonselected samples, including context behind the focus.
+- Choosing **Normal** disables reveal and restores full context; **Clear ROI**
+  removes selection. Quality presets retain selection controls. None of these
+  controls moves anatomy, changes HU/masks, edits branch TF overrides or changes
+  the native CT slice reference.
 
 For a ray with foreground optical depth `tau`, focus revelation uses
 `scale = min(1, -log(requestedTransmittance) / tau)`. A prepass measures `tau`

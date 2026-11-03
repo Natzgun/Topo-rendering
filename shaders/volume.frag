@@ -24,6 +24,7 @@ uniform int nativeNodeCount;
 uniform samplerBuffer nativeNodes, nativeArcs;
 uniform vec3 queryPosition, pickUv, pickPixel;
 uniform bool revealFocus, shadows;
+uniform bool desaturateContext;
 uniform float contextOpacity, focusTransmittance, shadowDistanceMm,
     shadowStrength, ambient;
 uniform sampler3D lightingFieldTexture;
@@ -255,6 +256,18 @@ bool focus(int branch) {
   return topologyEnabled && branch >= 0 && selectedBranch >= 0 &&
          int(texelFetch(branchRecords, 2 * branch).w) == selectedBranch;
 }
+bool selectionActive() {
+  return hasSelection || (topologyEnabled && selectedBranch >= 0);
+}
+bool selectedAt(vec3 p, int branch) {
+  return focus(branch) || (hasSelection && texture(maskTexture, p).r * 255.0 > 1.5);
+}
+vec4 attenuateContext(vec4 m) {
+  m.a *= contextOpacity;
+  if (desaturateContext)
+    m.rgb = mix(m.rgb, vec3(dot(m.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.8);
+  return m;
+}
 // Shared by primary rays, focus prepass and secondary light rays.
 vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   gradient = vec3(0);
@@ -269,7 +282,8 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   // Context is display-only: no graph owner, ROI, pick or scalar sweep.
   if (anatomicalContextEnabled && mask < 0.5 && weight <= 0.0 && queryMode == 0) {
     float context = texture(anatomicalContextTexture, p).r;
-    return vec4(liverContextColor, context * anatomicalContextExtinction);
+    vec4 m = vec4(liverContextColor, context * anatomicalContextExtinction);
+    return selectionActive() ? attenuateContext(m) : m;
   }
   if (weight <= 0.0 || (sublevelOnly && (mask < 0.5 || texture(scalarTexture, p).r > threshold)))
     return vec4(0);
@@ -279,17 +293,17 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
     m.a = max(m.a, 0.12);
   }
   if (topologyEnabled && selectedBranch >= 0) {
-    if (focus(branch)) m.rgb = mix(m.rgb, gold, 0.2);
-    else m.a *= contextOpacity;
+    if (focus(branch)) m.rgb = mix(m.rgb, gold, 0.7);
   }
   if (hasSelection) {
     if (mask > 1.5) { m.rgb = gold; m.a = max(m.a, 0.25); }
-    else m.a *= contextOpacity;
   }
   if (showBand && mask > 0.5 &&
       abs((topologyEnabled ? sample.x : texture(scalarTexture, p).r) - threshold) <= bandWidth) {
     m.rgb = gold; m.a = max(m.a, 0.25);
   }
+  // Apply last: a scalar-band overlay must not resurrect isolated context.
+  if (selectionActive() && !selectedAt(p, branch)) m = attenuateContext(m);
   m.a *= weight;
   return m;
 }
@@ -493,7 +507,7 @@ void main() {
              : 0.5;
   vec3 viewDirection = -normalize(mat3(voxelToPatient) * direction);
   float foregroundScale = 1.0, focusDistance = exit + 1.0;
-  if (revealFocus && topologyEnabled && selectedBranch >= 0) {
+  if (revealFocus && selectionActive()) {
     float tau = 0.0;
     // Solve exp(-scale * tau) >= desired transmittance, retaining the
     // largest foreground extinction satisfying the constraint on this ray.
@@ -503,8 +517,9 @@ void main() {
       float ds = min(stepSize, exit - start);
       float distance = start + phase * ds;
       int branch; vec3 gradient;
-      vec4 m = materialAt((a + direction * distance + 0.5) / dimensions, branch, gradient);
-      if (focus(branch) && m.a > 0.0) {
+      vec3 p = (a + direction * distance + 0.5) / dimensions;
+      vec4 m = materialAt(p, branch, gradient);
+      if (selectedAt(p, branch) && m.a > 0.0) {
         focusDistance = distance;
         foregroundScale = min(1.0, -log(focusTransmittance) / max(tau, 1e-8));
         break;
@@ -533,7 +548,7 @@ void main() {
     if (extinction <= 0.0)
       continue;
     if (distance < focusDistance) extinction *= foregroundScale;
-    if (focus(branch) && firstFocusTransmission < 0.0)
+    if (selectedAt(t, branch) && firstFocusTransmission < 0.0)
       firstFocusTransmission = 1.0 - result.a;
     if (shading)
       c = illuminate(c, t, viewDirection, plGradient);

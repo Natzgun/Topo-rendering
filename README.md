@@ -125,6 +125,7 @@ for independent checks on LiST, Mapper sensitivity and the missing exact Reeb ex
 | Pan / zoom the default 2D graph | Drag / scroll; zoom follows the cursor |
 | Orbit / zoom the surface, DVR, or optional 3D graph | Drag / scroll |
 | Select linked region | Click a Mapper or CT graph node |
+| Attenuate context / isolate selection | **ANALYSIS → Selection... → Selection view** |
 | Browse CT slices | Scroll over the native slice |
 | Center selected region / reset graph view | **Focus ROI** / **Reset view** |
 | Explore graph depth | Enable **3D graph** |
@@ -136,6 +137,11 @@ The 2D layout separates subtree lanes and retains full-graph positions when
 filtering; dense networks may still overlap. Vertical ticks show HU or mm.
 The CT slice follows native index axes, not anatomical MPR or a radiological
 left/right convention. Selected regions are algorithm memberships, not lesions.
+
+Selected regions default to **Focus + context**: nonselected volume samples use
+an extinction factor of 0.15 and optional desaturation. **Normal** restores full
+context; **Isolate region** hides it, including liver context. **Clear ROI** restores
+the unselected view. These controls affect the DVR, not the native CT slice or data.
 
 ## Verify
 
@@ -156,7 +162,7 @@ Memory use scales with the organ crop; this is not an out-of-core pipeline.
 
 [Topology-controlled rendering status](docs/topology-controlled-rendering.md)
 documents PL branch rendering, local/inherited transfer functions, linked picking
-and the remaining Weber research scope. **Branches... → Reveal selected branch**
+and the remaining Weber research scope. **ANALYSIS → Selection... → Reveal selected region**
 reduces foreground occlusion without moving anatomy; **DVR quality...** provides
 an anatomical soft-tissue preset with smooth lighting normals, optional local
 shadows and approximate ambient occlusion. This is a research prototype, not validated

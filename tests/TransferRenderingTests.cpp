@@ -84,7 +84,73 @@ void anatomicalContextTests(VolumeRenderer &renderer) {
           "Liver context disappeared in contour-tree rendering");
   require(v.mask[0] == 0 && v.contextMask[0] == 1,
           "Rendering context must not modify tumor membership");
+  renderer.selectBranch(int(tumorOwner.x));
+  auto isolated = plain;
+  isolated.contextOpacity = 0;
+  const auto isolatedWithLiver = image(renderer, camera, isolated, -1, 1);
+  renderer.anatomicalContext(false, .05f);
+  require(difference(isolatedWithLiver, image(renderer, camera, isolated, -1, 1)) == 0,
+          "Isolating a branch must also hide anatomical liver context");
+  renderer.selectBranch(-1);
   renderer.anatomicalContext(true, .008f);
+}
+void selectionTests(VolumeRenderer &renderer) {
+  OrganVolume v;
+  v.dimensions = {5, 9, 5};
+  v.density.assign(225, 40);
+  v.scalar = v.density;
+  v.mask.resize(225);
+  std::vector<unsigned> members;
+  for (unsigned i = 0; i < v.mask.size(); ++i) {
+    const int y = v.coordinates(i).y;
+    v.mask[i] = y < 3 || y > 5;
+    if (y > 5) members.push_back(i);
+  }
+  const auto nativeMask = v.mask;
+  renderer.upload(v);
+  TransferFunction tf;
+  for (auto &point : tf.points) point = {.1f, .2f, 1.f, .8f};
+  renderer.transferFunction(tf);
+  Camera camera;
+  camera.yaw = camera.pitch = 0;
+  VolumeRenderSettings normal{false, false, false, .5f};
+  auto focused = normal;
+  focused.contextOpacity = .15f;
+  focused.revealFocus = true;
+  const auto original = image(renderer, camera, normal, -1, 1);
+  require(difference(original, image(renderer, camera, focused, -1, 1)) == 0,
+          "Focus controls must have no effect without a selection");
+  renderer.select(v, &members);
+  const auto blocked = image(renderer, camera, normal, -1, 1);
+  auto reveal = normal;
+  reveal.revealFocus = true;
+  reveal.focusTransmittance = .8f;
+  const auto revealed = image(renderer, camera, reveal, -1, 1);
+  require(revealed[128 * imageSize + 128].g > blocked[128 * imageSize + 128].g + .1f,
+          "Reveal must expose a rear mask ROI, not only topological branches");
+  focused.revealFocus = false;
+  const auto muted = image(renderer, camera, focused, -1, 1);
+  require(difference(blocked, muted) > .001f,
+          "Focus + context must visibly attenuate nonselected samples");
+  focused.desaturateContext = false;
+  require(difference(muted, image(renderer, camera, focused, -1, 1)) > .001f,
+          "Context desaturation must be optional and visible");
+  auto isolated = normal;
+  isolated.contextOpacity = 0;
+  const auto onlyROI = image(renderer, camera, isolated, -1, 1);
+  renderer.draw({0, 0, imageSize, imageSize}, camera, 40, 400, 1, 40, 100,
+                true, -1, false, isolated);
+  std::vector<glm::vec3> bandImage(imageSize * imageSize);
+  glReadPixels(0, 0, imageSize, imageSize, GL_RGB, GL_FLOAT, bandImage.data());
+  require(difference(onlyROI, bandImage) == 0,
+          "Scalar band must not resurrect context in isolation mode");
+  require(difference(image(renderer, camera, normal, 2),
+                     image(renderer, camera, isolated, 2)) == 0,
+          "Selection display must retain native CT slice reference");
+  renderer.select(v, nullptr);
+  require(difference(original, image(renderer, camera, focused, -1, 1)) == 0 &&
+              v.mask == nativeMask && v.scalar == v.density,
+          "Clearing selection must restore context without modifying native data");
 }
 void qualityTests(VolumeRenderer &renderer) {
   OrganVolume volume;
@@ -530,6 +596,7 @@ int main(int argc, char **argv) {
   }
   branchTests(renderer);
   anatomicalContextTests(renderer);
+  selectionTests(renderer);
   transferTests(renderer);
   topology::tests::boundaryTests(renderer);
   qualityTests(renderer);

@@ -3,6 +3,7 @@ imgui.ini
 *.ppm
 .atl/
 .cache/
+.codegraph/
 compile_commands.json
 ct-org/
 out/

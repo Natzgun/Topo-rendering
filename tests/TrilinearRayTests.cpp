@@ -67,7 +67,16 @@ int main() {
     focusSettings.contextOpacity = 0;
     const auto isolated = trilinearRay(tree, exploration, transfer, global, {-1, 1, 1}, {1, 0, 0}, focusSettings);
     require(isolated.firstBranch == branch && std::abs(isolated.transmittance - std::exp(-.5)) < 1e-12,
-            "CPU query fallback ignored selected-branch context extinction");
+             "CPU query fallback ignored selected-branch context extinction");
+    focusSettings.band = true;
+    focusSettings.bandCenterHu = 50;
+    focusSettings.bandWidthHu = 100;
+    const auto isolatedBand = trilinearRay(tree, exploration, transfer, global,
+        {-1, 1, 1}, {1, 0, 0}, focusSettings);
+    require(isolatedBand.firstBranch == branch &&
+                std::abs(isolatedBand.transmittance - std::exp(-1.)) < 1e-12,
+            "Scalar-band overlay must not resurrect isolated nonselected context");
+    focusSettings.band = false;
     focusSettings.selectedBranch = parent;
     focusSettings.contextOpacity = 1;
     focusSettings.revealFocus = true;

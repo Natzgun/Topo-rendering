@@ -80,9 +80,9 @@ TrilinearRayResult trilinearRay(const TrilinearContourTree &tree,
     const auto p = glm::clamp(origin + direction*(entry + (start + s.phase*ds)/mmPerIndex), glm::dvec3(0), high);
     auto material = trilinearMaterialSample(tree, exploration, transfer, global, p, s.centerHu, s.widthHu);
     const bool focus = s.selectedBranch >= 0 && material.representative == s.selectedBranch;
-    if (s.selectedBranch >= 0 && !focus) material.optical.a *= float(s.contextOpacity);
     if (s.band && std::abs(material.hu.convert_to<long double>() - s.bandCenterHu) <= s.bandWidthHu)
       material.optical.a = std::max(material.optical.a, .25f);
+    if (s.selectedBranch >= 0 && !focus) material.optical.a *= float(s.contextOpacity);
     return material;
   };
   double focusDistance = result.distanceMm + 1;
