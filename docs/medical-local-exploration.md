@@ -24,14 +24,18 @@ already running finishes with its captured source; it does not block CT renderin
 
 The default LiST analysis box encloses liver and tumor together. For a local
 tumor box, choose **ROI organ: Tumor**, open **Domain / ROI...**, uncheck
-**Include related LiST liver + tumor labels**, and choose a physical margin.
+**Include liver + tumor**, and choose a physical margin under **Region: Organ box**.
 The command-line equivalent is `--organ 2 --roi-selected-label --roi-margin-mm 5`.
 This encloses all tumor labels; it does not select a single lesion automatically.
 
-For a particular lesion, enable **Custom voxel box** and enter original CT
+For a particular lesion, choose **Region: Custom box** and enter original CT
 sample indices: the first sample is included, the end is excluded. Every axis
 must contain at least two samples. Custom bounds replace the organ margin;
-**Full CT** overrides both. The box is shared across medical algorithms.
+**Region: Full CT** analyzes the entire acquisition. The box is shared across medical algorithms.
+
+The ROI menu shows only the active region's controls. Cache actions and explanations
+are under **Cache** and **ROI help**; method details are under **Method...**. Scene
+labels stay underneath menus and tooltips, including when they cover the graph.
 
 Every sample inside participates, including unlabeled surrounding tissue. There
 is no resampling or change to HU or patient coordinates. A smaller box changes

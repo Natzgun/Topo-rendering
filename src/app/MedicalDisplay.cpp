@@ -15,14 +15,12 @@ void MedicalView::anatomicalAppearance() {
 
 void MedicalView::analysisControls() {
   ImGui::TextUnformatted("ANALYSIS");
-  ImGui::SameLine();
-  ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0);
-  if (ImGui::SmallButton("Clear ROI"))
-    select(-1);
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Selection..."))
-    ImGui::OpenPopup("Selection display");
-  ImGui::EndDisabled();
+  if (selected_ >= 0 || selectedBranch_ >= 0) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear ROI")) select(-1);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Selection...")) ImGui::OpenPopup("Selection display");
+  }
   if (ImGui::BeginPopup("Selection display")) {
     ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0);
     int selectionView = renderSettings_.contextOpacity >= 1.f ? 0
@@ -67,15 +65,14 @@ void MedicalView::analysisControls() {
   const float threshold = glm::mix(organ_.minimum, organ_.maximum, sweep_);
   ImGui::Text("f = %.2f %s | %s", threshold, field_ == 0 ? "HU" : "mm",
               mode_ == 5 ? "native trilinear" : mode_ == 4 ? "tetrahedral PL" : "6-neighbor");
-  ImGui::SetNextItemWidth(110);
-  ImGui::BeginDisabled(bool(branches_) || mode_ == 5);
-  if (ImGui::SliderInt("Display min. voxels", &minimumSize_, 0, 512))
-    filterGraph();
-  if (minimumSize_ > 0 && !branches_ && mode_ != 5)
-    ImGui::TextWrapped("Filtered drawing: deleting nodes/edges can break paths and hide cycles. Set 0 for the full graph.");
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  ImGui::Text("%zu / %zu nodes", visible_.nodes.size(), graph_.nodes.size());
+  if (!branches_ && mode_ != 5) {
+    ImGui::SetNextItemWidth(110);
+    if (ImGui::SliderInt("Display min. voxels", &minimumSize_, 0, 512)) filterGraph();
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
+      ImGui::SetTooltip("Drawing only: hiding nodes can break paths. Set 0 to display the full graph.");
+    ImGui::SameLine();
+    ImGui::Text("%zu / %zu nodes", visible_.nodes.size(), graph_.nodes.size());
+  }
   if (selectedBranch_ >= 0) {
     ImGui::Text("Branch %d | persistence %.2f", selectedBranch_,
                 branches_->branches[selectedBranch_].persistence);
@@ -83,30 +80,34 @@ void MedicalView::analysisControls() {
     const auto &node = visible_.nodes[selected_];
     ImGui::Text("ROI %d: %zu voxels | [%.2f, %.2f]", selected_,
                 node.members.size(), node.lower, node.upper);
-  } else
-    ImGui::TextDisabled(mode_ == 5 && !trilinear_
-        ? "CT preview: compute a tree to select branches."
-        : "Click a node to inspect its CT region.");
+  }
 }
 
 void MedicalView::displayControls(float range) {
+  const auto sameLineIfFits = [](const char *label) {
+    const auto &style = ImGui::GetStyle();
+    const float end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float next = ImGui::GetItemRectMax().x + style.ItemSpacing.x;
+    if (next + ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x <= end)
+      ImGui::SameLine();
+  };
   ImGui::TextUnformatted("DISPLAY");
-  ImGui::SameLine();
-  if (ImGui::Checkbox("3D graph", &graph3D_) && graph3D_ &&
-      graphPositions_.empty())
-    graphPositions_ = graphLayout3D(visible_, organ_.minimum, organ_.maximum);
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Reset view")) {
-    graphCamera_ = Camera{};
-    graphCamera_.distance = 5.3f;
-    graphView_ = {};
+  if (mode_ != 5 || trilinear_) {
+    ImGui::SameLine();
+    if (ImGui::Checkbox("3D graph", &graph3D_) && graph3D_ && graphPositions_.empty())
+      graphPositions_ = graphLayout3D(visible_, organ_.minimum, organ_.maximum);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset view")) {
+      graphCamera_ = Camera{};
+      graphCamera_.distance = 5.3f;
+      graphView_ = {};
+    }
+    if (!graph3D_ && selected_ >= 0) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Focus ROI"))
+        graphView_.focus(visible_.nodes[selected_].position, organ_.minimum, organ_.maximum);
+    }
   }
-  ImGui::SameLine();
-  ImGui::BeginDisabled(graph3D_ || selected_ < 0);
-  if (ImGui::SmallButton("Focus ROI"))
-    graphView_.focus(visible_.nodes[selected_].position, organ_.minimum,
-                     organ_.maximum);
-  ImGui::EndDisabled();
   ImGui::SetNextItemWidth(125);
   const bool plDisplay = (segmentation_ || trilinear_) && topologyRendering_;
   float &displayWidth = plDisplay ? topologyWidth_ : width_;
@@ -135,34 +136,33 @@ void MedicalView::displayControls(float range) {
   if (ImGui::Button("Transfer function..."))
     ImGui::OpenPopup("DVR transfer function");
   if (branches_) {
-    ImGui::SameLine();
+    sameLineIfFits("Branches...");
     if (ImGui::Button("Branches..."))
       showBranches_ = !showBranches_;
   }
   transferEditor(heightDisplay, displayCenter, displayWidth);
-  ImGui::SameLine();
+  sameLineIfFits("DVR quality...");
   if (ImGui::Button("DVR quality..."))
     ImGui::OpenPopup("DVR quality");
   qualityEditor();
-  if (ImGui::CollapsingHeader("Method / limitations")) {
-    ImGui::TextWrapped("All methods analyze the rectangular box, including surrounding tissues. "
-                      "Organ labels locate the box; they do not restrict graph membership.");
-    ImGui::TextWrapped(
-        "Mapper: overlapping scalar intervals. Merge/split: discrete component "
-        "forests; equal values processed together. Node ROI selects its branch "
-        "region. Display filtering hides nodes, never changes computation.");
-    ImGui::TextWrapped(
-        "Contour tree: join/split combination on tetrahedralized voxel cubes. "
-        "HU at shared corners averages incident organ samples; height uses "
-        "physical coordinates. Symbolic ties are collapsed. Domains with "
-        "tunnels are rejected. Node ROI is the union of incident arc voxels, "
-        "not an anatomical label.");
-    ImGui::TextWrapped(
-        "Reeb preview is finite-band adjacency, not exact Reeb extraction. The "
-        "slice uses native index axes, not anatomical reformatting.");
-    ImGui::TextWrapped(
-        "Research prototype, not validated for diagnosis or surgical planning. "
-        "Rendering cannot recover details absent from the CT acquisition.");
+  sameLineIfFits("Method...");
+  if (ImGui::Button("Method...")) ImGui::OpenPopup("Medical method");
+  ImGui::SetNextWindowSizeConstraints({0, 0}, {std::min(460.f, ImGui::GetIO().DisplaySize.x - 32),
+                                             ImGui::GetIO().DisplaySize.y - 32});
+  if (ImGui::BeginPopup("Medical method")) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 390);
+    const char *methods[]{
+        "Mapper groups connected samples in overlapping scalar intervals. Coverage settings affect the result.",
+        "Merge tree tracks sublevel components using 6-neighbor connectivity.",
+        "Split tree tracks superlevel components using 6-neighbor connectivity.",
+        "Reeb preview uses finite-band adjacency; it is not an exact Reeb graph.",
+        "PL contour tree uses a tetrahedral interpolant. Branch selection is topological, not an anatomical label.",
+        "Trilinear contour tree uses the native cell interpolant. Branch selection is topological, not an anatomical label."};
+    ImGui::TextWrapped("%s", methods[mode_]);
+    ImGui::Spacing();
+    ImGui::TextWrapped("Research prototype. Not validated for diagnosis or surgical planning.");
+    ImGui::PopTextWrapPos();
+    ImGui::EndPopup();
   }
 }
 

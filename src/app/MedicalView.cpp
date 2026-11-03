@@ -104,7 +104,7 @@ bool MedicalView::frame(int fw, int fh) {
   if (ImGui::Button("Teaching surfaces"))
     back = true;
   ImGui::SameLine();
-  ImGui::TextUnformatted("CT LAB / rectangular analysis domain");
+  ImGui::TextUnformatted("CT exploration");
   ImGui::BeginDisabled(busy);
   ImGui::SetNextItemWidth(200);
   ImGui::BeginDisabled(fullCT_);
@@ -118,82 +118,96 @@ bool MedicalView::frame(int fw, int fh) {
     ImGui::EndCombo();
   }
   ImGui::EndDisabled();
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(260);
-  ImGui::BeginDisabled(mode_ == 5);
-  if (ImGui::Combo("Field", &field_,
-                   "CT intensity (HU)\0Superior height (mm)\0"))
-    request();
-  ImGui::EndDisabled();
+  if (mode_ != 5) {
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(260);
+    if (ImGui::Combo("Field", &field_,
+                     "CT intensity (HU)\0Superior height (mm)\0"))
+      request();
+  }
   ImGui::SetNextItemWidth(270);
   if (ImGui::Combo(
           "Graph", &mode_,
           "Mapper\0Merge tree (sublevels)\0Split tree (superlevels)\0Reeb "
            "preview (band adjacency)\0Contour tree (PL)\0Contour tree (trilinear)\0"))
     request();
-  ImGui::BeginDisabled(mode_ == 1 || mode_ == 2 || mode_ == 4 || mode_ == 5);
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(100);
-  ImGui::SliderInt("Bands", &intervals_, 4, 64);
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(100);
-  ImGui::SliderFloat("Overlap", &overlap_, 0.1f, 0.49f, "%.2f");
-  ImGui::EndDisabled();
+  if (mode_ == 0 || mode_ == 3) {
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(72);
+    ImGui::SliderInt("Bands", &intervals_, 4, 64);
+    if (mode_ == 0) {
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(72);
+      ImGui::SliderFloat("Overlap", &overlap_, 0.1f, 0.49f, "%.2f");
+    }
+  }
   ImGui::SameLine();
   if (ImGui::Button(mode_ == 5 ? "Compute tree" : "Recompute"))
     request(false, false);
   ImGui::SameLine();
   if (ImGui::Button("Domain / ROI...")) ImGui::OpenPopup("Analysis domain");
+  const float domainWidth = std::min(460.f, size.x - 32);
+  ImGui::SetNextWindowSizeConstraints({domainWidth, 0}, {domainWidth, size.y - 32});
   if (ImGui::BeginPopup("Analysis domain")) {
-    ImGui::Checkbox("Full CT (expensive)", &fullCT_);
-    ImGui::BeginDisabled(fullCT_);
-    ImGui::BeginDisabled(customBox_);
-    ImGui::SliderFloat("Organ margin (mm)", &roiMarginMm_, 0, 100, "%.1f");
-    ImGui::Checkbox("Include related LiST liver + tumor labels", &includeRelatedLabels_);
-    ImGui::TextWrapped("Uncheck for a box around only the selected label, e.g. tumor. "
-                      "All surrounding samples inside the box still participate.");
-    ImGui::EndDisabled();
-    if (source_) {
-      if (ImGui::Checkbox("Custom voxel box", &customBox_) && customBox_) {
-        customBounds_ = {organ_.offset, organ_.offset + organ_.dimensions};
-      }
-      if (customBox_) {
-        ImGui::InputInt3("First sample (x,y,z)", &customBounds_.low.x);
-        ImGui::InputInt3("End exclusive (x,y,z)", &customBounds_.high.x);
-        ImGui::TextWrapped("Original CT indices. Each axis needs at least two samples. "
-                          "Custom bounds replace the organ margin.");
-      }
+    int region = fullCT_ ? 2 : customBox_ ? 1 : 0;
+    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Region").x - ImGui::GetStyle().ItemInnerSpacing.x);
+    if (ImGui::Combo("Region", &region, "Organ box\0Custom box\0Full CT (expensive)\0")) {
+      fullCT_ = region == 2;
+      customBox_ = region == 1;
+      if (customBox_ && loaded_) customBounds_ = {organ_.offset, organ_.offset + organ_.dimensions};
     }
-    ImGui::EndDisabled();
-    ImGui::TextWrapped("All algorithms analyze the full box, not just the organ or tumor mask. "
-                      "Changing the domain can change the graph. The margin is "
-                      "clipped at CT boundaries; it is not a clinical safety margin.");
-    if (mode_ == 5) {
-      if (!treeCacheStatus_.empty()) ImGui::TextWrapped("%s", treeCacheStatus_.c_str());
-      ImGui::TextWrapped("Completed trilinear trees persist in the dataset's .cache/trilinear-v1 folder. "
-                        "Branch measures are refreshed after loading a tree.");
+    if (region == 0) {
+      ImGui::SetNextItemWidth(240);
+      ImGui::SliderFloat("Margin", &roiMarginMm_, 0, 100, "%.1f mm");
+      if (source_ && source_->listSegmentation && (label_ == 1 || label_ == 2)) {
+        ImGui::Checkbox("Include liver + tumor", &includeRelatedLabels_);
+        if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
+          ImGui::SetTooltip("Off: bound only the selected label. All CT samples inside the box remain included.");
+      }
+    } else if (region == 1) {
+      ImGui::TextUnformatted("Start (x, y, z)");
+      ImGui::SetNextItemWidth(-1);
+      ImGui::InputInt3("##First sample", &customBounds_.low.x);
+      ImGui::TextUnformatted("End, exclusive (x, y, z)");
+      ImGui::SetNextItemWidth(-1);
+      ImGui::InputInt3("##End exclusive", &customBounds_.high.x);
     }
     bool validBox = true;
-    if (source_ && customBox_ && !fullCT_)
-      for (int a = 0; a < 3; ++a)
-        validBox &= customBounds_.low[a] >= 0 &&
+    if (source_ && region == 1)
+      for (int a = 0; a < 3; ++a) {
+        const bool validAxis = customBounds_.low[a] >= 0 &&
             customBounds_.low[a] <= source_->dimensions[a] - 2 &&
             customBounds_.high[a] >= customBounds_.low[a] + 2 &&
             customBounds_.high[a] <= source_->dimensions[a];
-    if (!validBox) ImGui::TextUnformatted("Invalid box: check CT bounds and axis lengths.");
+        if (!validAxis && validBox)
+          ImGui::TextWrapped("%c: use 0 <= start < end <= %d, with at least 2 samples.",
+                             'X' + a, source_->dimensions[a]);
+        validBox &= validAxis;
+      }
+    if (region == 2) ImGui::TextDisabled("Analyzes the entire acquisition.");
+    ImGui::Spacing();
     ImGui::BeginDisabled(!validBox);
-    if (mode_ == 5)
-      ImGui::TextWrapped("Apply domain previews the CT first. Compute tree starts exact analysis. "
-                        "The volume and slices remain interactive while it runs.");
     if (ImGui::Button(mode_ == 5 ? "Preview domain" : "Apply domain")) {
       ImGui::CloseCurrentPopup();
       request();
     }
-    if (mode_ == 5 && ImGui::Button("Rebuild tree (ignore cache)")) {
-      ImGui::CloseCurrentPopup();
-      request(true, false);
-    }
     ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+    if (mode_ == 5 && ImGui::CollapsingHeader("Cache")) {
+      if (!treeCacheStatus_.empty()) ImGui::TextWrapped("%s", treeCacheStatus_.c_str());
+      ImGui::BeginDisabled(!validBox);
+      if (ImGui::Button("Rebuild tree (ignore cache)")) {
+        ImGui::CloseCurrentPopup();
+        request(true, false);
+      }
+      ImGui::EndDisabled();
+    }
+    if (ImGui::CollapsingHeader("ROI help")) {
+      ImGui::TextWrapped("All samples inside the box are analyzed. Custom bounds use original CT indices, "
+                        "not millimeters. Changing the box can change the tree.");
+      ImGui::TextWrapped("Margins add context; they are not clinical safety margins.");
+    }
     ImGui::EndPopup();
   }
   ImGui::EndDisabled();
@@ -237,7 +251,8 @@ bool MedicalView::frame(int fw, int fh) {
   const ImVec2 slicePos(12, volumePos.y + volumeSize.y + 8),
       sliceSize(leftWidth, contentHeight * 0.41f - 8);
   const ImVec2 graphTitlePos(leftWidth + 24, 174);
-  const float axisGutter = graph3D_ ? 0.f : 88.f;
+  const bool hasGraph = mode_ != 5 || bool(trilinear_);
+  const float axisGutter = graph3D_ || !hasGraph ? 0.f : 88.f;
   const ImVec2 graphPos(leftWidth + 24 + axisGutter, 234);
   const ImVec2 graphSize(size.x - leftWidth - 36 - axisGutter,
                          contentHeight - 60);
@@ -294,7 +309,7 @@ bool MedicalView::frame(int fw, int fh) {
           slice_ = originalSlice;
       }
     }
-    if (inside(graphPos, graphSize)) {
+    if (hasGraph && inside(graphPos, graphSize)) {
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         graphDragging_ = true;
         graphMoved_ = false;
@@ -400,11 +415,11 @@ bool MedicalView::frame(int fw, int fh) {
     std::cout << "CT preview rendered while topology pending\n";
     previewFrameReported_ = true;
   }
-  if (graph3D_)
+  if (hasGraph && graph3D_)
     graphRenderer_.drawGraph3D(vp(graphPos, graphSize), visible_,
                                graphPositions_, graphCamera_, organ_.minimum,
                                organ_.maximum, threshold, selected_);
-  else
+  else if (hasGraph)
     graphRenderer_.drawGraph(vp(graphPos, graphSize), visible_, organ_.minimum,
                              organ_.maximum, threshold, false, selected_,
                              mode_ == 0, graphView_);
@@ -443,37 +458,34 @@ bool MedicalView::frame(int fw, int fh) {
                         IM_COL32(14, 20, 28, 225));
     text->AddText({p.x + 12, p.y + 8}, IM_COL32(210, 225, 235, 255), title);
   };
-  caption(volumePos, branches_ && topologyRendering_
-                         ? trilinear_ ? "Trilinear branch DVR / right-click: select"
-                                      : "PL branch DVR / right-click: select"
-                         : "DVR / drag to orbit");
+  caption(volumePos, branches_ && topologyRendering_ ? "Volume / branches" : "Volume");
   caption({volumePos.x, volumePos.y + volumeSize.y - 26},
-          "Research only / not validated for surgical planning");
+          "Research only");
   if (renderSettings_.adaptiveQuality &&
       ImGui::GetTime() < volumeInteractionUntil_)
     caption({volumePos.x, volumePos.y + volumeSize.y - 50},
-            "Interactive preview / full sampling on release");
+            "Interactive sampling");
   if (branches_ && topologyRendering_ && selectedBranch_ >= 0 &&
       (renderSettings_.revealFocus || renderSettings_.contextOpacity < 1.f))
     caption({volumePos.x, volumePos.y + 24},
-            "Focus transparency active / anatomy unchanged");
-  caption(slicePos, "Native CT slice / scroll to browse");
-  caption(graphTitlePos, mode_ == 0   ? "MAPPER / HU or height"
-                         : mode_ == 1 ? "MERGE FOREST / sublevels"
-                         : mode_ == 2 ? "SPLIT FOREST / superlevels"
-                         : mode_ == 3 ? "REEB PREVIEW / finite bands"
-                         : mode_ == 5 ? trilinear_ ? "CONTOUR TREE / native trilinear"
-                                                  : "CT PREVIEW / topology not available yet"
-                                      : "CONTOUR FOREST / tetrahedral PL");
+            "Focus + context");
+  caption(slicePos, "CT slice");
+  caption(graphTitlePos, !hasGraph ? "Topology"
+                         : mode_ == 0 ? "Mapper"
+                         : mode_ == 1 ? "Merge tree"
+                         : mode_ == 2 ? "Split tree"
+                         : mode_ == 3 ? "Reeb preview / approximate"
+                         : mode_ == 5 ? "Contour tree / trilinear"
+                                      : "Contour tree / PL");
   char bounds[120];
   std::snprintf(bounds, sizeof(bounds), "%.1f .. %.1f %s | %u components",
                 organ_.minimum, organ_.maximum, field_ == 0 ? "HU" : "mm",
                 graphComponents_);
   caption({graphTitlePos.x, graphTitlePos.y + 22}, mode_ == 5 && !trilinear_
-      ? treePending_ ? "Computing exact tree; CT views remain interactive"
-                     : "Adjust Domain / ROI, then press Compute tree"
+      ? treePending_ ? "Computing tree..."
+                     : "Compute tree to explore branches."
       : bounds);
-  if (!graph3D_) {
+  if (hasGraph && !graph3D_) {
     const auto b = graphView_.bounds(organ_.minimum, organ_.maximum);
     const int digits = std::clamp(static_cast<int>(std::ceil(-std::log10(
                                       std::max(1e-6f, (b.w - b.z) / 8)))) +
@@ -494,15 +506,6 @@ bool MedicalView::frame(int fw, int fh) {
       text->PopClipRect();
     }
   }
-  if (mode_ == 3)
-    caption({graphTitlePos.x, graphTitlePos.y + 44},
-            "Approximation, not exact Reeb extraction.");
-  else if (graph3D_)
-    caption({graphTitlePos.x, graphTitlePos.y + 44},
-            "Drag: orbit | Scroll: zoom | Click: ROI");
-  else
-    caption({graphTitlePos.x, graphTitlePos.y + 44},
-            "Drag: pan | Scroll: zoom | Click: ROI");
   return back;
 }
 } // namespace topology

@@ -88,8 +88,8 @@ the box; the graph is no longer restricted to liver or tumor masks.
 
 LiST label 1 is liver and label 2 is tumor; either selection in **ROI organ** or
 `--organ` encloses both labels by default. Use `--roi-selected-label` for a local
-tumor box, or disable **Include related LiST liver + tumor labels**. Other datasets
-use the selected organ label. **Custom voxel box** accepts original CT bounds for
+tumor box, or disable **Include liver + tumor**. Other datasets
+use the selected organ label. **Region: Custom box** accepts original CT bounds for
 a particular lesion; the box still includes surrounding samples, not just its mask.
 
 ```bash
