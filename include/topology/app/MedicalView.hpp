@@ -11,7 +11,7 @@ class MedicalView {
 public:
   MedicalView(std::string directory, int organ, int field, int mode,
               int selected, bool fullCT = false, float roiMarginMm = 20.f,
-              bool includeRelatedLabels = true);
+              bool includeRelatedLabels = true, bool autoAnalyze = false);
   ~MedicalView();
   bool frame(int framebufferWidth, int framebufferHeight);
   bool ready() const { return loaded_ && !pending_.valid(); }
@@ -32,8 +32,10 @@ private:
     bool treeCacheHit = false;
     std::string treeCacheStatus;
     std::string error;
+    bool preview = false;
   };
-  void request(bool rebuildTree = false);
+  void request(bool rebuildTree = false, bool previewOnly = true);
+  void requestTree(bool rebuildTree);
   void receiveResult();
   void analysisControls();
   void displayControls(float range);
@@ -56,6 +58,8 @@ private:
   bool treeCacheHit_ = false;
   std::string treeCacheStatus_;
   std::future<Result> pending_;
+  bool analyzeAfterPreview_ = false, rebuildAfterPreview_ = false;
+  bool treePending_ = false, previewFrameReported_ = false;
   struct BuildState {
     std::atomic<bool> cancel{false};
     std::atomic<TrilinearBuildStage> stage{TrilinearBuildStage::Cells};

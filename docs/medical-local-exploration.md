@@ -1,5 +1,17 @@
 # Local CT exploration
 
+Interactive trilinear mode starts with **CT preview only**: the native volume and
+slices appear after loading/cropping, without constructing a contour tree. Adjust
+the domain, press **Preview domain**, inspect the CT, then press **Compute tree**.
+The preview remains interactive while exact topology is computed on a worker.
+**Cancel** stops topology construction without hiding the CT; you can then change
+the domain or retry. A failed computation also leaves the preview visible.
+
+Use `--ct-analyze` to start the tree automatically after loading the preview.
+Hidden `--frames N` runs retain automatic analysis for reproducible graph tests;
+add `--ct-preview` to capture the CT without topology. Preview and analysis use
+the same native rectangular field, not a coarse/downsampled approximation.
+
 The default LiST analysis box encloses liver and tumor together. For a local
 tumor box, choose **ROI organ: Tumor**, open **Domain / ROI...**, uncheck
 **Include related LiST liver + tumor labels**, and choose a physical margin.

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iostream>
 
 namespace topology {
 namespace {
@@ -16,7 +17,8 @@ void panel(const char *name, ImVec2 position, ImVec2 size) {
 }
 } // namespace
 MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
-                         int selected, bool fullCT, float roiMarginMm, bool includeRelatedLabels)
+                         int selected, bool fullCT, float roiMarginMm, bool includeRelatedLabels,
+                         bool autoAnalyze)
     : directory_(std::move(directory)), fullCT_(fullCT), roiMarginMm_(roiMarginMm),
       includeRelatedLabels_(includeRelatedLabels), label_(organ), field_(field),
       mode_(mode), initialSelection_(selected) {
@@ -25,7 +27,7 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
   if (field_ == 0)
     anatomicalAppearance();
   renderSettings_.contextOpacity = .15f;
-  request();
+  request(false, !autoAnalyze);
 }
 MedicalView::~MedicalView() {
   if (buildState_) buildState_->cancel = true;
@@ -136,8 +138,8 @@ bool MedicalView::frame(int fw, int fh) {
   ImGui::SliderFloat("Overlap", &overlap_, 0.1f, 0.49f, "%.2f");
   ImGui::EndDisabled();
   ImGui::SameLine();
-  if (ImGui::Button("Recompute"))
-    request();
+  if (ImGui::Button(mode_ == 5 ? "Compute tree" : "Recompute"))
+    request(false, false);
   ImGui::SameLine();
   if (ImGui::Button("Domain / ROI...")) ImGui::OpenPopup("Analysis domain");
   if (ImGui::BeginPopup("Analysis domain")) {
@@ -178,21 +180,24 @@ bool MedicalView::frame(int fw, int fh) {
             customBounds_.high[a] <= source_->dimensions[a];
     if (!validBox) ImGui::TextUnformatted("Invalid box: check CT bounds and axis lengths.");
     ImGui::BeginDisabled(!validBox);
-    if (ImGui::Button("Apply domain")) {
+    if (mode_ == 5)
+      ImGui::TextWrapped("Apply domain previews the CT first. Compute tree starts exact analysis. "
+                        "The volume and slices remain interactive while it runs.");
+    if (ImGui::Button(mode_ == 5 ? "Preview domain" : "Apply domain")) {
       ImGui::CloseCurrentPopup();
       request();
     }
     if (mode_ == 5 && ImGui::Button("Rebuild tree (ignore cache)")) {
       ImGui::CloseCurrentPopup();
-      request(true);
+      request(true, false);
     }
     ImGui::EndDisabled();
     ImGui::EndPopup();
   }
   ImGui::EndDisabled();
   if (busy) {
-    ImGui::TextUnformatted("Computing on a worker thread...");
-    if (mode_ == 5 && buildState_) {
+    ImGui::TextUnformatted(mode_ == 5 && !treePending_ ? "Loading CT preview..." : "Computing on a worker thread...");
+    if (treePending_ && buildState_) {
       const char *stages[]{"Cells", "Exact ordering", "Join sweep", "Split sweep", "Combination", "Ownership", "Measures",
                            "Cache fingerprint", "Reading cache", "Writing cache"};
       const auto done = buildState_->completed.load(), total = buildState_->total.load();
@@ -219,10 +224,12 @@ bool MedicalView::frame(int fw, int fh) {
     if (trilinear_) {
       ImGui::SameLine();
       ImGui::TextDisabled("| Tree: %s", treeCacheHit_ ? "cached" : "computed");
+    } else if (mode_ == 5) {
+      ImGui::TextDisabled("CT preview only: adjust the domain, then press Compute tree.");
     }
   }
   ImGui::End();
-  if (!loaded_ || pending_.valid())
+  if (!loaded_)
     return back;
 
   const float leftWidth = (size.x - 36) * 0.52f;
@@ -390,6 +397,10 @@ bool MedicalView::frame(int fw, int fh) {
       threshold, bandWidth, band_, -1, false, displaySettings());
   volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, center_, width_,
                        opacity_, threshold, bandWidth, band_, slice_);
+  if (treePending_ && !previewFrameReported_) {
+    std::cout << "CT preview rendered while topology pending\n";
+    previewFrameReported_ = true;
+  }
   if (graph3D_)
     graphRenderer_.drawGraph3D(vp(graphPos, graphSize), visible_,
                                graphPositions_, graphCamera_, organ_.minimum,

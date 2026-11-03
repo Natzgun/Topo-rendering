@@ -39,6 +39,28 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         write_volume(root / f"labels-{suffix}.nii.gz", True)
     result = subprocess.run(
         [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", "trilinear",
+         "--ct-preview", "--frames", "2", "--screenshot", str(root / "preview.ppm")],
+        capture_output=True, text=True, timeout=60,
+    )
+    if result.returncode or "CT preview ready: 45 native samples" not in result.stdout:
+        raise AssertionError(f"CT-only preview failed: {result.stdout}\n{result.stderr}")
+    if (root / ".cache").exists() or "Tree cache:" in result.stdout or "mode 5:" in result.stdout:
+        raise AssertionError("CT-only preview unexpectedly computed topology")
+    preview = (root / "preview.ppm").read_bytes()
+    magic, size, maximum, pixels = preview.split(b"\n", 3)
+    width, height = map(int, size.split())
+    slice_top = int(174 + max(120, height - 405) * .59 + 8)
+    slice_bottom = int(174 + max(120, height - 405))
+    colors = set()
+    for y in range(slice_top + 10, slice_bottom - 10):
+        for x in range(30, int((width - 36) * .52) - 10):
+            start = (y * width + x) * 3
+            colors.add(pixels[start:start + 3])
+    if magic != b"P6" or maximum != b"255" or len(colors) < 10:
+        raise AssertionError("CT-only preview did not draw a nonempty native slice")
+    print("PASS CT preview renders native slices without constructing a tree")
+    result = subprocess.run(
+        [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", "trilinear",
          "--frames", "3", "--select-node", "1", "--screenshot", str(root / "frame.ppm")],
         capture_output=True, text=True, timeout=60,
     )
@@ -46,6 +68,8 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         raise AssertionError(f"Trilinear viewer failed: {result.stdout}\n{result.stderr}")
     if "45 voxels, 3 nodes, 2 edges" not in result.stdout:
         raise AssertionError(f"Full-domain trilinear UI result missing: {result.stdout}")
+    if "CT preview rendered while topology pending" not in result.stdout:
+        raise AssertionError(f"Trilinear build hid its CT preview: {result.stdout}")
     image = (root / "frame.ppm").read_bytes()
     if not image.startswith(b"P6") or len(image) < 10000:
         raise AssertionError("Trilinear branch UI did not produce a valid frame")

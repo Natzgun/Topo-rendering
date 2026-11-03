@@ -10,13 +10,16 @@
 #include <stdexcept>
 
 namespace topology {
-void MedicalView::request(bool rebuildTree) {
+void MedicalView::request(bool rebuildTree, bool previewOnly) {
   if (pending_.valid())
     return;
   if (mode_ == 5) field_ = 0;
   error_.clear();
   loaded_ = false;
   selected_ = -1;
+  analyzeAfterPreview_ = mode_ == 5 && !previewOnly;
+  rebuildAfterPreview_ = rebuildTree;
+  treePending_ = false;
   const auto directory = directory_;
   const auto source = source_;
   const int label = label_, field = field_, mode = mode_,
@@ -27,7 +30,6 @@ void MedicalView::request(bool rebuildTree) {
   const bool includeRelatedLabels = includeRelatedLabels_, customBox = customBox_;
   const auto customBounds = customBounds_;
   buildState_ = std::make_shared<BuildState>();
-  const auto state = buildState_;
   pending_ = std::async(std::launch::async, [=] {
     Result result;
     result.source =
@@ -44,28 +46,7 @@ void MedicalView::request(bool rebuildTree) {
         result.analysisSource = std::make_shared<MedicalVolume>(cropMedicalVolume(*result.source, box));
       }
       const auto &analysis = *result.analysisSource;
-      TrilinearBuildOptions options;
-      options.cancelled = [state] { return state->cancel.load(); };
-      options.progress = [state](auto p) {
-        state->completed = p.completed; state->total = p.total; state->stage = p.stage;
-      };
-      auto cached = cachedTrilinearProductionTree(analysis,
-          std::filesystem::path(directory) / ".cache" / "trilinear-v1", options, rebuildTree);
-      result.treeCacheHit = cached.hit;
-      result.treeCacheStatus = std::move(cached.status);
-      std::cout << result.treeCacheStatus << '\n';
-      result.trilinear = std::make_shared<TrilinearContourTree>(std::move(cached.tree));
-      result.exploration = std::make_shared<TrilinearExploration>(*result.trilinear, analysis,
-          analysis.density.size(), options);
-      result.continuous = std::make_shared<TrilinearContinuousMeasures>(
-          trilinearContinuousMeasures(*result.trilinear, *result.exploration, analysis));
-      result.branches = std::shared_ptr<ContourBranches>(result.exploration, &result.exploration->hierarchy);
-      result.graph = trilinearOrderingGraph(*result.trilinear);
-      for (unsigned i = 0; i < result.graph.nodes.size(); ++i) {
-        const auto &v = result.trilinear->nodes[i].value;
-        result.graph.nodes[i].position.y = float(v.a.convert_to<long double>() +
-            v.b.convert_to<long double>()*std::sqrt(v.d.convert_to<long double>()));
-      }
+      result.preview = true;
       result.organ.dimensions = analysis.dimensions;
       result.organ.voxelToPatient = analysis.voxelToPatient;
       result.organ.offset = result.roiOffset;
@@ -74,6 +55,7 @@ void MedicalView::request(bool rebuildTree) {
       result.organ.count = analysis.density.size();
       const auto range = std::minmax_element(result.organ.density.begin(), result.organ.density.end());
       result.organ.minimum = *range.first; result.organ.maximum = *range.second;
+      return result; // Publish the CT before starting any topology work.
     } else result.organ = cropRectangularVolume(*result.source, box, static_cast<ScalarField>(field));
     if (mode == 5) { /* Analyze the entire rectangular box, never a label mask. */ }
     else if (mode == 0)
@@ -122,16 +104,62 @@ void MedicalView::request(bool rebuildTree) {
   computeMs_ = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0;
 }
 
+void MedicalView::requestTree(bool rebuildTree) {
+  const auto source = source_, analysisSource = analysisSource_;
+  const auto directory = directory_;
+  const auto state = buildState_;
+  treePending_ = true;
+  previewFrameReported_ = false;
+  pending_ = std::async(std::launch::async, [=] {
+    Result result;
+    result.source = source;
+    result.analysisSource = analysisSource;
+    const auto &analysis = *analysisSource;
+    TrilinearBuildOptions options;
+    options.cancelled = [state] { return state->cancel.load(); };
+    options.progress = [state](auto p) {
+      state->completed = p.completed; state->total = p.total; state->stage = p.stage;
+    };
+    auto cached = cachedTrilinearProductionTree(analysis,
+        std::filesystem::path(directory) / ".cache" / "trilinear-v1", options, rebuildTree);
+    result.treeCacheHit = cached.hit;
+    result.treeCacheStatus = std::move(cached.status);
+    std::cout << result.treeCacheStatus << '\n';
+    result.trilinear = std::make_shared<TrilinearContourTree>(std::move(cached.tree));
+    result.exploration = std::make_shared<TrilinearExploration>(*result.trilinear, analysis,
+        analysis.density.size(), options);
+    result.continuous = std::make_shared<TrilinearContinuousMeasures>(
+        trilinearContinuousMeasures(*result.trilinear, *result.exploration, analysis));
+    result.branches = std::shared_ptr<ContourBranches>(result.exploration, &result.exploration->hierarchy);
+    result.graph = trilinearOrderingGraph(*result.trilinear);
+    for (unsigned i = 0; i < result.graph.nodes.size(); ++i) {
+      const auto &v = result.trilinear->nodes[i].value;
+      result.graph.nodes[i].position.y = float(v.a.convert_to<long double>() +
+          v.b.convert_to<long double>()*std::sqrt(v.d.convert_to<long double>()));
+    }
+    const auto positions = graphLayout2D(result.graph);
+    for (unsigned i = 0; i < positions.size(); ++i) result.graph.nodes[i].position = positions[i];
+    std::cout << "CT rectangular analysis / HU / mode 5: " << analysis.density.size()
+              << " voxels, " << result.graph.nodes.size() << " nodes, "
+              << result.graph.edges.size() << " edges\n";
+    return result;
+  });
+}
+
 void MedicalView::receiveResult() {
   if (!pending_.valid() ||
       pending_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
     return;
   try {
     auto result = pending_.get();
+    treePending_ = false;
     source_ = std::move(result.source);
     if (!result.error.empty())
       throw std::runtime_error(result.error);
-    organ_ = std::move(result.organ);
+    if (!result.trilinear) {
+      organ_ = std::move(result.organ);
+      volumeRenderer_.upload(organ_);
+    }
     analysisSource_ = std::move(result.analysisSource);
     treeCacheHit_ = result.treeCacheHit;
     treeCacheStatus_ = std::move(result.treeCacheStatus);
@@ -147,7 +175,6 @@ void MedicalView::receiveResult() {
     graphComponents_ = graph_.componentCount();
     graphCycles_ = static_cast<int>(graph_.edges.size()) -
                    static_cast<int>(graph_.nodes.size()) + graphComponents_;
-    volumeRenderer_.upload(organ_);
     if (branches_) {
       branchTransfer_ = std::make_unique<BranchTransfer>(*branches_);
       persistence_ = 0;
@@ -185,16 +212,20 @@ void MedicalView::receiveResult() {
     loaded_ = true;
     slice_ = organ_.dimensions.z / 2;
     filterGraph();
-    if (initialSelection_ >= 0) {
+    if (initialSelection_ >= 0 && !result.preview) {
       if (initialSelection_ >= static_cast<int>(visible_.nodes.size()))
         throw std::runtime_error("Selected node is outside the visible graph");
       select(initialSelection_);
       initialSelection_ = -1;
     }
-    computeMs_ = (ImGui::GetTime() - computeMs_) * 1000;
+    if (!result.preview) computeMs_ = (ImGui::GetTime() - computeMs_) * 1000;
+    if (result.preview) {
+      std::cout << "CT preview ready: " << organ_.count << " native samples; topology not required\n";
+      if (analyzeAfterPreview_) requestTree(rebuildAfterPreview_);
+    }
   } catch (const std::exception &e) {
     error_ = e.what();
-    loaded_ = false;
+    treePending_ = false; // A failed/cancelled tree must not hide the CT preview.
   }
 }
 } // namespace topology
