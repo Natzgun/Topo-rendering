@@ -18,7 +18,7 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 # The mathematical code has no windowing or OpenGL dependency.
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/topology/Mapper.cpp src/topology/LevelSet.cpp src/topology/GraphLayout.cpp
-    src/medical/Volume.cpp src/medical/VolumeTopology.cpp src/medical/ContourTree.cpp
+    src/medical/Volume.cpp src/medical/VolumeRoi.cpp src/medical/VolumeTopology.cpp src/medical/ContourTree.cpp
     src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp
     src/medical/TrilinearField.cpp
     src/medical/TrilinearFaces.cpp
@@ -88,6 +88,9 @@ if(BUILD_TESTING)
     add_executable(medical_tests tests/MedicalTests.cpp)
     target_link_libraries(medical_tests PRIVATE topology_core)
     add_test(NAME medical_invariants COMMAND medical_tests)
+    add_executable(volume_roi_tests tests/VolumeRoiTests.cpp)
+    target_link_libraries(volume_roi_tests PRIVATE topology_core)
+    add_test(NAME volume_roi_invariants COMMAND volume_roi_tests)
     add_test(NAME topology_audit_example COMMAND topology_audit)
     add_executable(contour_tests tests/ContourTests.cpp)
     target_link_libraries(contour_tests PRIVATE topology_core)
