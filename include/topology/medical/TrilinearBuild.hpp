@@ -4,7 +4,8 @@
 #include <stdexcept>
 
 namespace topology {
-enum class TrilinearBuildStage { Cells, Order, Join, Split, Combine, Ownership, Measures };
+enum class TrilinearBuildStage { Cells, Order, Join, Split, Combine, Ownership, Measures,
+                                CacheKey, CacheRead, CacheWrite };
 struct TrilinearBuildProgress {
   TrilinearBuildStage stage;
   std::size_t completed, total;

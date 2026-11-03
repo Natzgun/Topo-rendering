@@ -5,9 +5,10 @@ graphs, direct volume rendering (DVR), and CT slices.
 
 ## Build and run
 
-Requires C++17, CMake 3.20+, OpenGL, GLFW 3, GLM, zlib, pkg-config, and
+Requires C++17, CMake 3.20+, OpenGL, GLFW 3, GLM, zlib, OpenSSL Crypto, pkg-config, and
 Boost.Multiprecision headers (no compiled Boost library is needed).
 Dear ImGui is bundled in `vendor/imgui`.
+On Fedora, the cache's SHA-256 dependency needs `openssl-devel`.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug

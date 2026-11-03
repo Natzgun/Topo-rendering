@@ -13,6 +13,7 @@ find_path(GLM_INCLUDE_DIR glm/glm.hpp REQUIRED)
 find_path(BOOST_MULTIPRECISION_INCLUDE_DIR boost/multiprecision/cpp_int.hpp REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 # The mathematical code has no windowing or OpenGL dependency.
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
@@ -36,12 +37,12 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearContinuousMeasures.cpp
     src/medical/TrilinearCellKernel.cpp
     src/medical/TrilinearImplicitGraph.cpp
-    src/medical/TrilinearProductionTree.cpp
+    src/medical/TrilinearProductionTree.cpp src/medical/TrilinearCache.cpp
     src/medical/TrilinearProductionSample.cpp
     src/medical/TrilinearNativeMeasures.cpp
     src/medical/TrilinearRay.cpp
     src/graphics/VolumeLighting.cpp)
-target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads)
+target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads OpenSSL::Crypto)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
 target_include_directories(topology_core PUBLIC ${BOOST_MULTIPRECISION_INCLUDE_DIR})
 target_compile_options(topology_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -143,6 +144,9 @@ if(BUILD_TESTING)
     add_executable(trilinear_production_tree_tests tests/TrilinearProductionTreeTests.cpp)
     target_link_libraries(trilinear_production_tree_tests PRIVATE topology_core)
     add_test(NAME trilinear_production_tree COMMAND trilinear_production_tree_tests)
+    add_executable(trilinear_cache_tests tests/TrilinearCacheTests.cpp)
+    target_link_libraries(trilinear_cache_tests PRIVATE topology_core)
+    add_test(NAME trilinear_cache_invariants COMMAND trilinear_cache_tests)
     add_executable(trilinear_production_measure_tests tests/TrilinearProductionMeasureTests.cpp)
     target_link_libraries(trilinear_production_measure_tests PRIVATE topology_core)
     add_test(NAME trilinear_production_measures COMMAND trilinear_production_measure_tests)
