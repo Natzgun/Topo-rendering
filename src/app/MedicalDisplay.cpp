@@ -166,6 +166,14 @@ void MedicalView::displayControls(float range) {
     }
     ImGui::EndDisabled();
     ImGui::TextWrapped("Colors are dataset annotations, not topological regions. Deep labels may be occluded in the volume; use the CT slice as reference.");
+    ImGui::Separator();
+    ImGui::TextWrapped("Shift + left-drag on CT slice: mark nodes and branches containing native samples in the rectangle. Blue nodes/lines mark matches; other branches stay visible.");
+    ImGui::TextWrapped("Grouped branches mark their visible ancestor. This is sample intersection, not an anatomical segmentation or continuous overlap test.");
+    if (sliceRegion_) {
+      ImGui::Text("Slice k=%d | %u visible %s", sliceRegion_->low.z, regionMatched_, branches_ ? "branches" : "nodes");
+      if (!regionMatched_) ImGui::TextWrapped("No visible match. Check drawing filters or show all branches.");
+      if (ImGui::Button("Clear slice region")) { sliceRegion_.reset(); linkSliceRegion(); }
+    }
     ImGui::EndPopup();
   }
   sameLineIfFits("Method...");

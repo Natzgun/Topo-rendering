@@ -68,6 +68,52 @@ void MedicalView::filterGraph() {
   if (graph3D_)
     graphPositions_ = graphLayout3D(visible_, organ_.minimum, organ_.maximum);
   select(-1);
+  updateRegionHighlights();
+}
+void MedicalView::linkSliceRegion() {
+  regionOwners_.assign(branches_ ? branches_->branches.size() : graph_.nodes.size(), 0);
+  if (!sliceRegion_) { updateRegionHighlights(); return; }
+  if (branches_) {
+    regionOwners_ = sliceRegionMatches(*sliceRegion_, branches_->branches.size(),
+        [&](glm::ivec3 p) -> std::optional<unsigned> {
+          const auto id = organ_.index(p);
+          if (exploration_) return exploration_->nativeBranch.at(id);
+          const auto region = segmentation_->voxelRegions.at(id);
+          if (region.kind != ContourRegion::Kind::Outside) return branches_->owner(region);
+          return std::nullopt;
+        });
+  } else {
+    for (unsigned n = 0; n < graph_.nodes.size(); ++n)
+      for (auto id : graph_.nodes[n].members)
+        if (sliceRegion_->contains(organ_.coordinates(id))) { regionOwners_[n] = 1; break; }
+  }
+  updateRegionHighlights();
+}
+void MedicalView::updateRegionHighlights() {
+  regionNodeHighlights_.assign(visible_.nodes.size(), 0);
+  regionEdgeHighlights_.assign(visible_.edges.size(), 0);
+  regionMatched_ = 0;
+  if (regionOwners_.empty()) return;
+  if (branches_) {
+    std::vector<uint8_t> representatives(branches_->branches.size(), 0);
+    for (unsigned b = 0; b < regionOwners_.size(); ++b)
+      if (regionOwners_[b]) representatives.at(branchTransfer_->representative[b]) = 1;
+    for (unsigned b = 0; b < representatives.size(); ++b) regionMatched_ += representatives[b];
+    for (unsigned e = 0; e < visibleBranches_.size(); ++e)
+      if (representatives[visibleBranches_[e]]) {
+        regionEdgeHighlights_[e] = 1;
+        regionNodeHighlights_[visible_.edges[e].from] = 1;
+        regionNodeHighlights_[visible_.edges[e].to] = 1;
+      }
+    for (unsigned n = 0; n < visibleNodes_.size(); ++n)
+      if (representatives[branchTransfer_->representative[branches_->nodeBranch[visibleNodes_[n]]]])
+        regionNodeHighlights_[n] = 1;
+  } else {
+    for (unsigned n = 0; n < visibleNodes_.size(); ++n) {
+      regionNodeHighlights_[n] = regionOwners_[visibleNodes_[n]];
+      regionMatched_ += regionNodeHighlights_[n];
+    }
+  }
 }
 void MedicalView::select(int node) {
   if (branches_) {
@@ -94,8 +140,8 @@ void MedicalView::select(int node) {
   }
 }
 bool MedicalView::frame(int fw, int fh) {
-  // Capture before ImGui dismisses a popup.
-  capturesEscape_ = ImGui::GetIO().WantCaptureKeyboard ||
+  // Capture before ImGui dismisses a popup or the slice gesture is cancelled.
+  capturesEscape_ = sliceRegionDragging_ || ImGui::GetIO().WantCaptureKeyboard ||
       ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
   receiveContinuousMeasures();
   receiveResult();
@@ -277,7 +323,24 @@ bool MedicalView::frame(int fw, int fh) {
   };
   volumeRenderer_.topologyEnabled((segmentation_ || trilinear_) && topologyRendering_);
   volumeRenderer_.anatomicalContext(showLiverContext_, liverContextExtinction_);
+  const float sliceAspect = glm::length(glm::vec3(organ_.voxelToPatient[0])) * organ_.dimensions.x /
+      (glm::length(glm::vec3(organ_.voxelToPatient[1])) * organ_.dimensions.y);
+  const float sliceCorrection = (sliceSize.x / sliceSize.y) / sliceAspect;
+  const auto sliceUv = [&] {
+    return glm::vec2((io.MousePos.x - slicePos.x) / sliceSize.x,
+                     1 - (io.MousePos.y - slicePos.y) / sliceSize.y);
+  };
   if (!io.WantCaptureMouse) {
+    if (hasGraph && io.KeyShift && inside(slicePos, sliceSize) &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      if (const auto p = sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection)) {
+        sliceRegionStart_ = *p;
+        sliceRegion_ = SliceRegion{glm::ivec3(*p, slice_), glm::ivec3(*p, slice_)};
+        sliceRegionDragging_ = true;
+        regionOwners_.clear();
+        updateRegionHighlights();
+      }
+    }
     if (inside(volumePos, volumeSize)) {
       if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
         camera_.yaw -= io.MouseDelta.x * 0.008f;
@@ -287,7 +350,7 @@ bool MedicalView::frame(int fw, int fh) {
       camera_.distance =
           std::clamp(camera_.distance - io.MouseWheel * 0.35f, 3.8f, 12.f);
     }
-    if (inside(slicePos, sliceSize))
+    if (inside(slicePos, sliceSize) && !sliceRegionDragging_)
       slice_ = std::clamp(slice_ + static_cast<int>(io.MouseWheel), 0,
                           organ_.dimensions.z - 1);
     if ((segmentation_ || trilinear_) && topologyRendering_ &&
@@ -385,6 +448,21 @@ bool MedicalView::frame(int fw, int fh) {
       graphDragging_ = false;
     }
   }
+  if (sliceRegionDragging_) {
+    if (io.WantCaptureMouse || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      sliceRegionDragging_ = false;
+      sliceRegion_.reset();
+      linkSliceRegion();
+    } else {
+      const auto p = *sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection, true);
+      sliceRegion_->low = glm::ivec3(glm::min(sliceRegionStart_, p), slice_);
+      sliceRegion_->high = glm::ivec3(glm::max(sliceRegionStart_, p), slice_);
+      if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        sliceRegionDragging_ = false;
+        linkSliceRegion();
+      }
+    }
+  }
   if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
     graphDragging_ = false;
   panel("CT controls", {12, size.y - 219}, {size.x - 24, 207});
@@ -422,11 +500,11 @@ bool MedicalView::frame(int fw, int fh) {
   if (hasGraph && graph3D_)
     graphRenderer_.drawGraph3D(vp(graphPos, graphSize), visible_,
                                graphPositions_, graphCamera_, organ_.minimum,
-                               organ_.maximum, threshold, selected_);
+                               organ_.maximum, threshold, selected_, regionNodeHighlights_, regionEdgeHighlights_);
   else if (hasGraph)
     graphRenderer_.drawGraph(vp(graphPos, graphSize), visible_, organ_.minimum,
                              organ_.maximum, threshold, false, selected_,
-                             mode_ == 0, graphView_);
+                              mode_ == 0, graphView_, regionNodeHighlights_, regionEdgeHighlights_);
   // Scene annotations belong above the OpenGL image, but below every ImGui window.
   auto *text = ImGui::GetBackgroundDrawList();
   if (branches_ && selectedBranch_ >= 0) {
@@ -436,6 +514,7 @@ bool MedicalView::frame(int fw, int fh) {
       glm::vec2 uv;
       if (graph3D_) {
         const auto p = matrix * glm::vec4(graphPositions_[node], 1);
+        if (p.w <= 0) return ImVec2(-1e6f, -1e6f);
         uv = glm::vec2(p) / p.w * 0.5f + 0.5f;
       } else {
         const auto p = visible_.nodes[node].position;
@@ -453,6 +532,16 @@ bool MedicalView::frame(int fw, int fh) {
         text->AddLine(screen(edge.from), screen(edge.to),
                       IM_COL32(255, 194, 76, 255), 3.f);
       }
+    text->PopClipRect();
+  }
+  if (sliceRegion_ && sliceRegion_->low.z == slice_) {
+    const auto screen = [&](glm::vec2 p) {
+      const auto uv = sliceScreenUv(p / glm::vec2(organ_.dimensions), sliceCorrection);
+      return ImVec2(slicePos.x + uv.x * sliceSize.x, slicePos.y + (1 - uv.y) * sliceSize.y);
+    };
+    text->PushClipRect(slicePos, {slicePos.x + sliceSize.x, slicePos.y + sliceSize.y}, true);
+    text->AddRect(screen({sliceRegion_->low.x, sliceRegion_->high.y + 1}),
+                  screen({sliceRegion_->high.x + 1, sliceRegion_->low.y}), IM_COL32(100, 195, 255, 255), 0.f, 2.f);
     text->PopClipRect();
   }
   const auto caption = [&](ImVec2 p, const char *title) {
@@ -473,7 +562,13 @@ bool MedicalView::frame(int fw, int fh) {
       (renderSettings_.revealFocus || renderSettings_.contextOpacity < 1.f))
     caption({volumePos.x, volumePos.y + 24},
             "Focus + context");
-  caption(slicePos, "CT slice");
+  caption(slicePos, "CT slice | Shift-drag: link region");
+  if (sliceRegion_) {
+    char sliceCaption[120];
+    std::snprintf(sliceCaption, sizeof(sliceCaption), "Region k=%d | %u visible %s linked",
+                  sliceRegion_->low.z, regionMatched_, branches_ ? "branches" : "nodes");
+    caption({slicePos.x, slicePos.y + 24}, sliceCaption);
+  }
   caption(graphTitlePos, !hasGraph ? "Topology"
                          : mode_ == 0 ? "Mapper"
                          : mode_ == 1 ? "Merge tree"

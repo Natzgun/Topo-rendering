@@ -171,6 +171,9 @@ void MedicalView::receiveResult() {
     treeCacheHit_ = result.treeCacheHit;
     treeCacheStatus_ = std::move(result.treeCacheStatus);
     graph_ = std::move(result.graph);
+    sliceRegion_.reset();
+    sliceRegionDragging_ = false;
+    regionOwners_.clear();
     segmentation_ = std::move(result.segmentation);
     branches_ = std::move(result.branches);
     trilinear_ = std::move(result.trilinear);

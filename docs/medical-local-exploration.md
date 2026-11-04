@@ -53,6 +53,21 @@ tree construction, branch ownership, transfer functions, picking, or the cache.
 Deep structures can remain occluded in the volume; inspect the CT slice for a
 direct label reference. Only labels inside the current analysis box are shown.
 
+After computing a graph, **Shift + left-drag** on the CT slice selects a rectangle
+on that one native slice. Blue nodes and edges mark matches; the other branches
+remain visible. The caption reports the selection's slice and visible match
+count. **Guides... > Clear slice region** removes it; Escape cancels a drag.
+Wheel scrolling changes the viewed slice without changing the saved rectangle.
+
+For PL/trilinear trees, matches use existing native-sample branch ownership.
+Both endpoints of matching displayed branches are marked; endpoints themselves
+need not lie inside the rectangle. Grouped branches mark their current visible
+ancestor. For Mapper and discrete graphs, nodes match if their member samples
+intersect the rectangle (Mapper samples may belong to multiple nodes). Drawing
+filters still apply. This is not a continuous overlap query or a claim that
+an anatomical label corresponds to exactly one topological branch. Changing the
+analysis domain or recomputing clears the rectangle.
+
 ## Showing all branches
 
 **Show all branches** resets the detail threshold; it does not rebuild the tree or

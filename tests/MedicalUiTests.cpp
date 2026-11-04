@@ -12,6 +12,33 @@ void require(bool value, const char *message) {
   if (!value) throw std::runtime_error(message);
 }
 
+void sliceRegionTests() {
+  using namespace topology;
+  for (float aspect : {.4f, 1.f, 2.5f})
+    for (int y = 0; y < 7; ++y) for (int x = 0; x < 9; ++x) {
+      const auto uv = sliceScreenUv((glm::vec2(x, y) + .5f) / glm::vec2(9, 7), aspect);
+      require(sliceNativeSample(uv, {9, 7}, aspect) == glm::ivec2(x, y),
+              "Slice region mapping lost anisotropic native sample coordinates");
+    }
+  require(!sliceNativeSample({0, .5f}, {9, 7}, 2.5f), "Letterbox accepted as CT sample");
+  require(sliceNativeSample({0, .5f}, {9, 7}, 2.5f, true)->x == 0,
+          "Dragging outside CT did not clamp to boundary");
+  require(sliceNativeSample({-1e30f, 1e30f}, {9, 7}, 2.5f, true) == glm::ivec2(0, 6),
+          "Mouse-outside-window sentinel overflowed native slice coordinates");
+  const SliceRegion region{{1, 2, 3}, {3, 4, 3}};
+  require(region.contains({2, 3, 3}) && !region.contains({2, 3, 2}),
+          "Slice rectangle included another slice");
+  unsigned samples = 0;
+  const auto hits = sliceRegionMatches(region, 4, [&](glm::ivec3 p) -> std::optional<unsigned> {
+    require(region.contains(p), "Slice intersection visited a sample outside selection");
+    ++samples;
+    return p.x == 2 ? std::nullopt : std::optional<unsigned>(p.x);
+  });
+  require(samples == 9 && hits == std::vector<uint8_t>({0, 1, 0, 1}),
+          "Slice intersection lost multiple owners or included outside samples");
+  std::cout << "PASS native slice mapping and multi-owner region intersection\n";
+}
+
 void allBranchGeometryTest(unsigned leaves) {
   topology::Renderer renderer;
   topology::Graph graph;
@@ -21,11 +48,13 @@ void allBranchGeometryTest(unsigned leaves) {
     graph.nodes[i].position = {-1.f + 2.f * i / leaves, 1};
     graph.edges.push_back({0, i, {graph.nodes[0].position, graph.nodes[i].position}});
   }
-  const auto render = [&](const topology::Graph &g) {
+  const auto render = [&](const topology::Graph &g, bool highlight = false) {
+    const std::vector<uint8_t> nodes(highlight ? g.nodes.size() : 0, 1);
+    const std::vector<uint8_t> edges(highlight ? g.edges.size() : 0, 1);
     GLuint query = 0, triangles = 0;
     glGenQueries(1, &query);
     glBeginQuery(GL_PRIMITIVES_GENERATED, query);
-    renderer.drawGraph({0, 0, 32, 32}, g, 0, 1, .5f, false, -1, false);
+    renderer.drawGraph({0, 0, 32, 32}, g, 0, 1, .5f, false, -1, false, {}, nodes, edges);
     glEndQuery(GL_PRIMITIVES_GENERATED);
     glGetQueryObjectuiv(query, GL_QUERY_RESULT, &triangles);
     glDeleteQueries(1, &query);
@@ -37,6 +66,7 @@ void allBranchGeometryTest(unsigned leaves) {
   // Two triangles per edge, one GPU point per node and per sweep intersection.
   require(triangles == background + leaves * 2 + (leaves + 1) + leaves,
           "All-branch drawing silently discarded graph nodes or edges");
+  require(render(graph, true) == triangles, "Linked highlighting added or removed graph geometry");
   GLint bytes = 0;
   glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bytes);
   require(bytes <= 2 * 1024 * 1024, "All-branch drawing allocated an unbounded GPU geometry buffer");
@@ -96,7 +126,8 @@ int main(int argc, char **argv) {
     const auto leaves = argc == 3 ? std::stoul(argv[2]) : 20000ul;
     require(leaves > 0 && leaves <= 1000000, "Graph stress size must be 1..1000000");
     allBranchGeometryTest(leaves);
-    topology::MedicalView view(argv[1], 1, 0, 5, -1);
+    sliceRegionTests();
+    topology::MedicalView view(argv[1], 1, 0, 5, -1, false, 20, true, true);
     const auto frame = [&](bool openDomain = false, bool openGuides = false) {
       glfwPollEvents();
       gui.beginFrame();
@@ -178,6 +209,52 @@ int main(int argc, char **argv) {
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frame();
     }
     std::cout << "PASS ROI popup bounds, scene layering, keyboard focus and dismissal\n";
+    const auto display = ImGui::GetIO().DisplaySize;
+    // Keep the floating editor from intercepting the slice gesture.
+    ImGui::SetWindowPos("Trilinear branches / analysis box", {display.x - 540, 174});
+    frame();
+    const float left = (display.x - 36) * .52f;
+    const float content = std::max(120.f, display.y - 405);
+    const ImVec2 center(12 + left * .5f, 174 + content * .59f + 8 + (content * .41f - 8) * .5f);
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(center.x, center.y);
+    frame(); frame();
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMousePosEvent(center.x + 10, center.y + 5);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    io.AddKeyEvent(ImGuiMod_Shift, false);
+    frame();
+    require(view.linkedSliceMatches() > 0, "Shift-drag on CT slice did not mark tree branches");
+    require(view.error().empty(), view.error().c_str());
+    require(glGetError() == GL_NO_ERROR, "Linked region drawing caused an OpenGL error");
+    std::cout << "PASS CT Shift-drag linked " << view.linkedSliceMatches() << " visible branches\n";
+    for (int mode = 0; mode < 5; ++mode) {
+      topology::MedicalView other(argv[1], 1, 0, mode, -1);
+      const auto otherFrame = [&] {
+        glfwPollEvents(); gui.beginFrame();
+        int width, height;
+        glfwGetFramebufferSize(window.handle(), &width, &height);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        other.frame(width, height); gui.render(); glfwSwapBuffers(window.handle());
+      };
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      while (!other.ready() && std::chrono::steady_clock::now() < until) {
+        otherFrame(); require(other.error().empty(), other.error().c_str());
+      }
+      require(other.ready(), "Discrete/PL viewer did not become ready");
+      io.AddMousePosEvent(center.x, center.y); otherFrame(); otherFrame();
+      io.AddKeyEvent(ImGuiMod_Shift, true); io.AddMouseButtonEvent(0, true); otherFrame();
+      io.AddMousePosEvent(center.x + 10, center.y + 5); otherFrame();
+      io.AddMouseButtonEvent(0, false); otherFrame();
+      io.AddKeyEvent(ImGuiMod_Shift, false); otherFrame();
+      require(other.linkedSliceMatches() > 0, "CT rectangle did not link discrete/PL node membership");
+      require(glGetError() == GL_NO_ERROR, "Discrete/PL linked rendering caused an OpenGL error");
+    }
+    std::cout << "PASS CT rectangle linking across Mapper, merge, split, Reeb preview and PL\n";
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

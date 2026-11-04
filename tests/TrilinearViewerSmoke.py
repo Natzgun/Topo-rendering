@@ -37,11 +37,6 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     for suffix in ("0", "8"):
         write_volume(root / f"volume-{suffix}.nii.gz", False)
         write_volume(root / f"labels-{suffix}.nii.gz", True)
-    if len(sys.argv) > 2:
-        ui = subprocess.run([sys.argv[2], directory], capture_output=True, text=True, timeout=60)
-        if ui.returncode:
-            raise AssertionError(f"Medical popup regression: {ui.stdout}\n{ui.stderr}")
-        print(ui.stdout.strip())
     result = subprocess.run(
         [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", "trilinear",
          "--ct-preview", "--frames", "2", "--screenshot", str(root / "preview.ppm")],
@@ -161,6 +156,13 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         )
         if result.returncode or "8 voxels," not in result.stdout:
             raise AssertionError(f"Local tumor {mode} failed: {result.stdout}\n{result.stderr}")
+    # UI interaction now builds a tree for linked CT selection. Run it after the
+    # independent preview/cold-cache checks so it cannot prepopulate their cache.
+    if len(sys.argv) > 2:
+        ui = subprocess.run([sys.argv[2], directory], capture_output=True, text=True, timeout=60)
+        if ui.returncode:
+            raise AssertionError(f"Medical guide/selection regression: {ui.stdout}\n{ui.stderr}")
+        print(ui.stdout.strip())
     print("PASS organ-box selection, full CT override and LiST liver/tumor union")
     print("PASS rectangular HU/height/full-CT domains across all medical modes")
     print("PASS persistent tree cache reused across independent viewer processes")

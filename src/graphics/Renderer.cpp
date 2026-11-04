@@ -7,6 +7,10 @@ namespace topology {
 namespace {
 const glm::vec3 gold(1.0f, 0.76f, 0.30f);
 const glm::vec3 muted(0.20f, 0.27f, 0.34f);
+const glm::vec3 linked(0.39f, 0.76f, 1.f);
+bool marked(const std::vector<uint8_t> &flags, unsigned id) {
+  return id < flags.size() && flags[id];
+}
 
 RenderVertex vertex(glm::vec3 position, glm::vec3 color) {
   return {position, {0, 0, 1}, color};
@@ -192,7 +196,9 @@ void Renderer::drawSurface(Viewport viewport, const Camera &camera,
 void Renderer::drawGraph3D(Viewport viewport, const Graph &graph,
                            const std::vector<glm::vec3> &positions,
                            const Camera &camera, float minimum, float maximum,
-                           float height, int selected) {
+                           float height, int selected,
+                           const std::vector<uint8_t> &highlightedNodes,
+                           const std::vector<uint8_t> &highlightedEdges) {
   begin(viewport,
         camera.matrix(static_cast<float>(viewport.width) / viewport.height));
   glEnable(GL_DEPTH_TEST);
@@ -211,12 +217,13 @@ void Renderer::drawGraph3D(Viewport viewport, const Graph &graph,
   const auto matrix =
       camera.matrix(static_cast<float>(viewport.width) / viewport.height);
   const auto inverse = glm::inverse(matrix);
-  for (const auto &edge : graph.edges) {
+  for (unsigned e = 0; e < graph.edges.size(); ++e) {
+    const auto &edge = graph.edges[e];
     const bool incident = static_cast<int>(edge.from) == selected ||
                           static_cast<int>(edge.to) == selected;
     spatialRibbon(
         paths, positions.at(edge.from), positions.at(edge.to),
-        incident ? gold
+        marked(highlightedEdges, e) ? linked : incident ? gold
                  : heightColor((graph.nodes[edge.from].position.y - minimum) /
                                range) *
                        (selected >= 0 ? 0.35f : 0.8f),
@@ -242,8 +249,8 @@ void Renderer::drawGraph3D(Viewport viewport, const Graph &graph,
   glEnable(GL_PROGRAM_POINT_SIZE);
   for (unsigned i = 0; i < positions.size(); ++i) {
     const bool active = static_cast<int>(i) == selected;
-    const auto color = active ? gold : heightColor((graph.nodes[i].position.y - minimum) / range);
-    nodes.push_back({positions[i], {active ? 0.085f : 0.055f, 0, 0}, color});
+    const auto color = marked(highlightedNodes, i) ? linked : active ? gold : heightColor((graph.nodes[i].position.y - minimum) / range);
+    nodes.push_back({positions[i], {active || marked(highlightedNodes, i) ? 0.085f : 0.055f, 0, 0}, color});
     drawGraphBatch(nodes, GL_POINTS);
   }
   drawGraphBatch(nodes, GL_POINTS, true);
@@ -258,7 +265,9 @@ glm::vec2 Renderer::graphPosition(glm::vec2 pixel, glm::vec2 size,
 
 void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
                          float maximum, float height, bool progressive,
-                         int selected, bool mapper, const GraphView2D &view) {
+                         int selected, bool mapper, const GraphView2D &view,
+                         const std::vector<uint8_t> &highlightedNodes,
+                         const std::vector<uint8_t> &highlightedEdges) {
   const float range = std::max(0.001f, maximum - minimum);
   const auto bounds = view.bounds(minimum, maximum);
   begin(viewport, glm::ortho(bounds.x, bounds.y, bounds.z, bounds.w));
@@ -294,13 +303,14 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
   shader_.set("height", height);
   shader_.set("dimFuture", progressive);
   std::vector<RenderVertex> paths;
-  for (const auto &edge : graph.edges) {
+  for (unsigned e = 0; e < graph.edges.size(); ++e) {
+    const auto &edge = graph.edges[e];
     for (unsigned i = 1; i < edge.path.size(); ++i) {
       const auto a = edge.path[i - 1], b = edge.path[i];
       const bool incident = static_cast<int>(edge.from) == selected ||
                             static_cast<int>(edge.to) == selected;
       const auto color =
-          incident ? gold
+          marked(highlightedEdges, e) ? linked : incident ? gold
                    : heightColor(((a.y + b.y) * 0.5f - minimum) / range) *
                          (selected >= 0 ? 0.4f : 1.f);
       ribbon(paths, a, b, color, scale, mapper ? 3.0f : 4.0f);
@@ -321,9 +331,9 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
         p.y < bounds.z - 12 * scale.y || p.y > bounds.w + 12 * scale.y)
       continue;
     marker(nodes, p,
-         static_cast<int>(i) == selected ? gold
+         marked(highlightedNodes, i) ? linked : static_cast<int>(i) == selected ? gold
                                          : heightColor((p.y - minimum) / range),
-         mapper ? 6.5f : 8.5f);
+         marked(highlightedNodes, i) ? 10.f : mapper ? 6.5f : 8.5f);
     drawGraphBatch(nodes, GL_POINTS);
   }
   drawGraphBatch(nodes, GL_POINTS, true);

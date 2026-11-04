@@ -2,6 +2,7 @@
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/medical/VolumeTopology.hpp"
 #include "topology/medical/TrilinearContinuousMeasures.hpp"
+#include "topology/medical/SliceRegion.hpp"
 #include <atomic>
 #include <future>
 #include <memory>
@@ -18,6 +19,7 @@ public:
   bool ready() const { return loaded_ && !pending_.valid() && !pendingMeasures_.valid(); }
   const std::string &error() const { return error_; }
   bool capturesEscape() const { return capturesEscape_; }
+  unsigned linkedSliceMatches() const { return regionMatched_; }
 
 private:
   struct Result {
@@ -45,6 +47,8 @@ private:
   void transferEditor(bool heightDisplay, float &center, float &width);
   void qualityEditor();
   void filterGraph();
+  void linkSliceRegion();
+  void updateRegionHighlights();
   void select(int node);
   void selectBranch(int branch);
   void branchEditor();
@@ -89,6 +93,11 @@ private:
   bool topologyRendering_ = true, showBranches_ = false;
   VolumeRenderer volumeRenderer_;
   SegmentationGuide segmentationGuide_;
+  std::optional<SliceRegion> sliceRegion_;
+  bool sliceRegionDragging_ = false;
+  glm::ivec2 sliceRegionStart_{};
+  std::vector<uint8_t> regionOwners_, regionNodeHighlights_, regionEdgeHighlights_;
+  unsigned regionMatched_ = 0;
   TransferFunction transfer_;
   VolumeRenderSettings renderSettings_;
   Renderer graphRenderer_;
