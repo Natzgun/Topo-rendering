@@ -24,8 +24,6 @@ uniform samplerBuffer branchRecords, branchTables;
 uniform int branchCount, selectedBranch, queryMode;
 uniform bool trilinearMode;
 uniform bool nativeUniformMaterial;
-uniform int nativeNodeCount;
-uniform samplerBuffer nativeNodes, nativeArcs;
 uniform vec3 queryPosition, pickUv, pickPixel;
 uniform bool revealFocus, shadows;
 uniform bool desaturateContext;
@@ -172,10 +170,10 @@ vec2 nativeContourSample(vec3 p, out vec3 gradient) {
   // query needs an ID. Local/inherited overrides still use their common table.
   if (nativeUniformMaterial && selectedBranch < 0 && queryMode == 0) return vec2(hu, -3);
   vec2 value = tensorBounds(v, q);
-  if (q == round(q)) return vec2(hu, texelFetch(centerVertices, cell + ivec3(q), 0).z);
+  if (q == round(q)) return vec2(hu, texelFetch(centerVertices, cell + ivec3(q), 0).r);
   bool constant = true;
   for (int i = 1; i < 8; ++i) constant = constant && v[i] == v[0];
-  if (constant) return vec2(v[0], texelFetch(centerVertices, cell, 0).z);
+  if (constant) return vec2(v[0], texelFetch(centerVertices, cell, 0).r);
   vec3 lower = q, upper = q;
   lower.x = 0.0; upper.x = 1.0;
   int order = independentAxis(v, 0) ? 0 : intervalOrder(tensorBounds(v, lower), tensorBounds(v, upper));
@@ -193,20 +191,29 @@ vec2 nativeContourSample(vec3 p, out vec3 gradient) {
     if (order == 2) return vec2(hu, -2);
     if (order < 0) upper = other;
   }
-  int a = int(texelFetch(centerVertices, cell + ivec3(lower), 0).x);
-  int b = int(texelFetch(centerVertices, cell + ivec3(upper), 0).y);
-  for (int step = 0; step < nativeNodeCount; ++step) {
-    int node = texelFetch(nativeNodes, 2*a).y >= texelFetch(nativeNodes, 2*b).y ? a : b;
-    vec4 record = texelFetch(nativeNodes, 2*node), extra = texelFetch(nativeNodes, 2*node + 1);
-    if (value.x == value.y && record.w == extra.y && value.x == record.w) return vec2(hu, extra.x);
-    if (a == b) break;
-    int arc = int(record.z);
-    if (arc < 0) break;
-    vec4 edge = texelFetch(nativeArcs, arc);
-    float low = texelFetch(nativeNodes, 2*int(edge.x) + 1).y;
-    float high = texelFetch(nativeNodes, 2*int(edge.y)).w;
-    if (value.x > low && value.y < high) return vec2(hu, edge.z);
-    if (node == a) a = int(record.x); else b = int(record.x);
+  // Weber's lookup walks the branch decomposition, not the arbitrarily rooted
+  // contour-node tree (which can have tens of thousands of levels in a CT).
+  int a = int(texelFetch(centerVertices, cell + ivec3(lower), 0).r);
+  int b = int(texelFetch(centerVertices, cell + ivec3(upper), 0).r);
+  for (int step = 0; step < branchCount; ++step) {
+    if (a < 0 || b < 0 || a >= branchCount || b >= branchCount) break;
+    if (a == b) return vec2(hu, a);
+    vec4 low = texelFetch(branchRecords, 2*a), high = texelFetch(branchRecords, 2*b);
+    bool fromLow = low.y >= high.y;
+    int branch = fromLow ? a : b;
+    // .yz enclose the exact saddle height; .w owns that saddle node.
+    vec4 saddle = texelFetch(branchRecords, 2*branch + 1);
+    if (value.x == value.y && saddle.y == saddle.z && value.x == saddle.y)
+      return vec2(hu, saddle.w);
+    if (fromLow) {
+      if (value.y < saddle.y) return vec2(hu, a);
+      if (value.x <= saddle.z) break; // Uncertain: never guess across a saddle.
+      a = int(low.x);
+    } else {
+      if (value.x > saddle.z) return vec2(hu, b);
+      if (value.y >= saddle.y) break;
+      b = int(high.x);
+    }
   }
   return vec2(hu, -2);
 }

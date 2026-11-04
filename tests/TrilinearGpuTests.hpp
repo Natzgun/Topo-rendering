@@ -2,6 +2,7 @@
 #include "topology/graphics/VolumeRenderer.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <random>
 
 namespace topology::tests {
 inline OrganVolume nativeDisplay(const MedicalVolume &source) {
@@ -12,6 +13,51 @@ inline OrganVolume nativeDisplay(const MedicalVolume &source) {
   display.mask.assign(source.density.size(), 1);
   display.count = source.density.size();
   return display;
+}
+inline void nativeBranchLookupTests(VolumeRenderer &renderer) {
+  const auto require = [](bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+  };
+  std::mt19937 random(2007);
+  unsigned certified = 0, doubtful = 0;
+  for (unsigned fixture = 0; fixture < 6; ++fixture) {
+    MedicalVolume source;
+    source.dimensions = {3, 3, 3};
+    // Repeated levels exercise saddle/node ownership, not just regular arcs.
+    for (unsigned i = 0; i < 27; ++i) source.density.push_back(float(int(random() % 9) - 4));
+    const auto original = source.density;
+    const auto tree = trilinearProductionTree(source);
+    const TrilinearExploration exploration(tree, source);
+    BranchTransfer transfer(exploration.hierarchy);
+    renderer.upload(nativeDisplay(source));
+    renderer.topology(tree, exploration, transfer);
+    for (int z = 0; z <= 4; ++z) for (int y = 0; y <= 4; ++y) for (int x = 0; x <= 4; ++x) {
+      const glm::vec3 p = glm::vec3(x, y, z) * .5f;
+      const auto exact = trilinearProductionSample(tree, glm::dvec3(p));
+      const float owner = float(exploration.hierarchy.owner(exact.region));
+      const auto gpu = renderer.classifyGpu(p);
+      if (gpu.x == -2) {
+        ++doubtful;
+        require(renderer.classify(p).x == owner, "Doubtful branch walk lost exact CPU fallback");
+      } else {
+        ++certified;
+        require(gpu.x == owner, "Certified branch walk disagrees with exact node/arc ownership");
+      }
+    }
+    Camera camera;
+    VolumeRenderSettings plain{false, false, false, .5f};
+    for (unsigned b = 0; b < exploration.hierarchy.branches.size(); ++b) {
+      renderer.selectBranch(int(b));
+      renderer.draw({0, 0, 32, 32}, camera, 0, 8, 1, 0, 0, false, -1, false, plain);
+      glFinish();
+      require(glGetError() == GL_NO_ERROR, "Selected-branch DVR failed on a multi-saddle hierarchy");
+    }
+    require(source.density == original, "Branch lookup changed native HU");
+    renderer.upload(nativeDisplay(source)); // Release borrowed tree before fixture destruction.
+  }
+  require(certified > 200, "Branch lookup parity test certified too few samples");
+  std::cout << "Native branch lookup: " << certified << " exact agreements, " << doubtful
+            << " explicit uncertainties; every fixture branch selected and rendered\n";
 }
 inline void nativeTrilinearGpuTests(VolumeRenderer &renderer) {
   const auto require = [](bool condition, const char *message) {

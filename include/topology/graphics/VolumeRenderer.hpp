@@ -75,14 +75,14 @@ private:
   glm::ivec3 dimensions_{};
   float sliceAspect_ = 1, minimumSpacing_ = 1;
   bool selected_ = false;
-  GLuint topologyTextures_[6]{}, topologyBuffers_[4]{};
+  GLuint topologyTextures_[4]{}, topologyBuffers_[2]{};
   const TrilinearContourTree *trilinearTree_ = nullptr;
   const TrilinearExploration *trilinearExploration_ = nullptr;
   const BranchTransfer *trilinearTransfer_ = nullptr;
   TransferFunction globalTransfer_;
   bool nativeUniformMaterial_ = false;
   void uploadBranchTransfer(const ContourBranches &branches, const BranchTransfer &transfer,
-                           const std::function<float(unsigned)> &height);
+                           const std::function<glm::vec2(unsigned)> &heightBounds);
   int cpuTrilinearPick(glm::vec2 uv, Viewport viewport, const Camera &camera,
                       float center, float width, float opacity, int slice,
                       const VolumeRenderSettings &settings) const;

@@ -80,3 +80,28 @@ dense trees can still be slow or difficult to read at full detail.
 If the viewer closes after construction, the completed tree can still be reused
 from cache: reopen the same dataset and analysis box, then press **Compute tree**.
 Do not use **Rebuild tree (ignore cache)** unless you want to reconstruct it.
+
+### Selecting a trilinear branch
+
+Selecting from the list or graph enables ownership-dependent volume rendering.
+The GPU follows the branch decomposition (Weber, Section V), not the contour
+tree's arbitrarily rooted node chain. Native HU and the cached exact tree are
+unchanged. Saddle comparisons use certified float enclosures; ambiguous samples
+remain explicitly uncertified, and point queries retain their exact CPU fallback.
+
+For the LiST tumor box with a 5 mm margin, the saved tree has 667,653 nodes and
+376,654 branches. Its node index reaches depth 75,387, but its branch hierarchy
+only reaches depth 15. The renderer stores one native branch ID per voxel and
+does not upload separate contour-node/arc lookup tables.
+
+To exercise selection on this cached domain without rebuilding:
+
+```sh
+prime-run ./build/topology_lab --ct --ct-dir dataset/LiST \
+  --medical-mode trilinear --organ 2 --roi-selected-label --roi-margin-mm 5 \
+  --select-node 0 --frames 3
+```
+
+This checks startup selection; it is not a frame-rate benchmark or a guarantee
+against every driver fault. A new NVIDIA Xid should be investigated with its
+timestamp and reproduction, not assumed to mean insufficient VRAM.

@@ -45,59 +45,29 @@ void VolumeRenderer::topology(const TrilinearContourTree &tree,
       tree.vertexRegions.size() != tree.nativeSource->density.size())
     throw std::invalid_argument("Native trilinear tree does not match uploaded volume");
   constexpr std::size_t idLimit = 1u << 24;
-  if (tree.nodes.size() >= idLimit || tree.arcs.size() >= idLimit ||
-      exploration.hierarchy.branches.size() >= idLimit)
+  if (exploration.hierarchy.branches.size() >= idLimit)
     throw std::length_error("Native GPU IDs exceed exact float storage; refusing rounded IDs");
-  GLint textureLimit = 0, bufferLimit = 0;
+  GLint textureLimit = 0;
   glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &textureLimit);
-  glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &bufferLimit);
   for (int axis = 0; axis < 3; ++axis) if (dimensions_[axis] > textureLimit)
     throw std::length_error("Native ownership exceeds GPU texture dimensions");
-  if (2*tree.nodes.size() > std::size_t(bufferLimit) || tree.arcs.size() > std::size_t(bufferLimit))
-    throw std::length_error("Native reduced tree exceeds GPU buffer capacity");
-  const auto range = std::minmax_element(tree.nativeSource->density.begin(), tree.nativeSource->density.end());
-  std::vector<glm::vec4> nodes;
-  nodes.reserve(2*tree.nodes.size());
-  for (unsigned i = 0; i < tree.nodes.size(); ++i) {
-    auto bounds = enclosure(tree.nodes[i].value, *range.first, *range.second);
-    const float normal = std::numeric_limits<float>::min();
-    if (bounds.x != 0 && std::abs(bounds.x) < normal) bounds.x = bounds.x > 0 ? 0 : -normal;
-    if (bounds.y != 0 && std::abs(bounds.y) < normal) bounds.y = bounds.y > 0 ? normal : 0;
-    nodes.emplace_back(tree.lookupParent.at(i), tree.lookupDepth.at(i),
-        i == 0 ? -1.f : float(tree.lookupParentArc.at(i)), bounds.x);
-    nodes.emplace_back(exploration.hierarchy.nodeBranch.at(i), bounds.y, 0, 0);
-  }
-  std::vector<glm::vec4> arcs;
-  for (unsigned i = 0; i < tree.arcs.size(); ++i)
-    arcs.emplace_back(tree.arcs[i].from, tree.arcs[i].to, exploration.hierarchy.arcBranch.at(i), 0);
-  if (arcs.empty()) arcs.emplace_back(0); // OpenGL buffer textures require storage.
-  for (int i = 0; i < 2; ++i) {
-    const auto &data = i ? arcs : nodes;
-    glBindBuffer(GL_TEXTURE_BUFFER, topologyBuffers_[i + 2]);
-    glBufferData(GL_TEXTURE_BUFFER, data.size()*sizeof(glm::vec4), data.data(), GL_STATIC_DRAW);
-    glActiveTexture(GL_TEXTURE10 + i);
-    glBindTexture(GL_TEXTURE_BUFFER, topologyTextures_[i + 4]);
-    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, topologyBuffers_[i + 2]);
-  }
-  std::vector<glm::vec3> endpoints;
-  endpoints.reserve(tree.vertexRegions.size());
+  std::vector<float> owners;
+  owners.reserve(tree.vertexRegions.size());
   for (std::size_t id = 0; id < tree.vertexRegions.size(); ++id) {
     const auto &region = tree.vertexRegions[id];
     if (std::fpclassify(tree.nativeSource->density[id]) == FP_SUBNORMAL)
       throw std::invalid_argument("Native GPU HU contains unsupported subnormal values; exact CPU remains available");
     const float branch = float(exploration.hierarchy.owner(region));
-    if (region.kind == ContourRegion::Kind::Node) endpoints.emplace_back(region.index, region.index, branch);
-    else if (region.kind == ContourRegion::Kind::Arc) {
-      const auto &arc = tree.arcs.at(region.index);
-      endpoints.emplace_back(arc.from, arc.to, branch);
-    } else throw std::logic_error("Native GPU ownership contains an outside vertex");
+    if (region.kind == ContourRegion::Kind::Outside)
+      throw std::logic_error("Native GPU ownership contains an outside vertex");
+    owners.push_back(branch);
   }
   glActiveTexture(GL_TEXTURE5);
   glBindTexture(GL_TEXTURE_3D, topologyTextures_[0]);
   glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB32F, dimensions_.x, dimensions_.y, dimensions_.z,
-      0, GL_RGB, GL_FLOAT, endpoints.data());
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_R32F, dimensions_.x, dimensions_.y, dimensions_.z,
+      0, GL_RED, GL_FLOAT, owners.data());
   if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Cannot allocate native trilinear GPU ownership");
   trilinearTree_ = &tree;
   trilinearExploration_ = &exploration;
@@ -109,10 +79,14 @@ void VolumeRenderer::topology(const TrilinearContourTree &tree,
 void VolumeRenderer::branchTransfer(const TrilinearExploration &exploration, const BranchTransfer &transfer) {
   if (!trilinearTree_ || &exploration != trilinearExploration_)
     throw std::invalid_argument("Native branch transfer requires the uploaded hierarchy");
+  const auto &density = trilinearTree_->nativeSource->density;
+  const auto range = std::minmax_element(density.begin(), density.end());
   uploadBranchTransfer(exploration.hierarchy, transfer, [&](unsigned node) {
-    const auto &value = trilinearTree_->nodes.at(node).value;
-    return float(value.a.convert_to<long double>() + value.b.convert_to<long double>()*
-        std::sqrt(value.d.convert_to<long double>())); // Reporting only, not a predicate.
+    auto bounds = enclosure(trilinearTree_->nodes.at(node).value, *range.first, *range.second);
+    const float normal = std::numeric_limits<float>::min();
+    if (bounds.x != 0 && std::abs(bounds.x) < normal) bounds.x = bounds.x > 0 ? 0 : -normal;
+    if (bounds.y != 0 && std::abs(bounds.y) < normal) bounds.y = bounds.y > 0 ? normal : 0;
+    return bounds;
   });
   trilinearTransfer_ = &transfer;
 }

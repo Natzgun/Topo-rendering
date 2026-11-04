@@ -684,6 +684,7 @@ int main(int argc, char **argv) {
   qualityTests(renderer);
   visibilityTests(renderer, argc == 2 ? argv[1] : "");
   topology::tests::nativeTrilinearGpuTests(renderer);
+  topology::tests::nativeBranchLookupTests(renderer);
   // Optional same-data comparison, without graph computation or UI changes.
   if (argc == 3)
     appearanceComparison(renderer, argv[1], argv[2]);

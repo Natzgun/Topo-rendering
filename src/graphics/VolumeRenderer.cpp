@@ -25,8 +25,8 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(1, &lightingFieldTexture_);
   glGenTextures(1, &anatomicalContextTexture_);
   glGenTextures(1, &segmentationTexture_);
-  glGenTextures(6, topologyTextures_);
-  glGenBuffers(4, topologyBuffers_);
+  glGenTextures(4, topologyTextures_);
+  glGenBuffers(2, topologyBuffers_);
   transferFunction(TransferFunction{});
 }
 VolumeRenderer::~VolumeRenderer() {
@@ -36,8 +36,8 @@ VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(1, &lightingFieldTexture_);
   glDeleteTextures(1, &anatomicalContextTexture_);
   glDeleteTextures(1, &segmentationTexture_);
-  glDeleteTextures(6, topologyTextures_);
-  glDeleteBuffers(4, topologyBuffers_);
+  glDeleteTextures(4, topologyTextures_);
+  glDeleteBuffers(2, topologyBuffers_);
   glDeleteVertexArrays(1, &vao_);
 }
 void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
@@ -215,7 +215,6 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   shader_.set("anatomicalContextExtinction", std::clamp(contextExtinction_, 0.f, .1f));
   shader_.set("trilinearMode", trilinearTree_ != nullptr);
   shader_.set("nativeUniformMaterial", nativeUniformMaterial_);
-  shader_.set("nativeNodeCount", trilinearTree_ ? int(trilinearTree_->nodes.size()) : 0);
   shader_.set("branchCount", branchCount_);
   shader_.set("selectedBranch", selectedBranch_);
   shader_.set("queryMode", queryMode_);
@@ -279,8 +278,6 @@ void VolumeRenderer::configureRendering(const VolumeRenderSettings &settings) {
 void VolumeRenderer::bindTextures() {
   bindTexture(shader_, "segmentationTexture", 13, GL_TEXTURE_3D, segmentationTexture_);
   bindTexture(shader_, "anatomicalContextTexture", 12, GL_TEXTURE_3D, anatomicalContextTexture_);
-  bindTexture(shader_, "nativeNodes", 10, GL_TEXTURE_BUFFER, topologyTextures_[4]);
-  bindTexture(shader_, "nativeArcs", 11, GL_TEXTURE_BUFFER, topologyTextures_[5]);
   bindTexture(shader_, "densityTexture", 0, GL_TEXTURE_3D, textures_[0]);
   bindTexture(shader_, "maskTexture", 1, GL_TEXTURE_3D, textures_[1]);
   bindTexture(shader_, "scalarTexture", 2, GL_TEXTURE_3D, textures_[2]);
@@ -335,10 +332,10 @@ void VolumeRenderer::topology(const ContourSegmentation &s,
 void VolumeRenderer::branchTransfer(const ContourSegmentation &s,
                                     const ContourBranches &b,
                                     const BranchTransfer &tf) {
-  uploadBranchTransfer(b, tf, [&](unsigned node) { return s.graph.nodes[node].position.y; });
+  uploadBranchTransfer(b, tf, [&](unsigned node) { return glm::vec2(s.graph.nodes[node].position.y); });
 }
 void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const BranchTransfer &tf,
-    const std::function<float(unsigned)> &height) {
+    const std::function<glm::vec2(unsigned)> &heightBounds) {
   std::vector<int> rows(b.branches.size(), -1);
   std::vector<glm::vec4> tables;
   for (unsigned i = 0; i < b.branches.size(); ++i)
@@ -352,11 +349,13 @@ void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const Branch
   std::vector<glm::vec4> records;
   for (unsigned i = 0; i < b.branches.size(); ++i) {
     const auto &branch = b.branches[i];
+    const auto bounds = heightBounds(branch.saddle);
     records.emplace_back(branch.parent, branch.depth,
-                          height(branch.saddle),
+                          bounds.x,
                          tf.representative[i]);
     const int source = tf.source(i, b);
-    records.emplace_back(source < 0 ? -1 : rows[source], 0, 0, 0);
+    records.emplace_back(source < 0 ? -1 : rows[source], bounds.x, bounds.y,
+                         b.nodeBranch.at(branch.saddle));
   }
   GLint limit = 0;
   glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &limit);
