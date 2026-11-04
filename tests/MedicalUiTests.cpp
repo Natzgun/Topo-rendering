@@ -11,13 +11,91 @@ namespace {
 void require(bool value, const char *message) {
   if (!value) throw std::runtime_error(message);
 }
+
+void allBranchGeometryTest(unsigned leaves) {
+  topology::Renderer renderer;
+  topology::Graph graph;
+  graph.nodes.resize(leaves + 1);
+  graph.nodes[0].position = {0, 0};
+  for (unsigned i = 1; i <= leaves; ++i) {
+    graph.nodes[i].position = {-1.f + 2.f * i / leaves, 1};
+    graph.edges.push_back({0, i, {graph.nodes[0].position, graph.nodes[i].position}});
+  }
+  const auto render = [&](const topology::Graph &g) {
+    GLuint query = 0, triangles = 0;
+    glGenQueries(1, &query);
+    glBeginQuery(GL_PRIMITIVES_GENERATED, query);
+    renderer.drawGraph({0, 0, 32, 32}, g, 0, 1, .5f, false, -1, false);
+    glEndQuery(GL_PRIMITIVES_GENERATED);
+    glGetQueryObjectuiv(query, GL_QUERY_RESULT, &triangles);
+    glDeleteQueries(1, &query);
+    require(glGetError() == GL_NO_ERROR, "All-branch graph drawing caused an OpenGL error");
+    return triangles;
+  };
+  const auto background = render({});
+  const auto triangles = render(graph);
+  // Two triangles per edge, one GPU point per node and per sweep intersection.
+  require(triangles == background + leaves * 2 + (leaves + 1) + leaves,
+          "All-branch drawing silently discarded graph nodes or edges");
+  GLint bytes = 0;
+  glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bytes);
+  require(bytes <= 2 * 1024 * 1024, "All-branch drawing allocated an unbounded GPU geometry buffer");
+  std::cout << "PASS " << graph.nodes.size() << " graph nodes retained; GPU geometry buffer " << bytes << " bytes\n";
+
+  if (leaves == 20000) {
+    const auto render3d = [&](const topology::Graph &g, const std::vector<glm::vec3> &positions) {
+      GLuint query = 0, primitives = 0;
+      glGenQueries(1, &query);
+      glBeginQuery(GL_PRIMITIVES_GENERATED, query);
+      renderer.drawGraph3D({0, 0, 32, 32}, g, positions, topology::Camera{}, 0, 1, .5f, -1);
+      glEndQuery(GL_PRIMITIVES_GENERATED);
+      glGetQueryObjectuiv(query, GL_QUERY_RESULT, &primitives);
+      glDeleteQueries(1, &query);
+      return primitives;
+    };
+    std::vector<glm::vec3> positions;
+    for (const auto &node : graph.nodes) positions.emplace_back(node.position, 0);
+    const auto background3d = render3d({}, {});
+    require(render3d(graph, positions) == background3d + leaves * 2 + leaves + 1,
+            "Batched 3D graph lost nodes or edges");
+    GLint program = 0, screenSpace = -1;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetUniformiv(program, glGetUniformLocation(program, "screenSpace"), &screenSpace);
+    require(screenSpace == 0, "3D graph inherited 2D marker sizing");
+    require(render(graph) == triangles, "Returning to 2D changed the all-branch graph");
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetUniformiv(program, glGetUniformLocation(program, "screenSpace"), &screenSpace);
+    require(screenSpace == 1, "2D graph inherited 3D marker sizing");
+  }
+
+  topology::Buffer buffer;
+  std::vector<topology::RenderVertex> vertices(3);
+  buffer.upload(vertices, {0, 1, 2});
+  bool rejected = false;
+  try { buffer.upload(vertices, {0, 1, 3}); }
+  catch (const std::invalid_argument &) { rejected = true; }
+  require(rejected, "Out-of-range geometry indices reached the GPU");
+  GLuint query = 0, primitives = 1;
+  glGenQueries(1, &query);
+  glBeginQuery(GL_PRIMITIVES_GENERATED, query);
+  buffer.draw(GL_TRIANGLES);
+  glEndQuery(GL_PRIMITIVES_GENERATED);
+  glGetQueryObjectuiv(query, GL_QUERY_RESULT, &primitives);
+  glDeleteQueries(1, &query);
+  require(primitives == 0, "Rejected geometry upload retained an unsafe draw count");
+  buffer.upload(vertices, {0, 1, 2});
+  require(glGetError() == GL_NO_ERROR, "Geometry buffer did not recover after a rejected upload");
+}
 }
 
 int main(int argc, char **argv) {
   try {
-    require(argc == 2, "Expected a CT fixture directory");
+    require(argc == 2 || argc == 3, "Expected a CT fixture directory and optional graph stress size");
     topology::Window window(true);
     topology::Gui gui(window.handle());
+    const auto leaves = argc == 3 ? std::stoul(argv[2]) : 20000ul;
+    require(leaves > 0 && leaves <= 1000000, "Graph stress size must be 1..1000000");
+    allBranchGeometryTest(leaves);
     topology::MedicalView view(argv[1], 1, 0, 5, -1);
     const auto frame = [&](bool openDomain = false) {
       glfwPollEvents();

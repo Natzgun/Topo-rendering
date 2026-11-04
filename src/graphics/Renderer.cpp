@@ -29,18 +29,9 @@ void ribbon(std::vector<RenderVertex> &out, glm::vec2 a, glm::vec2 b,
     out.push_back(vertex({p.x, p.y, 0}, color));
 }
 
-void disc(std::vector<RenderVertex> &out, glm::vec2 center, glm::vec3 color,
-          glm::vec2 worldPerPixel, float radius) {
-  for (int i = 0; i < 24; ++i) {
-    const float a = 6.2831853f * i / 24;
-    const float b = 6.2831853f * (i + 1) / 24;
-    for (auto p :
-         {center,
-          center + glm::vec2(std::cos(a), std::sin(a)) * worldPerPixel * radius,
-          center +
-              glm::vec2(std::cos(b), std::sin(b)) * worldPerPixel * radius})
-      out.push_back(vertex({p.x, p.y, 0}, color));
-  }
+void marker(std::vector<RenderVertex> &out, glm::vec2 center, glm::vec3 color, float radius) {
+  // One circular GPU point instead of 72 CPU-generated vertices per marker.
+  out.push_back({glm::vec3(center, 0), {radius, 0, 0}, color});
 }
 
 void spatialRibbon(std::vector<RenderVertex> &out, glm::vec3 a, glm::vec3 b,
@@ -128,6 +119,14 @@ void Renderer::draw(const std::vector<RenderVertex> &vertices,
                     GLenum primitive) {
   dynamic_.upload(vertices);
   dynamic_.draw(primitive);
+}
+
+void Renderer::drawGraphBatch(std::vector<RenderVertex> &vertices, GLenum primitive, bool finish) {
+  // Bound transient geometry, not the number of branches available for exploration.
+  constexpr std::size_t batchVertices = 16384;
+  if (!finish && vertices.size() < batchVertices) return;
+  if (!vertices.empty()) draw(vertices, primitive);
+  vertices.clear();
 }
 
 void Renderer::drawSurface(Viewport viewport, const Camera &camera,
@@ -223,17 +222,13 @@ void Renderer::drawGraph3D(Viewport viewport, const Graph &graph,
                        (selected >= 0 ? 0.35f : 0.8f),
         matrix, inverse, {viewport.width, viewport.height},
         incident ? 3.f : 2.5f);
+    drawGraphBatch(paths, GL_TRIANGLES);
   }
-  draw(paths, GL_TRIANGLES);
+  drawGraphBatch(paths, GL_TRIANGLES, true);
   std::vector<RenderVertex> nodes;
-  for (unsigned i = 0; i < positions.size(); ++i) {
-    const bool active = static_cast<int>(i) == selected;
-    const auto color =
-        active ? gold
-               : heightColor((graph.nodes[i].position.y - minimum) / range);
-    nodes.push_back({positions[i], {active ? 0.085f : 0.055f, 0, 0}, color});
-  }
   graphNodeShader_.use();
+  graphNodeShader_.set("screenSpace", false);
+  graphNodeShader_.set("dimFuture", false);
   graphNodeShader_.set("mvp", camera.matrix(static_cast<float>(viewport.width) /
                                             viewport.height));
   graphNodeShader_.set("viewportHeight", static_cast<float>(viewport.height));
@@ -245,7 +240,13 @@ void Renderer::drawGraph3D(Viewport viewport, const Graph &graph,
   graphNodeShader_.set("cameraRight", right);
   graphNodeShader_.set("cameraUp", glm::cross(towardEye, right));
   glEnable(GL_PROGRAM_POINT_SIZE);
-  draw(nodes, GL_POINTS);
+  for (unsigned i = 0; i < positions.size(); ++i) {
+    const bool active = static_cast<int>(i) == selected;
+    const auto color = active ? gold : heightColor((graph.nodes[i].position.y - minimum) / range);
+    nodes.push_back({positions[i], {active ? 0.085f : 0.055f, 0, 0}, color});
+    drawGraphBatch(nodes, GL_POINTS);
+  }
+  drawGraphBatch(nodes, GL_POINTS, true);
   glDisable(GL_PROGRAM_POINT_SIZE);
   glDisable(GL_SCISSOR_TEST);
 }
@@ -285,10 +286,13 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
       ribbon(cover, {x, node.lower}, {x, node.upper},
              heightColor(((node.lower + node.upper) * 0.5f - minimum) / range),
              scale, 7);
+      drawGraphBatch(cover, GL_TRIANGLES);
     }
-    draw(cover, GL_TRIANGLES);
+    drawGraphBatch(cover, GL_TRIANGLES, true);
   }
 
+  shader_.set("height", height);
+  shader_.set("dimFuture", progressive);
   std::vector<RenderVertex> paths;
   for (const auto &edge : graph.edges) {
     for (unsigned i = 1; i < edge.path.size(); ++i) {
@@ -300,29 +304,38 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
                    : heightColor(((a.y + b.y) * 0.5f - minimum) / range) *
                          (selected >= 0 ? 0.4f : 1.f);
       ribbon(paths, a, b, color, scale, mapper ? 3.0f : 4.0f);
+      drawGraphBatch(paths, GL_TRIANGLES);
     }
   }
-  shader_.set("height", height);
-  shader_.set("dimFuture", progressive);
-  draw(paths, GL_TRIANGLES);
+  drawGraphBatch(paths, GL_TRIANGLES, true);
+  graphNodeShader_.use();
+  graphNodeShader_.set("screenSpace", true);
+  graphNodeShader_.set("mvp", glm::ortho(bounds.x, bounds.y, bounds.z, bounds.w));
+  graphNodeShader_.set("height", height);
+  graphNodeShader_.set("dimFuture", progressive);
+  glEnable(GL_PROGRAM_POINT_SIZE);
   std::vector<RenderVertex> nodes;
   for (unsigned i = 0; i < graph.nodes.size(); ++i) {
     const auto p = graph.nodes[i].position;
     if (p.x < bounds.x - 12 * scale.x || p.x > bounds.y + 12 * scale.x ||
         p.y < bounds.z - 12 * scale.y || p.y > bounds.w + 12 * scale.y)
       continue;
-    disc(nodes, p,
+    marker(nodes, p,
          static_cast<int>(i) == selected ? gold
                                          : heightColor((p.y - minimum) / range),
-         scale, mapper ? 6.5f : 8.5f);
+         mapper ? 6.5f : 8.5f);
+    drawGraphBatch(nodes, GL_POINTS);
   }
-  draw(nodes, GL_TRIANGLES);
+  drawGraphBatch(nodes, GL_POINTS, true);
 
+  shader_.use();
   shader_.set("dimFuture", false);
   std::vector<RenderVertex> sweep;
   ribbon(sweep, {bounds.x, height}, {bounds.y, height}, gold * 0.6f, scale,
          1.5f);
   draw(sweep, GL_TRIANGLES);
+  graphNodeShader_.use();
+  graphNodeShader_.set("dimFuture", false);
   std::vector<RenderVertex> active;
   if (!mapper) {
     for (const auto &edge : graph.edges) {
@@ -330,22 +343,26 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
         const auto a = edge.path[i - 1], b = edge.path[i];
         if (a.y <= height && height < b.y) {
           const auto p = glm::mix(a, b, (height - a.y) / (b.y - a.y));
-          disc(active, p, gold, scale, 5);
+          marker(active, p, gold, 5);
+          drawGraphBatch(active, GL_POINTS);
         }
       }
     }
   } else {
     for (const auto &node : graph.nodes)
-      if (node.lower <= height && height <= node.upper)
-        disc(active, node.position, gold, scale, 4);
+      if (node.lower <= height && height <= node.upper) {
+        marker(active, node.position, gold, 4);
+        drawGraphBatch(active, GL_POINTS);
+      }
   }
-  draw(active, GL_TRIANGLES);
+  drawGraphBatch(active, GL_POINTS, true);
   if (selected >= 0 && selected < static_cast<int>(graph.nodes.size())) {
     const auto p = graph.nodes[selected].position;
     std::vector<RenderVertex> selection;
-    disc(selection, p, gold, scale, 10);
-    draw(selection, GL_TRIANGLES);
+    marker(selection, p, gold, 10);
+    draw(selection, GL_POINTS);
   }
+  glDisable(GL_PROGRAM_POINT_SIZE);
   glDisable(GL_SCISSOR_TEST);
 }
 } // namespace topology

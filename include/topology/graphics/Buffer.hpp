@@ -26,6 +26,7 @@ private:
   GLuint vao_ = 0, vbo_ = 0, ebo_ = 0;
   GLsizei count_ = 0;
   bool indexed_ = false;
+  GLsizeiptr vertexCapacity_ = 0, indexCapacity_ = 0;
 };
 
 } // namespace topology

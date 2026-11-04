@@ -40,6 +40,7 @@ public:
 private:
   void begin(Viewport viewport, const glm::mat4 &matrix);
   void draw(const std::vector<RenderVertex> &vertices, GLenum primitive);
+  void drawGraphBatch(std::vector<RenderVertex> &vertices, GLenum primitive, bool finish = false);
   Shader shader_;
   Shader graphNodeShader_;
   Buffer surface_;

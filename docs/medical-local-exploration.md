@@ -41,3 +41,16 @@ Every sample inside participates, including unlabeled surrounding tissue. There
 is no resampling or change to HU or patient coordinates. A smaller box changes
 the domain and can change connectivity at its boundary: its tree describes the
 local box, not the full CT. A physical margin is context, not a clinical margin.
+
+## Showing all branches
+
+**Show all branches** resets the detail threshold; it does not rebuild the tree or
+modify HU. All graph nodes and edges remain available. Graph geometry is streamed
+in small batches into reused GPU storage, with circular node markers generated
+on the GPU instead of expanding each marker into 72 CPU vertices. This avoids a
+single multi-gigabyte graph upload; it is not a whole-process memory bound. Very
+dense trees can still be slow or difficult to read at full detail.
+
+If the viewer closes after construction, the completed tree can still be reused
+from cache: reopen the same dataset and analysis box, then press **Compute tree**.
+Do not use **Rebuild tree (ignore cache)** unless you want to reconstruct it.
