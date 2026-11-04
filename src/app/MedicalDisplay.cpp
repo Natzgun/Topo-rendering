@@ -145,6 +145,29 @@ void MedicalView::displayControls(float range) {
   if (ImGui::Button("DVR quality..."))
     ImGui::OpenPopup("DVR quality");
   qualityEditor();
+  sameLineIfFits("Guides...");
+  if (ImGui::Button("Guides...")) ImGui::OpenPopup("Dataset guides");
+  ImGui::SetNextWindowSize({std::min(430.f, ImGui::GetIO().DisplaySize.x - 32), 0}, ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints({0, 0}, {460, ImGui::GetIO().DisplaySize.y - 32});
+  if (ImGui::BeginPopup("Dataset guides")) {
+    ImGui::Checkbox("Show dataset segmentations", &segmentationGuide_.enabled);
+    ImGui::TextWrapped("Visual reference only: HU, analysis domain and topology stay unchanged.");
+    ImGui::BeginDisabled(!segmentationGuide_.enabled);
+    ImGui::Checkbox("CT slice", &segmentationGuide_.slice);
+    ImGui::SameLine();
+    ImGui::Checkbox("Volume", &segmentationGuide_.volume);
+    ImGui::SliderFloat("Guide opacity", &segmentationGuide_.opacity, 0, 1, "%.2f");
+    if (source_) for (int label : source_->organs) {
+      ImGui::PushID(label);
+      ImGui::Checkbox(organName(*source_, label), &segmentationGuide_.visible[label]);
+      ImGui::SameLine();
+      ImGui::ColorEdit3("Color", &segmentationGuide_.colors[label].x, ImGuiColorEditFlags_NoInputs);
+      ImGui::PopID();
+    }
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("Colors are dataset annotations, not topological regions. Deep labels may be occluded in the volume; use the CT slice as reference.");
+    ImGui::EndPopup();
+  }
   sameLineIfFits("Method...");
   if (ImGui::Button("Method...")) ImGui::OpenPopup("Medical method");
   ImGui::SetNextWindowSizeConstraints({0, 0}, {std::min(460.f, ImGui::GetIO().DisplaySize.x - 32),

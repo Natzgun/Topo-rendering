@@ -471,7 +471,7 @@ int Application::run() {
       glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
       if (medical_->frame(framebufferWidth, framebufferHeight))
         medicalMode_ = false;
-      if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !medical_->capturesEscape())
         glfwSetWindowShouldClose(window_.handle(), true);
       gui_.render();
       if (medical_->ready())

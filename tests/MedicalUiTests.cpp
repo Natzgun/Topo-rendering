@@ -97,13 +97,18 @@ int main(int argc, char **argv) {
     require(leaves > 0 && leaves <= 1000000, "Graph stress size must be 1..1000000");
     allBranchGeometryTest(leaves);
     topology::MedicalView view(argv[1], 1, 0, 5, -1);
-    const auto frame = [&](bool openDomain = false) {
+    const auto frame = [&](bool openDomain = false, bool openGuides = false) {
       glfwPollEvents();
       gui.beginFrame();
       if (openDomain) {
         // Use the trigger's real ID scope, without depending on pixel coordinates.
         ImGui::Begin("CT header");
         ImGui::OpenPopup("Analysis domain");
+        ImGui::End();
+      }
+      if (openGuides) {
+        ImGui::Begin("CT controls");
+        ImGui::OpenPopup("Dataset guides");
         ImGui::End();
       }
       int width, height;
@@ -160,6 +165,17 @@ int main(int argc, char **argv) {
       require(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel),
               "Escape did not close the ROI popup");
       require(glGetError() == GL_NO_ERROR, "Medical popup rendering caused an OpenGL error");
+      frame(false, true); frame(); frame();
+      ImGuiWindow *guides = nullptr;
+      for (auto *candidate : context.Windows)
+        if (candidate->Active && (candidate->Flags & ImGuiWindowFlags_Popup)) guides = candidate;
+      require(guides && guides->Pos.x >= 0 && guides->Pos.y >= 0 &&
+                  guides->Pos.x + guides->Size.x <= display.x &&
+                  guides->Pos.y + guides->Size.y <= display.y && guides->ScrollMax.x == 0,
+              "Dataset guides popup escaped viewport or overflowed");
+      ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true); frame();
+      require(view.capturesEscape(), "Guide popup dismissal also requested application exit");
+      ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frame();
     }
     std::cout << "PASS ROI popup bounds, scene layering, keyboard focus and dismissal\n";
   } catch (const std::exception &e) {

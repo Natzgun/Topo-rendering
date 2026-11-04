@@ -94,6 +94,9 @@ void MedicalView::select(int node) {
   }
 }
 bool MedicalView::frame(int fw, int fh) {
+  // Capture before ImGui dismisses a popup.
+  capturesEscape_ = ImGui::GetIO().WantCaptureKeyboard ||
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
   receiveContinuousMeasures();
   receiveResult();
   const auto &io = ImGui::GetIO();
@@ -404,6 +407,7 @@ bool MedicalView::frame(int fw, int fh) {
                     std::max(1, static_cast<int>(s.y * sy))};
   };
   const float bandWidth = range / intervals_ * 0.15f;
+  volumeRenderer_.segmentationGuide(segmentationGuide_);
   volumeRenderer_.draw(
       vp(volumePos, volumeSize), camera_,
       (segmentation_ || trilinear_) && topologyRendering_ ? topologyCenter_ : center_,

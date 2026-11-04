@@ -24,6 +24,7 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(1, &coverageTexture_);
   glGenTextures(1, &lightingFieldTexture_);
   glGenTextures(1, &anatomicalContextTexture_);
+  glGenTextures(1, &segmentationTexture_);
   glGenTextures(6, topologyTextures_);
   glGenBuffers(4, topologyBuffers_);
   transferFunction(TransferFunction{});
@@ -34,6 +35,7 @@ VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(1, &coverageTexture_);
   glDeleteTextures(1, &lightingFieldTexture_);
   glDeleteTextures(1, &anatomicalContextTexture_);
+  glDeleteTextures(1, &segmentationTexture_);
   glDeleteTextures(6, topologyTextures_);
   glDeleteBuffers(4, topologyBuffers_);
   glDeleteVertexArrays(1, &vao_);
@@ -51,6 +53,7 @@ void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
   glActiveTexture(GL_TEXTURE0);
 }
 void VolumeRenderer::upload(const OrganVolume &volume) {
+  hasSegmentation_ = false;
   trilinearTree_ = nullptr;
   trilinearExploration_ = nullptr;
   trilinearTransfer_ = nullptr;
@@ -167,6 +170,27 @@ void VolumeRenderer::select(const OrganVolume &v,
   glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, dimensions_.x, dimensions_.y,
                   dimensions_.z, GL_RED, GL_UNSIGNED_BYTE, mask.data());
 }
+void VolumeRenderer::segmentationLabels(const std::vector<uint8_t> &labels) {
+  const auto count = std::size_t(dimensions_.x) * dimensions_.y * dimensions_.z;
+  if (!labels.empty() && labels.size() != count)
+    throw std::invalid_argument("Segmentation guide dimensions differ from CT");
+  hasSegmentation_ = false;
+  if (labels.empty()) return;
+  glActiveTexture(GL_TEXTURE13);
+  glBindTexture(GL_TEXTURE_3D, segmentationTexture_);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+    glTexParameteri(GL_TEXTURE_3D, axis, GL_CLAMP_TO_EDGE);
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, dimensions_.x, dimensions_.y, dimensions_.z,
+               0, GL_RED, GL_UNSIGNED_BYTE, labels.data());
+  glActiveTexture(GL_TEXTURE0);
+  if (glGetError() != GL_NO_ERROR)
+    throw std::runtime_error("Cannot upload segmentation guide");
+  hasSegmentation_ = true;
+}
+
 void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
                           float width, float opacity, float threshold,
                           float bandWidth, bool band, int slice, bool sublevel,
@@ -178,6 +202,13 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   glDisable(GL_BLEND);
   glDisable(GL_CULL_FACE);
   shader_.use();
+  shader_.set("segmentationGuideEnabled", queryMode_ == 0 && hasSegmentation_ &&
+      guide_.enabled && (slice >= 0 ? guide_.slice : guide_.volume));
+  shader_.set("segmentationOpacity", std::clamp(guide_.opacity, 0.f, 1.f));
+  for (unsigned label = 1; label < guide_.colors.size(); ++label) {
+    shader_.set(("segmentationColors[" + std::to_string(label) + "]").c_str(), guide_.colors[label]);
+    shader_.set(("segmentationVisible[" + std::to_string(label) + "]").c_str(), guide_.visible[label]);
+  }
   shader_.set("topologyEnabled", topologyEnabled_);
   shader_.set("anatomicalContextEnabled", hasAnatomicalContext_ && contextEnabled_);
   shader_.set("anatomicalContextAvailable", hasAnatomicalContext_);
@@ -246,6 +277,7 @@ void VolumeRenderer::configureRendering(const VolumeRenderSettings &settings) {
 }
 
 void VolumeRenderer::bindTextures() {
+  bindTexture(shader_, "segmentationTexture", 13, GL_TEXTURE_3D, segmentationTexture_);
   bindTexture(shader_, "anatomicalContextTexture", 12, GL_TEXTURE_3D, anatomicalContextTexture_);
   bindTexture(shader_, "nativeNodes", 10, GL_TEXTURE_BUFFER, topologyTextures_[4]);
   bindTexture(shader_, "nativeArcs", 11, GL_TEXTURE_BUFFER, topologyTextures_[5]);

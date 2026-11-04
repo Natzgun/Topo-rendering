@@ -42,6 +42,87 @@ void saveImage(const std::string &path, const std::vector<glm::vec3> &pixels) {
             glm::clamp(pixels[y * imageSize + x][c], 0.f, 1.f) * 255));
   require(file.good(), "Cannot write comparison image");
 }
+void segmentationGuideTests(VolumeRenderer &renderer) {
+  OrganVolume v;
+  v.dimensions = {5, 5, 5};
+  v.density.assign(125, 40);
+  v.mask.assign(125, 1);
+  v.count = 125;
+  v.setField(ScalarField::Hounsfield);
+  const auto s = volumeContourSegmentation(v, ScalarField::Hounsfield, true);
+  const ContourBranches branches(s.graph);
+  renderer.upload(v);
+  renderer.topology(s, branches);
+  renderer.transferFunction(TransferFunction::softTissue());
+  const auto owner = renderer.classify({2, 2, 2});
+  Camera camera;
+  VolumeRenderSettings plain{false, false, false, .5f};
+  const auto original = image(renderer, camera, plain, 2);
+  const auto originalVolume = image(renderer, camera, plain);
+  const auto picked = renderer.pick({.5f, .5f}, {0, 0, imageSize, imageSize},
+                                    camera, 40, 400, 1, 2, plain);
+  const auto material = renderer.materialGpu({2, 2, 2}, 40, 400);
+  renderer.segmentationLabels(std::vector<uint8_t>(125, 2));
+  SegmentationGuide guide;
+  guide.enabled = true;
+  guide.opacity = 1;
+  renderer.segmentationGuide(guide);
+  const auto tinted = image(renderer, camera, plain, 2);
+  require(difference(original, tinted) > .05f, "Dataset guide did not tint CT slice");
+  require(difference(originalVolume, image(renderer, camera, plain)) > .001f,
+          "Dataset guide did not tint DVR");
+  const auto center = tinted[128 * imageSize + 128];
+  require(glm::length(center - guide.colors[2]) < .01f, "Guide label color mismatch");
+  require(renderer.classify({2, 2, 2}) == owner && v.density == v.scalar && v.mask[0] == 1,
+          "Dataset guide changed HU or topology ownership");
+  require(renderer.pick({.5f, .5f}, {0, 0, imageSize, imageSize}, camera, 40, 400, 1, 2, plain) == picked &&
+              renderer.materialGpu({2, 2, 2}, 40, 400) == material,
+          "Dataset guide changed picking or branch material queries");
+  guide.volume = false;
+  renderer.segmentationGuide(guide);
+  require(difference(originalVolume, image(renderer, camera, plain)) == 0,
+          "Slice-only guide changed DVR");
+  guide.volume = true;
+  guide.slice = false;
+  renderer.segmentationGuide(guide);
+  require(difference(original, image(renderer, camera, plain, 2)) == 0,
+          "Volume-only guide changed slice");
+  guide.slice = true;
+  std::vector<uint8_t> labels(125);
+  for (unsigned i = 0; i < labels.size(); ++i) labels[i] = v.coordinates(i).x < 2 ? 1 : 2;
+  renderer.segmentationLabels(labels);
+  renderer.segmentationGuide(guide);
+  const auto distinct = image(renderer, camera, plain, 2);
+  require(glm::length(distinct[128 * imageSize + 32] - guide.colors[1]) < .01f &&
+              glm::length(distinct[128 * imageSize + 224] - guide.colors[2]) < .01f,
+          "Native label guide lost spatial alignment or distinct structure colors");
+  renderer.segmentationLabels(std::vector<uint8_t>(125, 2));
+  guide.visible[2] = false;
+  renderer.segmentationGuide(guide);
+  require(difference(original, image(renderer, camera, plain, 2)) == 0,
+          "Hidden label still tinted CT slice");
+  guide.visible[2] = true;
+  guide.opacity = 0;
+  renderer.segmentationGuide(guide);
+  require(difference(originalVolume, image(renderer, camera, plain)) == 0,
+          "Zero guide opacity changed DVR");
+  guide.enabled = false;
+  renderer.segmentationGuide(guide);
+  require(difference(original, image(renderer, camera, plain, 2)) == 0,
+          "Disabling guide did not restore native slice");
+  renderer.segmentationLabels({});
+  guide.enabled = true;
+  guide.opacity = 1;
+  renderer.segmentationGuide(guide);
+  require(difference(original, image(renderer, camera, plain, 2)) == 0,
+          "Empty guide retained labels from previous volume");
+  guide.enabled = false;
+  renderer.segmentationGuide(guide);
+  bool rejected = false;
+  try { renderer.segmentationLabels({1, 2}); }
+  catch (const std::invalid_argument &) { rejected = true; }
+  require(rejected, "Misaligned segmentation labels accepted");
+}
 void anatomicalContextTests(VolumeRenderer &renderer) {
   OrganVolume v;
   v.dimensions = {16, 16, 16};
@@ -595,6 +676,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   branchTests(renderer);
+  segmentationGuideTests(renderer);
   anatomicalContextTests(renderer);
   selectionTests(renderer);
   transferTests(renderer);

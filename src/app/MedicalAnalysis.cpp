@@ -156,6 +156,16 @@ void MedicalView::receiveResult() {
     if (!result.trilinear) {
       organ_ = std::move(result.organ);
       volumeRenderer_.upload(organ_);
+      std::vector<uint8_t> labels;
+      if (!source_->labels.empty()) {
+        labels.resize(organ_.density.size());
+        for (unsigned i = 0; i < labels.size(); ++i) {
+          const auto p = organ_.coordinates(i) + organ_.offset;
+          labels[i] = source_->labels.at((std::size_t(p.z) * source_->dimensions.y + p.y) *
+                                         source_->dimensions.x + p.x);
+        }
+      }
+      volumeRenderer_.segmentationLabels(labels);
     }
     analysisSource_ = std::move(result.analysisSource);
     treeCacheHit_ = result.treeCacheHit;

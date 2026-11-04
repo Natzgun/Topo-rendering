@@ -1,4 +1,5 @@
 #pragma once
+#include "topology/graphics/SegmentationGuide.hpp"
 #include "topology/graphics/Renderer.hpp"
 #include "topology/medical/Volume.hpp"
 #include "topology/graphics/TransferFunction.hpp"
@@ -15,6 +16,8 @@ public:
   VolumeRenderer(const VolumeRenderer &) = delete;
   VolumeRenderer &operator=(const VolumeRenderer &) = delete;
   void upload(const OrganVolume &volume);
+  void segmentationLabels(const std::vector<uint8_t> &labels);
+  void segmentationGuide(const SegmentationGuide &guide) { guide_ = guide; }
   void transferFunction(const TransferFunction &transfer);
   void anatomicalContext(bool enabled, float extinction) {
     contextEnabled_ = enabled;
@@ -62,6 +65,9 @@ private:
   GLuint textures_[3]{}, transferTexture_ = 0, coverageTexture_ = 0, vao_ = 0;
   GLuint lightingFieldTexture_ = 0;
   GLuint anatomicalContextTexture_ = 0;
+  GLuint segmentationTexture_ = 0;
+  bool hasSegmentation_ = false;
+  SegmentationGuide guide_;
   bool hasAnatomicalContext_ = false, contextEnabled_ = true;
   float contextExtinction_ = .008f;
   glm::mat4 sceneToVoxel_{1};

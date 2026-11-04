@@ -3,6 +3,10 @@ in vec2 uv;
 out vec4 color;
 uniform sampler3D densityTexture, maskTexture, scalarTexture, coverageTexture;
 uniform sampler3D anatomicalContextTexture;
+uniform sampler3D segmentationTexture;
+uniform bool segmentationGuideEnabled, segmentationVisible[7];
+uniform vec3 segmentationColors[7];
+uniform float segmentationOpacity;
 uniform bool anatomicalContextEnabled, anatomicalContextAvailable;
 uniform float anatomicalContextExtinction;
 uniform sampler1D transferTexture;
@@ -399,6 +403,12 @@ vec3 illuminate(vec3 c, vec3 p, vec3 viewDirection, vec3 plGradient) {
   return c * (ambient * ao + (1.0 - ambient) * diffuse * transmission) +
          vec3(0.12 * specular * transmission);
 }
+vec4 segmentationGuideAt(vec3 p) {
+  if (!segmentationGuideEnabled) return vec4(0);
+  int label = int(round(texture(segmentationTexture, p).r * 255.0));
+  if (label < 1 || label > 6) return vec4(0);
+  return vec4(segmentationColors[label], segmentationVisible[label] ? segmentationOpacity : 0.0);
+}
 void main() {
   vec2 screenUv = (queryMode == 1 || queryMode == 3) ? pickUv.xy : uv;
   // Query misses must never return display background interpreted as an ID.
@@ -458,7 +468,8 @@ void main() {
     if (showBand && mask > 0.5 &&
         abs(texture(scalarTexture, t).r - threshold) <= bandWidth)
       c = mix(c, gold, 0.6);
-    color = vec4(c, 1);
+    vec4 guide = segmentationGuideAt(t);
+    color = vec4(mix(c, guide.rgb, guide.a), 1);
     return;
   }
   if (opacity <= 0.0) {
@@ -543,8 +554,11 @@ void main() {
       return; // Visible uncertainty, never an invented owner or a PL fallback.
     }
     vec3 c = classified.rgb;
+    vec4 guide = segmentationGuideAt(t);
+    c = mix(c, guide.rgb, guide.a);
     if (linearCompositing) c = linearColor(c);
-    float extinction = classified.a;
+    // An independent display material, never used by picking or classification.
+    float extinction = max(classified.a, guide.a * 0.08);
     if (extinction <= 0.0)
       continue;
     if (distance < focusDistance) extinction *= foregroundScale;

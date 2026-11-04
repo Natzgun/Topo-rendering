@@ -17,6 +17,7 @@ public:
   bool frame(int framebufferWidth, int framebufferHeight);
   bool ready() const { return loaded_ && !pending_.valid() && !pendingMeasures_.valid(); }
   const std::string &error() const { return error_; }
+  bool capturesEscape() const { return capturesEscape_; }
 
 private:
   struct Result {
@@ -87,6 +88,7 @@ private:
   float persistence_ = 0, topologyCenter_ = 0, topologyWidth_ = 1;
   bool topologyRendering_ = true, showBranches_ = false;
   VolumeRenderer volumeRenderer_;
+  SegmentationGuide segmentationGuide_;
   TransferFunction transfer_;
   VolumeRenderSettings renderSettings_;
   Renderer graphRenderer_;
@@ -100,6 +102,7 @@ private:
   float overlap_ = 0.35f, sweep_ = 0.5f, center_ = 40, width_ = 400,
         opacity_ = 0.35f;
   bool loaded_ = false, band_ = false, playing_ = false;
+  bool capturesEscape_ = false;
   bool showLiverContext_ = true;
   float liverContextExtinction_ = .008f;
   double computeMs_ = 0;

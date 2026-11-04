@@ -42,6 +42,17 @@ is no resampling or change to HU or patient coordinates. A smaller box changes
 the domain and can change connectivity at its boundary: its tree describes the
 local box, not the full CT. A physical margin is context, not a clinical margin.
 
+## Dataset guides and CT-to-tree navigation
+
+Open **Guides...** in DISPLAY and enable **Show dataset segmentations** to see
+the supplied labels on the CT slice, the volume, or both. Each structure has its
+own visibility and color; **Guide opacity** controls the overlay. LiST liver and
+tumor labels are separate (teal and pink by default). This is a display-only
+texture: toggling it does not change native HU, the rectangular analysis domain,
+tree construction, branch ownership, transfer functions, picking, or the cache.
+Deep structures can remain occluded in the volume; inspect the CT slice for a
+direct label reference. Only labels inside the current analysis box are shown.
+
 ## Showing all branches
 
 **Show all branches** resets the detail threshold; it does not rebuild the tree or
