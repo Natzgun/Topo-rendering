@@ -1,8 +1,11 @@
 #pragma once
 #include "topology/graphics/VolumeRenderer.hpp"
+#include "topology/graphics/Window.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <random>
+#include <array>
+#include <algorithm>
 
 namespace topology::tests {
 inline OrganVolume nativeDisplay(const MedicalVolume &source) {
@@ -58,6 +61,58 @@ inline void nativeBranchLookupTests(VolumeRenderer &renderer) {
   require(certified > 200, "Branch lookup parity test certified too few samples");
   std::cout << "Native branch lookup: " << certified << " exact agreements, " << doubtful
             << " explicit uncertainties; every fixture branch selected and rendered\n";
+}
+inline void nativeRestrictedFaceTests(VolumeRenderer &renderer) {
+  // Real LiST cells: repeated y edges on only one x face. Comparing their
+  // independently rounded interpolants used to report uncertainty even though
+  // the restricted tensor is exactly independent of y. Test both directions,
+  // face orientations and off-grid coordinates, not just constant whole cells.
+  const std::array<std::array<float, 8>, 5> cells{{
+      {{61, 67, 61, 55, 37, 42, 37, 77}},
+      {{71, 84, 71, 72, 63, 47, 63, 63}},
+      {{32, -30, 20, -30, 56, -4, 52, -4}},
+      {{91, 87, 101, 87, 103, 83, 73, 83}},
+      // Nearly cancelling x derivative: compare its bounds directly instead
+      // of subtracting independently widened values near -73 HU.
+      {{0, -60, -85, -72, -23, -85, -74, -80}}}};
+  const std::array<glm::vec3, 4> positions{{
+      {.676055908f, .016708374f, .376159668f},
+      {.275680542f, .159439087f, .919555664f},
+      {.042327881f, .839889526f, .169921875f},
+      {.263183594f, .848464966f, .117996216f}}};
+  unsigned checked = 0;
+  for (const auto &values : cells) for (int sign : {-1, 1}) {
+    std::array<int, 3> axes{{0, 1, 2}};
+    do {
+      MedicalVolume source;
+      source.dimensions = {2, 2, 2};
+      for (int i = 0; i < 8; ++i) {
+        int corner = 0;
+        for (int a = 0; a < 3; ++a) corner |= ((i >> a) & 1) << axes[a];
+        source.density.push_back(sign * values[corner]);
+      }
+      const auto tree = trilinearProductionTree(source);
+      const TrilinearExploration exploration(tree, source);
+      BranchTransfer transfer(exploration.hierarchy);
+      renderer.upload(nativeDisplay(source));
+      renderer.topology(tree, exploration, transfer);
+      for (const auto &position : positions) {
+        glm::vec3 p;
+        for (int a = 0; a < 3; ++a) p[a] = position[axes[a]];
+        const auto exact = trilinearProductionSample(tree, glm::dvec3(p));
+        const auto gpu = renderer.classifyGpu(p);
+        if (gpu.x != float(exploration.hierarchy.owner(exact.region))) {
+          std::cerr << "Restricted-face mismatch: axes " << axes[0] << axes[1] << axes[2]
+                    << " sign " << sign << " p " << p.x << ',' << p.y << ',' << p.z
+                    << " GPU " << gpu.x << " CPU " << exploration.hierarchy.owner(exact.region) << '\n';
+          throw std::runtime_error("Restricted-face GPU ownership must certify the exact CPU owner");
+        }
+        ++checked;
+      }
+      renderer.upload(nativeDisplay(source));
+    } while (std::next_permutation(axes.begin(), axes.end()));
+  }
+  std::cout << "Native restricted faces: " << checked << " certified exact agreements\n";
 }
 inline void nativeTrilinearGpuTests(VolumeRenderer &renderer) {
   const auto require = [](bool condition, const char *message) {
@@ -203,5 +258,61 @@ inline void nativeTrilinearGpuTests(VolumeRenderer &renderer) {
   std::cout << "Native GPU: " << certified << " certified regular samples, " << unresolved
             << " unresolved, " << peakCertified << " certified two-peak samples; CPU fallback, plateau, branch TF, picking and physical opacity passed\n";
   renderer.upload(display); // Clear borrowed pointers before local trees leave scope.
+}
+inline void nativeSaddlePrecisionTests(VolumeRenderer &renderer) {
+  // f = 3x + 2y - 5xy - z has a face saddle at the non-binary height 6/5.
+  // Nearby samples require both tighter tensor arithmetic and an exactly
+  // enclosed saddle residual, rather than rounding the saddle to one float.
+  MedicalVolume source;
+  source.dimensions = {2, 2, 2};
+  source.density = {0, 3, 2, 0, -1, 2, 1, -1};
+  const auto tree = trilinearProductionTree(source);
+  const TrilinearExploration exploration(tree, source);
+  BranchTransfer transfer(exploration.hierarchy);
+  renderer.upload(nativeDisplay(source));
+  renderer.topology(tree, exploration, transfer);
+  unsigned certified = 0;
+  for (float dx : {-.0001f, .0001f}) for (float dy : {-.0001f, .0001f}) {
+    const glm::vec3 p(.4f + dx, .6f + dy, 0);
+    const auto exact = trilinearProductionSample(tree, glm::dvec3(p));
+    const auto gpu = renderer.classifyGpu(p);
+    const auto owner = float(exploration.hierarchy.owner(exact.region));
+    if (gpu.x == -2) {
+      if (glfwExtensionSupported("GL_ARB_gpu_shader_fp64"))
+        throw std::runtime_error("FP64 refinement must certify samples on both sides of a rational saddle");
+      if (renderer.classify(p).x != owner) throw std::runtime_error("Saddle fallback lost exact ownership");
+    } else {
+      if (gpu.x != owner) throw std::runtime_error("Refined saddle classification disagrees with exact CPU");
+      ++certified;
+    }
+  }
+  std::cout << "Native saddle refinement: " << certified << " certified exact agreements\n";
+  renderer.upload(nativeDisplay(source));
+  // Real ray samples with an exactly zero linear derivative on the chosen
+  // face, but no identical native edge coefficients. The 29/64 case also
+  // exercises a phase that is not a single power of two.
+  const std::array<std::array<float, 8>, 2> faces{{
+      {{78, 83, 85, 111, 81, 63, 60, 91}},
+      {{69, 51, 40, 35, 90, 48, 125, 70}}}};
+  const std::array<glm::vec3, 2> positions{{
+      {.114780426f, .196323395f, .25f},
+      {.812744141f, .719749451f, .453125f}}};
+  for (unsigned i = 0; i < faces.size(); ++i) for (int sign : {-1, 1}) {
+    MedicalVolume cell;
+    cell.dimensions = {2, 2, 2};
+    for (auto value : faces[i]) cell.density.push_back(sign*value);
+    const auto faceTree = trilinearProductionTree(cell);
+    const TrilinearExploration faceExploration(faceTree, cell);
+    BranchTransfer faceTransfer(faceExploration.hierarchy);
+    renderer.upload(nativeDisplay(cell));
+    renderer.topology(faceTree, faceExploration, faceTransfer);
+    const auto exact = trilinearProductionSample(faceTree, glm::dvec3(positions[i]));
+    const auto gpu = renderer.classifyGpu(positions[i]);
+    if (gpu.x == -2 && glfwExtensionSupported("GL_ARB_gpu_shader_fp64"))
+      throw std::runtime_error("Exactly zero restricted derivative must be certified on FP64 GPUs");
+    if (renderer.classify(positions[i]).x != float(faceExploration.hierarchy.owner(exact.region)))
+      throw std::runtime_error("Exact linear tie changed contour ownership");
+    renderer.upload(nativeDisplay(cell));
+  }
 }
 } // namespace topology::tests

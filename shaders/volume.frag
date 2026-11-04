@@ -1,4 +1,7 @@
 #version 330 core
+#ifdef GL_ARB_gpu_shader_fp64
+#extension GL_ARB_gpu_shader_fp64 : enable
+#endif
 in vec2 uv;
 out vec4 color;
 uniform sampler3D densityTexture, maskTexture, scalarTexture, coverageTexture;
@@ -138,10 +141,104 @@ int intervalOrder(vec2 a, vec2 b) {
   if (a.x > b.y) return 1;
   return a.x == a.y && a == b ? 0 : 2;
 }
-bool independentAxis(float v[8], int axis) {
-  for (int i = 0; i < 8; ++i)
-    if ((i & (1 << axis)) == 0 && v[i] != v[i | (1 << axis)]) return false;
-  return true;
+#ifdef GL_ARB_gpu_shader_fp64
+// Refine only predicates binary32 could not certify. These are still outward
+// intervals, not an epsilon or an assumption that double precision is exact.
+double up64(double x) {
+  if (abs(x) < 2.2250738585072014e-308LF) return 2.2250738585072014e-308LF;
+  uvec2 bits = unpackDouble2x32(x);
+  if (x > 0.0LF) {
+    bits.x += 1u;
+    if (bits.x == 0u) bits.y += 1u;
+  } else {
+    if (bits.x == 0u) bits.y -= 1u;
+    bits.x -= 1u;
+  }
+  return packDouble2x32(bits);
+}
+double down64(double x) { return -up64(-x); }
+dvec2 lerp64(dvec2 a, dvec2 b, double t) {
+  if (t == 0.0LF || (a == b && a.x == a.y)) return a;
+  if (t == 1.0LF) return b;
+  dvec2 difference = dvec2(down64(b.x - a.y), up64(b.y - a.x));
+  dvec2 product = dvec2(down64(difference.x*t), up64(difference.y*t));
+  if (a == dvec2(0)) return product;
+  return dvec2(down64(a.x + product.x), up64(a.y + product.y));
+}
+dvec2 tensor64(float v[8], vec3 p) {
+  dvec3 q = dvec3(p);
+  dvec2 a = lerp64(dvec2(v[0]), dvec2(v[1]), q.x);
+  dvec2 b = lerp64(dvec2(v[2]), dvec2(v[3]), q.x);
+  dvec2 c = lerp64(dvec2(v[4]), dvec2(v[5]), q.x);
+  dvec2 d = lerp64(dvec2(v[6]), dvec2(v[7]), q.x);
+  return lerp64(lerp64(a, b, q.y), lerp64(c, d, q.y), q.z);
+}
+int order64(dvec2 a, dvec2 b) {
+  if (a.y < b.x) return -1;
+  if (a.x > b.y) return 1;
+  return a.x == a.y && a == b ? 0 : 2;
+}
+#endif
+int nativeAxisOrder(float v[8], int axis, vec3 p) {
+  vec3 other = p;
+  p[axis] = 0.0; other[axis] = 1.0;
+  int order = intervalOrder(tensorBounds(v, p), tensorBounds(v, other));
+  if (order != 2) return order;
+  // Compare the derivative, not two separately rounded tensor values. Shared
+  // terms cancel algebraically before interval arithmetic. Equal native edge
+  // endpoints give an exact zero, including on faces fixed by earlier steps.
+  int first = axis == 0 ? 1 : 0;
+  int second = axis == 2 ? 1 : 2;
+  vec2 delta[4];
+  for (int i = 0; i < 4; ++i) {
+    int corner = ((i & 1) << first) | ((i >> 1) << second);
+    float a = v[corner], b = v[corner | (1 << axis)];
+    // Every integer in [-2^24, 2^24] is representable in binary32. This
+    // certifies the difference of bounded integer HU without widening it;
+    // noninteger or larger inputs retain the general outward enclosure.
+    bool exact = a == b || (abs(a) <= 8388608.0 && abs(b) <= 8388608.0 &&
+                            a == trunc(a) && b == trunc(b));
+    delta[i] = exact ? vec2(b - a) : vec2(down(b - a), up(b - a));
+  }
+  vec2 derivative = intervalLerp(intervalLerp(delta[0], delta[1], p[first]),
+                                intervalLerp(delta[2], delta[3], p[first]), p[second]);
+  vec2 transposed = intervalLerp(intervalLerp(delta[0], delta[2], p[second]),
+                                intervalLerp(delta[1], delta[3], p[second]), p[first]);
+  // Both orders enclose the same bilinear derivative; their intersection is
+  // certified too, without privileging an axis order near cancellation.
+  derivative = vec2(max(derivative.x, transposed.x), min(derivative.y, transposed.y));
+  order = intervalOrder(vec2(0), derivative);
+#ifdef GL_ARB_gpu_shader_fp64
+  if (order == 2) {
+    // On a restricted face the derivative is linear. With singleton integer
+    // differences bounded by 2^24, (b-a)*t has at most 49 significant bits
+    // (t is binary32), so this double product is exact. Equality to -a proves
+    // a genuine zero, unlike merely observing overlapping rounded intervals.
+    int edge = -1, stride = 0;
+    double t = 0.0LF;
+    if (p[first] == 0.0 || p[first] == 1.0) {
+      edge = int(p[first]); stride = 2; t = double(p[second]);
+    } else if (p[second] == 0.0 || p[second] == 1.0) {
+      edge = 2*int(p[second]); stride = 1; t = double(p[first]);
+    }
+    if (edge >= 0) {
+      vec2 a = delta[edge], b = delta[edge + stride];
+      if (a.x == a.y && b.x == b.y && abs(a.x) <= 16777216.0 && abs(b.x) <= 16777216.0 &&
+          a.x == trunc(a.x) && b.x == trunc(b.x) &&
+          (double(b.x) - double(a.x))*t == -double(a.x)) return 0;
+    }
+    dvec2 refined[4];
+    for (int i = 0; i < 4; ++i) {
+      int corner = ((i & 1) << first) | ((i >> 1) << second);
+      double a = double(v[corner]), b = double(v[corner | (1 << axis)]);
+      refined[i] = a == b ? dvec2(0) : dvec2(down64(b - a), up64(b - a));
+    }
+    dvec2 d = lerp64(lerp64(refined[0], refined[1], double(p[first])),
+                     lerp64(refined[2], refined[3], double(p[first])), double(p[second]));
+    order = order64(dvec2(0), d);
+  }
+#endif
+  return order;
 }
 int nativeCorner(vec3 p) { return int(p.x) + 2*int(p.y) + 4*int(p.z); }
 vec2 nativeContourSample(vec3 p, out vec3 gradient) {
@@ -176,18 +273,18 @@ vec2 nativeContourSample(vec3 p, out vec3 gradient) {
   if (constant) return vec2(v[0], texelFetch(centerVertices, cell, 0).r);
   vec3 lower = q, upper = q;
   lower.x = 0.0; upper.x = 1.0;
-  int order = independentAxis(v, 0) ? 0 : intervalOrder(tensorBounds(v, lower), tensorBounds(v, upper));
+  int order = nativeAxisOrder(v, 0, lower);
   if (order == 2) return vec2(hu, -2);
   if (order > 0) { vec3 swap = lower; lower = upper; upper = swap; }
   for (int axis = 1; axis < 3; ++axis) {
     vec3 other = lower;
     lower[axis] = 0.0; other[axis] = 1.0;
-    order = independentAxis(v, axis) ? 0 : intervalOrder(tensorBounds(v, lower), tensorBounds(v, other));
+    order = nativeAxisOrder(v, axis, lower);
     if (order == 2) return vec2(hu, -2);
     if (order > 0) lower = other;
     other = upper;
     upper[axis] = 0.0; other[axis] = 1.0;
-    order = independentAxis(v, axis) ? 0 : intervalOrder(tensorBounds(v, upper), tensorBounds(v, other));
+    order = nativeAxisOrder(v, axis, upper);
     if (order == 2) return vec2(hu, -2);
     if (order < 0) upper = other;
   }
@@ -195,6 +292,10 @@ vec2 nativeContourSample(vec3 p, out vec3 gradient) {
   // contour-node tree (which can have tens of thousands of levels in a CT).
   int a = int(texelFetch(centerVertices, cell + ivec3(lower), 0).r);
   int b = int(texelFetch(centerVertices, cell + ivec3(upper), 0).r);
+#ifdef GL_ARB_gpu_shader_fp64
+  bool refined = false;
+  dvec2 preciseValue = dvec2(0);
+#endif
   for (int step = 0; step < branchCount; ++step) {
     if (a < 0 || b < 0 || a >= branchCount || b >= branchCount) break;
     if (a == b) return vec2(hu, a);
@@ -203,15 +304,27 @@ vec2 nativeContourSample(vec3 p, out vec3 gradient) {
     int branch = fromLow ? a : b;
     // .yz enclose the exact saddle height; .w owns that saddle node.
     vec4 saddle = texelFetch(branchRecords, 2*branch + 1);
-    if (value.x == value.y && saddle.y == saddle.z && value.x == saddle.y)
-      return vec2(hu, saddle.w);
+    int side = intervalOrder(value, saddle.yz);
+#ifdef GL_ARB_gpu_shader_fp64
+    if (side == 2) {
+      if (!refined) { preciseValue = tensor64(v, q); refined = true; }
+      vec4 record = fromLow ? low : high;
+      dvec2 height = dvec2(saddle.y);
+      if (saddle.y != saddle.z) {
+        height = dvec2(down64(double(saddle.y) + double(record.z)),
+                       up64(double(saddle.y) + double(up(record.z))));
+      }
+      side = order64(preciseValue, height);
+    }
+#endif
+    if (side == 0) return vec2(hu, saddle.w);
     if (fromLow) {
-      if (value.y < saddle.y) return vec2(hu, a);
-      if (value.x <= saddle.z) break; // Uncertain: never guess across a saddle.
+      if (side == -1) return vec2(hu, a);
+      if (side != 1) break; // Uncertain: never guess across a saddle.
       a = int(low.x);
     } else {
-      if (value.x > saddle.z) return vec2(hu, b);
-      if (value.y >= saddle.y) break;
+      if (side == 1) return vec2(hu, b);
+      if (side != -1) break;
       b = int(high.x);
     }
   }

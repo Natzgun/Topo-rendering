@@ -332,10 +332,10 @@ void VolumeRenderer::topology(const ContourSegmentation &s,
 void VolumeRenderer::branchTransfer(const ContourSegmentation &s,
                                     const ContourBranches &b,
                                     const BranchTransfer &tf) {
-  uploadBranchTransfer(b, tf, [&](unsigned node) { return glm::vec2(s.graph.nodes[node].position.y); });
+  uploadBranchTransfer(b, tf, [&](unsigned node) { return glm::vec3(s.graph.nodes[node].position.y); });
 }
 void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const BranchTransfer &tf,
-    const std::function<glm::vec2(unsigned)> &heightBounds) {
+    const std::function<glm::vec3(unsigned)> &heightBounds) {
   std::vector<int> rows(b.branches.size(), -1);
   std::vector<glm::vec4> tables;
   for (unsigned i = 0; i < b.branches.size(); ++i)
@@ -351,7 +351,7 @@ void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const Branch
     const auto &branch = b.branches[i];
     const auto bounds = heightBounds(branch.saddle);
     records.emplace_back(branch.parent, branch.depth,
-                          bounds.x,
+                          bounds.z,
                          tf.representative[i]);
     const int source = tf.source(i, b);
     records.emplace_back(source < 0 ? -1 : rows[source], bounds.x, bounds.y,

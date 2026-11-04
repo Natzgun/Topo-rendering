@@ -89,6 +89,22 @@ tree's arbitrarily rooted node chain. Native HU and the cached exact tree are
 unchanged. Saddle comparisons use certified float enclosures; ambiguous samples
 remain explicitly uncertified, and point queries retain their exact CPU fallback.
 
+Bright magenta pixels in the 3D view are uncertainty diagnostics, not tumor
+labels. One uncertified sample stops its entire viewing ray, so their pixel
+count is not a count of affected voxels. If separately enclosed endpoint heights
+overlap, the monotone lookup compares certified derivative bounds instead,
+cancelling shared terms before rounding. Equal native endpoints give an exact
+zero on the current face or edge, even when the whole cell is not constant.
+Bounded integer HU differences are also exactly representable; other inputs
+retain outward rounding. This uses no tolerance or guessed branch. Genuine
+unresolved comparisons still remain visible.
+
+GPUs exposing `GL_ARB_gpu_shader_fp64` also refine unresolved predicates with
+outward-rounded double intervals. Saddle heights use an exactly certified
+residual in the existing branch records, not a rounded replacement of the
+critical value. GPUs without that extension keep the certified float path and
+exact CPU point-query fallback; neither path silently assigns uncertain samples.
+
 For the LiST tumor box with a 5 mm margin, the saved tree has 667,653 nodes and
 376,654 branches. Its node index reaches depth 75,387, but its branch hierarchy
 only reaches depth 15. The renderer stores one native branch ID per voxel and

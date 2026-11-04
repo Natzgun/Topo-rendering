@@ -82,7 +82,7 @@ private:
   TransferFunction globalTransfer_;
   bool nativeUniformMaterial_ = false;
   void uploadBranchTransfer(const ContourBranches &branches, const BranchTransfer &transfer,
-                           const std::function<glm::vec2(unsigned)> &heightBounds);
+                           const std::function<glm::vec3(unsigned)> &heightBounds);
   int cpuTrilinearPick(glm::vec2 uv, Viewport viewport, const Camera &camera,
                       float center, float width, float opacity, int slice,
                       const VolumeRenderSettings &settings) const;

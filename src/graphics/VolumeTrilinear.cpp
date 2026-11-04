@@ -86,7 +86,18 @@ void VolumeRenderer::branchTransfer(const TrilinearExploration &exploration, con
     const float normal = std::numeric_limits<float>::min();
     if (bounds.x != 0 && std::abs(bounds.x) < normal) bounds.x = bounds.x > 0 ? 0 : -normal;
     if (bounds.y != 0 && std::abs(bounds.y) < normal) bounds.y = bounds.y > 0 ? normal : 0;
-    return bounds;
+    // Native lookup does not use the PL saddle-height slot. Store a certified
+    // residual floor above the coarse lower bound there for FP64 refinement,
+    // without adding GPU records or changing the exact tree/cache.
+    float residual = 0;
+    if (bounds.x != bounds.y) {
+      auto value = trilinearTree_->nodes.at(node).value;
+      value.a -= detail::binary(bounds.x);
+      residual = enclosure(value, 0, std::nextafter(bounds.y - bounds.x,
+          std::numeric_limits<float>::infinity())).x;
+      if (residual < normal) residual = 0;
+    }
+    return glm::vec3(bounds, residual);
   });
   trilinearTransfer_ = &transfer;
 }
