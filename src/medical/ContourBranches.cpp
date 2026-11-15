@@ -33,15 +33,32 @@ ContourBranches::ContourBranches(const Graph &g,
   std::vector<Edge> edges;
   std::vector<std::set<unsigned>> adjacent(g.nodes.size());
   std::vector<std::vector<unsigned>> waiting(g.nodes.size());
+  std::vector<unsigned> below(g.nodes.size()), above(g.nodes.size());
   const auto other = [&](unsigned e, unsigned n) {
     return edges[e].a == n ? edges[e].b : edges[e].a;
+  };
+  const auto attach = [&](Edge edge) {
+    const unsigned a = edge.a, b = edge.b;
+    const bool ascending = less(a, b), descending = less(b, a);
+    below[a] += descending; above[a] += ascending;
+    below[b] += ascending; above[b] += descending;
+    adjacent[a].insert(edges.size());
+    adjacent[b].insert(edges.size());
+    edges.push_back(std::move(edge));
+  };
+  const auto detach = [&](unsigned id) {
+    const auto &edge = edges[id];
+    const unsigned a = edge.a, b = edge.b;
+    const bool ascending = less(a, b), descending = less(b, a);
+    below[a] -= descending; above[a] -= ascending;
+    below[b] -= ascending; above[b] -= descending;
+    adjacent[a].erase(id);
+    adjacent[b].erase(id);
   };
   for (unsigned i = 0; i < g.edges.size(); ++i) {
     if (!(i % 4096) && checkpoint) checkpoint();
     const auto &e = g.edges[i];
-    edges.push_back({e.from, e.to, {i}, {}, {}});
-    adjacent[e.from].insert(i);
-    adjacent[e.to].insert(i);
+    attach({e.from, e.to, {i}, {}, {}});
   }
   using Candidate = std::tuple<long double, unsigned, unsigned>;
   std::priority_queue<Candidate, std::vector<Candidate>,
@@ -76,14 +93,9 @@ ContourBranches::ContourBranches(const Graph &g,
       merge(joined.nodes, edges[e].nodes);
       merge(joined.children, edges[e].children);
     }
-    adjacent[a].erase(x);
-    adjacent[a].erase(y);
-    adjacent[b].erase(x);
-    adjacent[b].erase(y);
-    adjacent[saddle].clear();
-    adjacent[a].insert(edges.size());
-    adjacent[b].insert(edges.size());
-    edges.push_back(std::move(joined));
+    detach(x);
+    detach(y);
+    attach(std::move(joined));
     enqueue(a);
     enqueue(b);
   };
@@ -106,16 +118,11 @@ ContourBranches::ContourBranches(const Graph &g,
     auto &edge = edges[id];
     const unsigned saddle = other(id, leaf), branch = branches.size();
     const bool root = adjacent[saddle].size() == 1;
-    unsigned below = 0, above = 0;
-    for (unsigned e : adjacent[saddle]) {
-      below += less(other(e, saddle), saddle);
-      above += less(saddle, other(e, saddle));
-    }
     // A cancellation must leave a monotone continuation through the saddle.
     // In particular, never prune the unique descending arm of a split saddle.
-    if (!root && below && above &&
-        ((less(leaf, saddle) && below == 1) ||
-         (less(saddle, leaf) && above == 1)))
+    if (!root && below[saddle] && above[saddle] &&
+        ((less(leaf, saddle) && below[saddle] == 1) ||
+         (less(saddle, leaf) && above[saddle] == 1)))
       continue;
     branches.push_back({-1, 0, leaf, saddle, static_cast<float>(priority), std::move(edge.arcs)});
     nodeBranch[leaf] = branch;
@@ -134,8 +141,7 @@ ContourBranches::ContourBranches(const Graph &g,
     } else {
       waiting[saddle].push_back(branch);
     }
-    adjacent[leaf].clear();
-    adjacent[saddle].erase(id);
+    detach(id);
     collapse(saddle);
     enqueue(saddle);
   }

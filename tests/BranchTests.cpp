@@ -21,9 +21,43 @@ Graph tree() {
     g.edges.push_back({endpoints.x, endpoints.y, {}});
   return g;
 }
+void highDegreeTests() {
+  constexpr unsigned leaves = 2048;
+  for (float direction : {-1.f, 1.f}) {
+    Graph g;
+    g.nodes.resize(leaves + 2);
+    for (unsigned i = 1; i <= leaves + 1; ++i) {
+      g.nodes[i].position.y = i <= leaves ? direction * i : -direction * (leaves + 1);
+      g.edges.push_back({0, i, {}});
+    }
+    std::size_t comparisons = 0;
+    const ContourBranches branches(g, [&](unsigned a, unsigned b) {
+      return std::abs(g.nodes[a].position.y - g.nodes[b].position.y);
+    }, [&](unsigned a, unsigned b) {
+      ++comparisons;
+      return g.nodes[a].position.y < g.nodes[b].position.y;
+    });
+    require(comparisons < 32 * g.edges.size(),
+            "High-degree branch pruning must use linear height comparisons");
+    require(branches.branches.size() == leaves,
+            "High-degree saddle must retain all branches");
+    const unsigned root = branches.nodeBranch[leaves + 1];
+    require(branches.branches[root].parent < 0 &&
+                branches.nodeBranch[0] == root &&
+                branches.nodeBranch[leaves] == root,
+            "Unique continuation and surviving extremum must belong to the root");
+    for (unsigned i = 1; i < leaves; ++i) {
+      const unsigned child = branches.nodeBranch[i];
+      require(branches.branches[child].parent == int(root) &&
+                  branches.arcBranch[i - 1] == child,
+              "Pruned leaves must preserve parent and arc ownership");
+    }
+  }
+}
 } // namespace
 int main() {
   try {
+    highDegreeTests();
     const auto graph = tree();
     const ContourBranches b(graph), repeated(graph);
     require(b.arcBranch == repeated.arcBranch &&
