@@ -7,13 +7,14 @@
 
 namespace topology {
 namespace {
-GLuint compile(GLenum stage, const std::string &path) {
+GLuint compile(GLenum stage, const std::string &path, const std::string &header) {
   std::ifstream input(path);
   if (!input)
     throw std::runtime_error("Cannot open shader: " + path);
   std::ostringstream contents;
   contents << input.rdbuf();
-  const std::string source = contents.str();
+  std::string source = contents.str();
+  if (!header.empty()) source = header + source.substr(source.find('\n') + 1);
   const char *text = source.c_str();
   const GLuint shader = glCreateShader(stage);
   glShaderSource(shader, 1, &text, nullptr);
@@ -32,11 +33,12 @@ GLuint compile(GLenum stage, const std::string &path) {
 }
 } // namespace
 
-Shader::Shader(const std::string &vertexPath, const std::string &fragmentPath) {
-  const GLuint vertex = compile(GL_VERTEX_SHADER, vertexPath);
+Shader::Shader(const std::string &vertexPath, const std::string &fragmentPath,
+               const std::string &header) {
+  const GLuint vertex = compile(GL_VERTEX_SHADER, vertexPath, header);
   GLuint fragment = 0;
   try {
-    fragment = compile(GL_FRAGMENT_SHADER, fragmentPath);
+    fragment = compile(GL_FRAGMENT_SHADER, fragmentPath, header);
   } catch (...) {
     glDeleteShader(vertex);
     throw;

@@ -7,7 +7,9 @@ namespace topology {
 
 class Shader {
 public:
-  Shader(const std::string &vertexPath, const std::string &fragmentPath);
+  // Optional replacement for the first #version line, including feature defines.
+  Shader(const std::string &vertexPath, const std::string &fragmentPath,
+         const std::string &header = {});
   ~Shader();
   Shader(const Shader &) = delete;
   Shader &operator=(const Shader &) = delete;

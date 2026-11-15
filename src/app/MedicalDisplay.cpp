@@ -15,14 +15,26 @@ void MedicalView::anatomicalAppearance() {
 
 void MedicalView::analysisControls() {
   ImGui::TextUnformatted("ANALYSIS");
-  if (selected_ >= 0 || selectedBranch_ >= 0) {
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Analyze...")) showStudy_ = !showStudy_;
+  if (!graph_.nodes.empty()) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Explore...")) openExploration_ = true;
+  }
+  if (openExploration_) {
+    ImGui::OpenPopup("Explore topological regions");
+    openExploration_ = false;
+  }
+  explorationEditor();
+  const bool unionSelected = regionSelectionActive_ && !selectedRegionIds_.empty();
+  if (selected_ >= 0 || selectedBranch_ >= 0 || unionSelected || studyBaselineActive_) {
     ImGui::SameLine();
     if (ImGui::SmallButton("Clear ROI")) select(-1);
     ImGui::SameLine();
     if (ImGui::SmallButton("Selection...")) ImGui::OpenPopup("Selection display");
   }
   if (ImGui::BeginPopup("Selection display")) {
-    ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0);
+    ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0 && !unionSelected && !studyBaselineActive_);
     int selectionView = renderSettings_.contextOpacity >= 1.f ? 0
                         : renderSettings_.contextOpacity <= 0.f ? 2 : 1;
     if (ImGui::Combo("Selection view", &selectionView,
@@ -73,7 +85,13 @@ void MedicalView::analysisControls() {
     ImGui::SameLine();
     ImGui::Text("%zu / %zu nodes", visible_.nodes.size(), graph_.nodes.size());
   }
-  if (selectedBranch_ >= 0) {
+  if (studyBaselineActive_) {
+    ImGui::Text("%s: [%.2f, %.2f] HU | %zu samples", studyConnected_ ? "HU + connected" : "HU interval",
+                appliedHuLow_, appliedHuHigh_, studyBaselineSamples_);
+  } else if (regionSelectionActive_) {
+    ImGui::Text("Region union: %zu elements | %zu unique samples",
+                selectedRegionIds_.size(), selectedRegionSamples_);
+  } else if (selectedBranch_ >= 0) {
     ImGui::Text("Branch %d | persistence %.2f", selectedBranch_,
                 branches_->branches[selectedBranch_].persistence);
   } else if (selected_ >= 0) {
@@ -92,7 +110,9 @@ void MedicalView::displayControls(float range) {
       ImGui::SameLine();
   };
   ImGui::TextUnformatted("DISPLAY");
-  if (mode_ != 5 || trilinear_) {
+  ImGui::SameLine();
+  ImGui::Checkbox("Show graph", &showGraph_);
+  if (showGraph_ && (mode_ != 5 || trilinear_)) {
     ImGui::SameLine();
     if (ImGui::Checkbox("3D graph", &graph3D_) && graph3D_ && graphPositions_.empty())
       graphPositions_ = graphLayout3D(visible_, organ_.minimum, organ_.maximum);
@@ -109,7 +129,7 @@ void MedicalView::displayControls(float range) {
     }
   }
   ImGui::SetNextItemWidth(125);
-  const bool plDisplay = (segmentation_ || trilinear_) && topologyRendering_;
+  const bool plDisplay = (segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_;
   float &displayWidth = plDisplay ? topologyWidth_ : width_;
   float &displayCenter = plDisplay ? topologyCenter_ : center_;
   const bool heightDisplay = plDisplay && field_ == 1;
@@ -145,6 +165,9 @@ void MedicalView::displayControls(float range) {
   if (ImGui::Button("DVR quality..."))
     ImGui::OpenPopup("DVR quality");
   qualityEditor();
+  sameLineIfFits("Hybrid...");
+  if (ImGui::Button("Hybrid...")) ImGui::OpenPopup("Hybrid surfaces and volume");
+  hybridEditor();
   sameLineIfFits("Guides...");
   if (ImGui::Button("Guides...")) ImGui::OpenPopup("Dataset guides");
   ImGui::SetNextWindowSize({std::min(430.f, ImGui::GetIO().DisplaySize.x - 32), 0}, ImGuiCond_Appearing);
@@ -167,12 +190,18 @@ void MedicalView::displayControls(float range) {
     ImGui::EndDisabled();
     ImGui::TextWrapped("Colors are dataset annotations, not topological regions. Deep labels may be occluded in the volume; use the CT slice as reference.");
     ImGui::Separator();
+    ImGui::TextWrapped("Ctrl + click a visible label on the CT slice: mark its connected area in this slice and the related nodes/branches in blue. Other disconnected areas with the same label are not included.");
+    if (!labelLinkStatus_.empty()) ImGui::TextWrapped("%s", labelLinkStatus_.c_str());
     ImGui::TextWrapped("Shift + left-drag on CT slice: mark nodes and branches containing native samples in the rectangle. Blue nodes/lines mark matches; other branches stay visible.");
     ImGui::TextWrapped("Grouped branches mark their visible ancestor. This is sample intersection, not an anatomical segmentation or continuous overlap test.");
+    ImGui::TextWrapped("Use ANALYSIS > Explore... to select linked elements and navigate their connections in any graph mode.");
     if (sliceRegion_) {
       ImGui::Text("Slice k=%d | %u visible %s", sliceRegion_->low.z, regionMatched_, branches_ ? "branches" : "nodes");
       if (!regionMatched_) ImGui::TextWrapped("No visible match. Check drawing filters or show all branches.");
-      if (ImGui::Button("Clear slice region")) { sliceRegion_.reset(); linkSliceRegion(); }
+      if (labelSlice_) ImGui::Text("Label %u | %u native samples", unsigned(labelSlice_->label), labelSlice_->samples);
+      if (ImGui::Button("Clear slice region")) {
+        sliceRegion_.reset(); labelSlice_.reset(); labelLinkStatus_.clear(); linkSliceRegion();
+      }
     }
     ImGui::EndPopup();
   }

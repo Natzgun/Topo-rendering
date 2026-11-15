@@ -4,8 +4,232 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <chrono>
+#include <algorithm>
 #include <iostream>
+#include <string>
 #include <stdexcept>
+
+namespace topology {
+struct MedicalExplorationChecks {
+  static void studyChecks(MedicalView &view, const std::filesystem::path &directory) {
+    const auto original = view.organ_.density;
+    view.labelSlice_.reset();
+    view.sliceRegion_ = SliceRegion{glm::ivec3(0), view.organ_.dimensions - 1};
+    view.linkSliceRegion();
+    std::vector<unsigned> linked;
+    for (unsigned i = 0; i < view.regionOwners_.size(); ++i) if (view.regionOwners_[i]) linked.push_back(i);
+    view.editRegionSelection(linked, RegionEdit::Replace, RegionScope::Own);
+    const auto unionMask = view.studySelectionMask();
+    view.setStudySeed(glm::ivec3(3, 1, 1) - view.organ_.offset);
+    view.referenceLabel_ = 2;
+    view.buildStudyReference();
+    if (view.studySelectionMask() != unionMask || view.studyReference_->sourceIds.size() != 1)
+      throw std::runtime_error("Building study reference changed selection or did not use full 3D label component");
+    view.captureStudyRow();
+    view.studyHuLow_ = view.studyHuHigh_ = 100;
+    view.studyTrialStart_ = ImGui::GetTime(); view.studyEdits_ = 0;
+    view.applyStudyBaseline(false);
+    const auto global = view.studySelectionMask();
+    if (std::count(global.begin(), global.end(), uint8_t(1)) != 2)
+      throw std::runtime_error("GUI HU comparator selected wrong samples");
+    view.studyHuLow_ = 999; // Unapplied input must not corrupt recorded parameters.
+    view.captureStudyRow();
+    const auto &record = view.studyRecords_.back();
+    if (record.protocol.huLow != 100 || record.metrics.selected != 2 ||
+        record.metrics.intersection != 1 || record.metrics.outside() != 1 ||
+        !record.protocol.elapsedSeconds || record.protocol.selectionEdits != 1)
+      throw std::runtime_error("Study capture lost applied parameters, metrics or trial instrumentation");
+    view.studyHuLow_ = 100; view.applyStudyBaseline(true);
+    view.captureStudyRow();
+    if (view.studyRecords_.back().metrics.selected != 1 || view.studyRecords_.back().metrics.dice != 1)
+      throw std::runtime_error("Connected baseline did not isolate the seeded fixture");
+    const auto connected = view.studySelectionMask();
+    view.filterGraph();
+    if (!view.studyBaselineActive_ || view.studySelectionMask() != connected)
+      throw std::runtime_error("Drawing filter cleared active study comparator");
+    view.applyRegionSelection();
+    if (view.studySelectionMask() != unionMask || view.organ_.density != original ||
+        view.studyRecords_[view.studyRecords_.size() - 2].metrics.selected != 2)
+      throw std::runtime_error("Comparator switching changed topology snapshot or captured rows");
+    const auto path = exportMedicalStudy(view.studyRecords_, directory);
+    if (!std::filesystem::exists(path / "results.csv") || !std::filesystem::exists(path / "results.json"))
+      throw std::runtime_error("Study UI session could not be exported");
+    view.showStudy_ = true;
+  }
+  static void closeStudy(MedicalView &view) { view.showStudy_ = false; view.select(-1); }
+  static std::size_t switchStudyCase(MedicalView &view) {
+    const auto rows = view.studyRecords_.size();
+    view.loadStudyCase(9);
+    return rows;
+  }
+  static void verifyCaseSwitch(MedicalView &view, std::size_t rows) {
+    if (!view.source_ || view.source_->caseNumber != 9 || view.studyReference_ || view.studySeed_ ||
+        view.studyRecords_.size() != rows)
+      throw std::runtime_error("Case switch reused another patient's reference or lost captured rows");
+  }
+  static void legacy(MedicalView &view) { view.regionalWorkflow_ = false; view.select(-1); }
+  static void graphVisible(MedicalView &view, bool visible) { view.showGraph_ = visible; }
+  static void regionSeed(MedicalView &view) {
+    view.select(-1);
+    view.regionalWorkflow_ = true;
+    view.regionScope_ = 0;
+    view.slice_ = 1;
+    view.openExploration_ = false;
+  }
+  static void verifyUnion(MedicalView &view) {
+    if (!view.regionSelectionActive_ || !view.selectedRegionSamples_)
+      throw std::runtime_error("Region checkbox did not create a joint selection: active=" +
+          std::to_string(view.regionSelectionActive_) + " IDs=" + std::to_string(view.selectedRegionIds_.size()) +
+          " samples=" + std::to_string(view.selectedRegionSamples_));
+    const auto originalDensity = view.organ_.density, originalScalar = view.organ_.scalar;
+    const auto nodeCount = view.graph_.nodes.size(), edgeCount = view.graph_.edges.size();
+    const int referenceSlice = view.slice_;
+    view.labelSlice_.reset();
+    view.sliceRegion_ = SliceRegion{glm::ivec3(0), view.organ_.dimensions - 1};
+    view.linkSliceRegion();
+    std::vector<unsigned> linked;
+    for (unsigned i = 0; i < view.regionOwners_.size(); ++i) if (view.regionOwners_[i]) linked.push_back(i);
+    view.editRegionSelection(linked, RegionEdit::Replace, RegionScope::Own);
+    if (view.selectedRegionSamples_ != view.organ_.count)
+      throw std::runtime_error("Joint selection lost/double-counted native samples");
+    const auto saved = view.regionSelection_.mask;
+    if (view.branches_) {
+      const auto representatives = view.branchTransfer_->representative;
+      view.branchTransfer_->representative = view.branches_->representatives(1e20f);
+      if (view.trilinear_)
+        view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
+      else view.volumeRenderer_.branchTransfer(*view.segmentation_, *view.branches_, *view.branchTransfer_);
+      view.filterGraph();
+      if (view.regionSelection_.mask != saved || !view.regionSelectionActive_)
+        throw std::runtime_error("Grouping changed original-ID selection");
+      // Full subtree selection explicitly includes native-free branches, too.
+      std::vector<unsigned> roots;
+      for (unsigned i = 0; i < view.branches_->branches.size(); ++i)
+        if (view.branches_->branches[i].parent < 0) roots.push_back(i);
+      view.editRegionSelection(roots, RegionEdit::Replace, RegionScope::Subtree);
+      if (view.selectedRegionIds_.size() != view.branches_->branches.size() ||
+          view.selectedRegionSamples_ != view.organ_.count)
+        throw std::runtime_error("Subtree omitted branches or samples");
+      view.branchTransfer_->representative = representatives;
+      if (view.trilinear_)
+        view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
+      else view.volumeRenderer_.branchTransfer(*view.segmentation_, *view.branches_, *view.branchTransfer_);
+      view.filterGraph();
+    } else {
+      const auto minimum = view.minimumSize_;
+      view.minimumSize_ = 512;
+      view.filterGraph();
+      if (view.regionSelection_.mask != saved || view.selectedRegionSamples_ != view.organ_.count)
+        throw std::runtime_error("Drawing filter changed union membership");
+      view.minimumSize_ = minimum; view.filterGraph();
+      std::vector<uint8_t> gpu(view.organ_.mask.size());
+      glActiveTexture(GL_TEXTURE1); glPixelStorei(GL_PACK_ALIGNMENT, 1);
+      glGetTexImage(GL_TEXTURE_3D, 0, GL_RED, GL_UNSIGNED_BYTE, gpu.data());
+      glActiveTexture(GL_TEXTURE0);
+      if (std::count(gpu.begin(), gpu.end(), uint8_t(2)) != int(view.organ_.count))
+        throw std::runtime_error("GPU union mask does not match deduplicated selection");
+    }
+    const auto beforeRemoval = view.regionSelection_.mask;
+    const auto remove = view.selectedRegionIds_.front();
+    view.editRegionSelection({remove}, RegionEdit::Remove, RegionScope::Own);
+    if (view.regionSelection_.mask[remove]) throw std::runtime_error("Region removal ignored");
+    if (!view.regionSelection_.undo()) throw std::runtime_error("Region edit undo unavailable");
+    view.applyRegionSelection();
+    if (view.regionSelection_.mask != beforeRemoval || view.slice_ != referenceSlice ||
+        view.organ_.density != originalDensity || view.organ_.scalar != originalScalar ||
+        view.graph_.nodes.size() != nodeCount || view.graph_.edges.size() != edgeCount)
+      throw std::runtime_error("Union/undo changed field, graph or reference CT slice");
+    view.renderSettings_.contextOpacity = .15f;
+  }
+  static unsigned open(MedicalView &view) {
+    legacy(view);
+    view.select(-1);
+    view.openExploration_ = true;
+    return view.regionMatches_.front();
+  }
+  static void mapperOverlap(MedicalView &view) {
+    OrganVolume volume;
+    volume.dimensions = {3, 1, 1};
+    volume.density = volume.scalar = {0, 50, 100};
+    volume.mask = {1, 1, 1}; volume.count = 3;
+    volume.minimum = 0; volume.maximum = 100;
+    view.organ_ = volume;
+    view.graph_ = volumeMapper(volume, 4, .35f);
+    view.regionOwners_.clear();
+    view.sliceRegion_.reset();
+    view.labelSlice_.reset();
+    view.volumeRenderer_.upload(volume);
+    view.slice_ = 0;
+    showAll(view);
+    view.linkSlicePoint({1, 0});
+    if (view.regionMatches_.size() != 2 || view.selectedElement() != -1)
+      throw std::runtime_error("Overlapping Mapper point must list both memberships without guessing an owner");
+    verifyMatches(view);
+    const auto owners = view.regionOwners_;
+    view.minimumSize_ = 512; view.filterGraph();
+    if (view.linkedSliceMatches() != 0 || view.regionOwners_ != owners)
+      throw std::runtime_error("Drawing filter changed the original linked memberships");
+    showAll(view);
+    if (view.linkedSliceMatches() != 2) throw std::runtime_error("Show all nodes did not restore overlapping matches");
+  }
+  static void showAll(MedicalView &view) {
+    view.minimumSize_ = 0;
+    view.filterGraph();
+  }
+  static void verifyMatches(MedicalView &view) {
+    const auto density = view.organ_.density;
+    const auto scalar = view.organ_.scalar;
+    const auto nodeCount = view.graph_.nodes.size(), edgeCount = view.graph_.edges.size();
+    if (view.regionMatches_.empty()) throw std::runtime_error("Exploration has no selectable matches");
+    const auto referenceSlice = view.slice_;
+    for (const auto id : view.regionMatches_) {
+      view.selectExplorationElement(id);
+      if (view.selectedElement() != int(id) || view.slice_ != referenceSlice)
+        throw std::runtime_error("Linked selection lost its native ID or reference CT slice");
+      if (!view.branches_) {
+        bool intersects = false;
+        auto expectedMask = view.organ_.mask;
+        for (const auto member : view.graph_.nodes[id].members) {
+          const auto p = view.organ_.coordinates(member);
+          intersects |= view.labelSlice_ ? view.labelSlice_->contains(p) : view.sliceRegion_->contains(p);
+          expectedMask.at(member) = 2;
+        }
+        if (!intersects) throw std::runtime_error("Selected node does not intersect the linked native samples");
+        std::vector<uint8_t> gpuMask(expectedMask.size());
+        GLint activeTexture, packAlignment;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+        glGetIntegerv(GL_PACK_ALIGNMENT, &packAlignment);
+        glActiveTexture(GL_TEXTURE1);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glGetTexImage(GL_TEXTURE_3D, 0, GL_RED, GL_UNSIGNED_BYTE, gpuMask.data());
+        glPixelStorei(GL_PACK_ALIGNMENT, packAlignment);
+        glActiveTexture(activeTexture);
+        if (gpuMask != expectedMask) throw std::runtime_error("DVR selection mask differs from the algorithm's native membership");
+      }
+      const auto neighbors = view.explorationNeighbors();
+      if (!view.branches_) {
+        std::vector<unsigned> expected;
+        for (const auto &edge : view.graph_.edges) {
+          if (edge.from == id) expected.push_back(edge.to);
+          if (edge.to == id) expected.push_back(edge.from);
+        }
+        std::sort(expected.begin(), expected.end());
+        expected.erase(std::unique(expected.begin(), expected.end()), expected.end());
+        if (neighbors != expected) throw std::runtime_error("Explorer invented or omitted a graph connection");
+      }
+      for (const auto neighbor : neighbors) {
+        view.selectExplorationElement(neighbor);
+        if (view.selectedElement() != int(neighbor) || view.slice_ != referenceSlice)
+          throw std::runtime_error("Connected-element navigation lost the reference CT slice");
+      }
+      view.selectExplorationElement(id);
+    }
+    if (density != view.organ_.density || scalar != view.organ_.scalar ||
+        nodeCount != view.graph_.nodes.size() || edgeCount != view.graph_.edges.size())
+      throw std::runtime_error("Exploration changed the native field or original graph");
+  }
+};
+}
 
 namespace {
 void require(bool value, const char *message) {
@@ -128,7 +352,7 @@ int main(int argc, char **argv) {
     allBranchGeometryTest(leaves);
     sliceRegionTests();
     topology::MedicalView view(argv[1], 1, 0, 5, -1, false, 20, true, true);
-    const auto frame = [&](bool openDomain = false, bool openGuides = false) {
+    const auto frame = [&](bool openDomain = false, bool openGuides = false, bool openHybrid = false) {
       glfwPollEvents();
       gui.beginFrame();
       if (openDomain) {
@@ -140,6 +364,11 @@ int main(int argc, char **argv) {
       if (openGuides) {
         ImGui::Begin("CT controls");
         ImGui::OpenPopup("Dataset guides");
+        ImGui::End();
+      }
+      if (openHybrid) {
+        ImGui::Begin("CT controls");
+        ImGui::OpenPopup("Hybrid surfaces and volume");
         ImGui::End();
       }
       int width, height;
@@ -155,6 +384,7 @@ int main(int argc, char **argv) {
       require(view.error().empty(), view.error().c_str());
     }
     require(view.ready(), "CT preview did not become ready");
+    topology::MedicalExplorationChecks::legacy(view);
     for (const auto size : {ImVec2(1000, 760), ImVec2(1440, 960)}) {
       glfwSetWindowSize(window.handle(), int(size.x), int(size.y));
       frame();
@@ -207,8 +437,33 @@ int main(int argc, char **argv) {
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true); frame();
       require(view.capturesEscape(), "Guide popup dismissal also requested application exit");
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frame();
+      frame(false, false, true); frame(); frame();
+      ImGuiWindow *hybrid = nullptr;
+      for (auto *candidate : context.Windows)
+        if (candidate->Active && (candidate->Flags & ImGuiWindowFlags_Popup)) hybrid = candidate;
+      if (hybrid) std::cout << "Hybrid popup: " << hybrid->Pos.x << ',' << hybrid->Pos.y
+                            << " size " << hybrid->Size.x << ',' << hybrid->Size.y
+                            << " horizontal scroll " << hybrid->ScrollMax.x << '\n';
+      require(hybrid && hybrid->Pos.x >= 0 && hybrid->Pos.y >= 0 &&
+                  hybrid->Pos.x + hybrid->Size.x <= display.x &&
+                  hybrid->Pos.y + hybrid->Size.y <= display.y && hybrid->ScrollMax.x == 0,
+              "Hybrid popup escaped viewport or overflowed");
+      if (topology::HybridSurfaceRenderer::supported()) {
+        auto &input = ImGui::GetIO();
+        input.AddMousePosEvent(hybrid->Pos.x + 18, hybrid->Pos.y + 18); frame();
+        input.AddMouseButtonEvent(0, true); frame();
+        input.AddMouseButtonEvent(0, false); frame();
+        require(view.hybridEnabled() && view.hybridTriangles() > 0,
+                "Hybrid UI did not enable registered dataset surfaces");
+        require(glGetError() == GL_NO_ERROR, "Hybrid UI rendering caused an OpenGL error");
+        input.AddMouseButtonEvent(0, true); frame();
+        input.AddMouseButtonEvent(0, false); frame();
+        require(!view.hybridEnabled(), "Hybrid UI did not restore standard DVR");
+      }
+      ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true); frame();
+      ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frame();
     }
-    std::cout << "PASS ROI popup bounds, scene layering, keyboard focus and dismissal\n";
+    std::cout << "PASS ROI/guide/hybrid popup bounds, hybrid toggle, scene layering and dismissal\n";
     const auto display = ImGui::GetIO().DisplaySize;
     // Keep the floating editor from intercepting the slice gesture.
     ImGui::SetWindowPos("Trilinear branches / analysis box", {display.x - 540, 174});
@@ -217,6 +472,125 @@ int main(int argc, char **argv) {
     const float content = std::max(120.f, display.y - 405);
     const ImVec2 center(12 + left * .5f, 174 + content * .59f + 8 + (content * .41f - 8) * .5f);
     auto &io = ImGui::GetIO();
+    const auto enableGuides = [&](const auto &draw) {
+      draw(true); draw(false); draw(false);
+      ImGuiWindow *popup = nullptr;
+      for (auto *candidate : ImGui::GetCurrentContext()->Windows)
+        if (candidate->Active && (candidate->Flags & ImGuiWindowFlags_Popup)) popup = candidate;
+      require(popup != nullptr, "Guides popup did not open for tumor linking");
+      io.AddMousePosEvent(popup->Pos.x + 18, popup->Pos.y + 18); draw(false);
+      io.AddMouseButtonEvent(0, true); draw(false);
+      io.AddMouseButtonEvent(0, false); draw(false);
+      io.AddKeyEvent(ImGuiKey_Escape, true); draw(false);
+      io.AddKeyEvent(ImGuiKey_Escape, false); draw(false);
+    };
+    const auto guidedClick = [&](const auto &draw, glm::ivec2 sample) {
+      const float correction = (left / (content*.41f - 8)) / (5.f/3.f);
+      const auto uv = topology::sliceScreenUv((glm::vec2(sample)+.5f)/glm::vec2(5,3), correction);
+      io.AddMousePosEvent(12 + uv.x*left, 174 + content*.59f + 8 + (1-uv.y)*(content*.41f-8));
+      draw(); draw();
+      io.AddKeyEvent(ImGuiMod_Ctrl, true); io.AddMouseButtonEvent(0, true); draw();
+      io.AddMouseButtonEvent(0, false); draw();
+      io.AddKeyEvent(ImGuiMod_Ctrl, false); draw();
+    };
+    const auto checkExplorer = [&](topology::MedicalView &target, const auto &draw) {
+      const auto first = topology::MedicalExplorationChecks::open(target);
+      const int referenceSlice = target.currentSlice();
+      draw(); draw(); draw();
+      ImGuiWindow *popup = nullptr, *matches = nullptr;
+      for (auto *candidate : ImGui::GetCurrentContext()->Windows) {
+        if (!candidate->Active) continue;
+        if (candidate->Flags & ImGuiWindowFlags_Popup) popup = candidate;
+        if ((candidate->Flags & ImGuiWindowFlags_ChildWindow) &&
+            std::string(candidate->Name).find("Linked elements") != std::string::npos) matches = candidate;
+      }
+      require(popup && matches && popup->Pos.x >= 0 && popup->Pos.y >= 0 &&
+                  popup->Pos.x + popup->Size.x <= display.x &&
+                  popup->Pos.y + popup->Size.y <= display.y && popup->ScrollMax.x == 0,
+              "Shared explorer escaped viewport or did not list linked elements");
+      io.AddMousePosEvent(matches->Pos.x + 30, matches->Pos.y + 12); draw();
+      io.AddMouseButtonEvent(0, true); draw();
+      io.AddMouseButtonEvent(0, false); draw();
+      require(target.selectedElement() == int(first) && target.currentSlice() == referenceSlice,
+              "Shared explorer list did not select its exact first element / preserve CT slice");
+      // With keyboard navigation, Escape first leaves a focused child list;
+      // a second press dismisses its parent popup.
+      for (int escape = 0; escape < 2; ++escape) {
+        io.AddKeyEvent(ImGuiKey_Escape, true); draw();
+        io.AddKeyEvent(ImGuiKey_Escape, false); draw();
+      }
+      require(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "Explorer did not dismiss after leaving its child list");
+    };
+    const auto checkRegionUI = [&](topology::MedicalView &target, const auto &draw) {
+      topology::MedicalExplorationChecks::regionSeed(target);
+      const auto referenceSlice = target.currentSlice();
+      const float correction = (left / (content*.41f - 8)) / (5.f/3.f);
+      const auto seedUv = topology::sliceScreenUv((glm::vec2(1, 1)+.5f)/glm::vec2(5, 3), correction);
+      io.AddMousePosEvent(12 + seedUv.x*left, 174 + content*.59f + 8 + (1-seedUv.y)*(content*.41f-8));
+      draw(); draw();
+      io.AddMouseButtonEvent(0, true); draw();
+      io.AddMouseButtonEvent(0, false); draw();
+      draw(); draw(); draw();
+      ImGuiWindow *popup = nullptr, *candidates = nullptr;
+      for (auto *candidate : ImGui::GetCurrentContext()->Windows) {
+        if (!candidate->Active) continue;
+        if (candidate->Flags & ImGuiWindowFlags_Popup) popup = candidate;
+        if ((candidate->Flags & ImGuiWindowFlags_ChildWindow) &&
+            std::string(candidate->Name).find("Region candidates") != std::string::npos) candidates = candidate;
+      }
+      require(popup && candidates && popup->Pos.x >= 0 && popup->Pos.y >= 0 &&
+          popup->Pos.x + popup->Size.x <= display.x && popup->Pos.y + popup->Size.y <= display.y &&
+          popup->ScrollMax.x == 0, "Region-first explorer escaped viewport or omitted candidates");
+      io.AddMousePosEvent(candidates->DC.CursorStartPos.x + 8, candidates->DC.CursorStartPos.y + 8); draw();
+      io.AddMouseButtonEvent(0, true); draw();
+      io.AddMouseButtonEvent(0, false); draw();
+      require(target.currentSlice() == referenceSlice, "Region checkbox moved CT slice");
+      topology::MedicalExplorationChecks::verifyUnion(target);
+      topology::MedicalExplorationChecks::graphVisible(target, false);
+      draw(); draw();
+      require(target.currentSlice() == referenceSlice, "Hiding secondary graph changed reference slice");
+      topology::MedicalExplorationChecks::graphVisible(target, true);
+      glfwSetWindowSize(window.handle(), 1000, 760);
+      draw(); draw(); draw();
+      const auto compact = ImGui::GetIO().DisplaySize;
+      require(popup->Pos.x >= 0 && popup->Pos.y >= 0 &&
+          popup->Pos.x + popup->Size.x <= compact.x && popup->Pos.y + popup->Size.y <= compact.y &&
+          popup->ScrollMax.x == 0, ("Region explorer does not fit compact viewport: " +
+              std::to_string(popup->Pos.x) + "," + std::to_string(popup->Pos.y) + " size=" +
+              std::to_string(popup->Size.x) + "," + std::to_string(popup->Size.y) +
+              " scrollX=" + std::to_string(popup->ScrollMax.x)).c_str());
+      glfwSetWindowSize(window.handle(), 1440, 960);
+      draw(); draw(); draw();
+      draw();
+      for (int escape = 0; escape < 2; ++escape) {
+        io.AddKeyEvent(ImGuiKey_Escape, true); draw();
+        io.AddKeyEvent(ImGuiKey_Escape, false); draw();
+      }
+      require(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "Region explorer failed to dismiss");
+      topology::MedicalExplorationChecks::legacy(target);
+      require(glGetError() == GL_NO_ERROR, "Region union caused OpenGL error");
+    };
+    const auto checkStudyUI = [&](topology::MedicalView &target, const auto &draw) {
+      topology::MedicalExplorationChecks::studyChecks(target, std::filesystem::path(argv[1]) / "study-results");
+      draw(); draw(); draw(); draw(); // Settle first-appearance scrollbar sizing.
+      auto *study = ImGui::FindWindowByName("Selection analysis / pilot");
+      if (study && study->ScrollMax.x != 0)
+        std::cerr << "Study width " << study->Size.x << " inner " << study->InnerRect.GetWidth()
+                  << " content " << study->ContentSize.x << " tip width "
+                  << ImGui::CalcTextSize("Inputs apply only when a comparator button is pressed.").x
+                  << " checkbox width " << ImGui::CalcTextSize("I used annotations/metrics to tune selection").x << '\n';
+      require(study && study->Active && study->ScrollMax.x == 0,
+          ("Study controls missing or overflowing horizontally: " + std::to_string(study ? study->ScrollMax.x : -1)).c_str());
+      glfwSetWindowSize(window.handle(), 1000, 760);
+      draw(); draw(); draw();
+      const auto compact = ImGui::GetIO().DisplaySize;
+      require(study->Pos.x >= 0 && study->Pos.y >= 0 && study->Pos.x + study->Size.x <= compact.x &&
+          study->Pos.y + study->Size.y <= compact.y, "Study window escaped compact viewport");
+      glfwSetWindowSize(window.handle(), 1440, 960);
+      draw(); draw();
+      topology::MedicalExplorationChecks::closeStudy(target);
+      draw();
+    };
     io.AddMousePosEvent(center.x, center.y);
     frame(); frame();
     io.AddKeyEvent(ImGuiMod_Shift, true);
@@ -232,10 +606,28 @@ int main(int argc, char **argv) {
     require(view.error().empty(), view.error().c_str());
     require(glGetError() == GL_NO_ERROR, "Linked region drawing caused an OpenGL error");
     std::cout << "PASS CT Shift-drag linked " << view.linkedSliceMatches() << " visible branches\n";
+    guidedClick([&] { frame(); }, {3,1});
+    require(view.linkedSliceLabel() == 0, "Hidden guides allowed annotation-based selection");
+    enableGuides([&](bool open) { frame(false, open); });
+    guidedClick([&] { frame(); }, {3,1});
+    require(view.linkedSliceLabel() == 2 && view.linkedSliceSamples() == 1 && view.linkedSliceMatches() > 0,
+            "Ctrl-click did not link the visible tumor label to native branches");
+    topology::MedicalExplorationChecks::verifyMatches(view);
+    checkExplorer(view, [&] { frame(); });
+    guidedClick([&] { frame(); }, {0,0});
+    require(view.linkedSliceLabel() == 2 && view.linkedSliceSamples() == 1,
+            "Background click replaced a valid guided component");
+    require(glGetError() == GL_NO_ERROR, "Guided component outline caused an OpenGL error");
+    std::cout << "PASS guided tumor Ctrl-click, exact label membership and background rejection\n";
+    checkRegionUI(view, [&] { frame(); });
+    checkStudyUI(view, [&] { frame(); });
     for (int mode = 0; mode < 5; ++mode) {
       topology::MedicalView other(argv[1], 1, 0, mode, -1);
-      const auto otherFrame = [&] {
+      const auto otherFrame = [&](bool openGuides = false) {
         glfwPollEvents(); gui.beginFrame();
+        if (openGuides) {
+          ImGui::Begin("CT controls"); ImGui::OpenPopup("Dataset guides"); ImGui::End();
+        }
         int width, height;
         glfwGetFramebufferSize(window.handle(), &width, &height);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -246,15 +638,63 @@ int main(int argc, char **argv) {
         otherFrame(); require(other.error().empty(), other.error().c_str());
       }
       require(other.ready(), "Discrete/PL viewer did not become ready");
+      topology::MedicalExplorationChecks::legacy(other);
+      topology::MedicalExplorationChecks::showAll(other);
       io.AddMousePosEvent(center.x, center.y); otherFrame(); otherFrame();
       io.AddKeyEvent(ImGuiMod_Shift, true); io.AddMouseButtonEvent(0, true); otherFrame();
       io.AddMousePosEvent(center.x + 10, center.y + 5); otherFrame();
       io.AddMouseButtonEvent(0, false); otherFrame();
       io.AddKeyEvent(ImGuiMod_Shift, false); otherFrame();
       require(other.linkedSliceMatches() > 0, "CT rectangle did not link discrete/PL node membership");
+      enableGuides([&](bool open) { otherFrame(open); });
+      guidedClick([&] { otherFrame(); }, {3,1});
+      require(other.linkedSliceLabel() == 2 && other.linkedSliceSamples() == 1,
+              "Guided tumor component failed in a discrete/PL viewer");
+      topology::MedicalExplorationChecks::verifyMatches(other);
+      checkExplorer(other, [&] { otherFrame(); });
+      // Same real mouse gesture in the four non-contour modes, with no guide
+      // dependency. It must expose all native memberships, not a fake owner.
+      if (mode < 4) {
+        io.AddMousePosEvent(center.x, center.y); otherFrame(); otherFrame();
+        const int referenceSlice = other.currentSlice();
+        io.AddMouseButtonEvent(1, true); otherFrame();
+        io.AddMouseButtonEvent(1, false); otherFrame(); otherFrame();
+        require(other.linkedSliceLabel() == 0 && other.linkedSliceMatches() > 0,
+                "Right-click failed to link discrete node memberships");
+        require(other.currentSlice() == referenceSlice, "Point query moved the reference CT slice");
+        topology::MedicalExplorationChecks::verifyMatches(other);
+        ImGuiWindow *matches = nullptr;
+        for (auto *candidate : ImGui::GetCurrentContext()->Windows)
+          if (candidate->Active && candidate->Flags & ImGuiWindowFlags_ChildWindow &&
+              std::string(candidate->Name).find("Linked elements") != std::string::npos) matches = candidate;
+        require(matches != nullptr, "Shared exploration popup did not list discrete matches");
+        // Select a listed match through the UI as well as checking every ID.
+        io.AddMousePosEvent(matches->Pos.x + 30, matches->Pos.y + 12); otherFrame();
+        io.AddMouseButtonEvent(0, true); otherFrame();
+        io.AddMouseButtonEvent(0, false); otherFrame();
+        require(other.selectedElement() >= 0 && other.currentSlice() == referenceSlice,
+                "Exploration list did not select a region while preserving the reference slice");
+        for (int escape = 0; escape < 2; ++escape) {
+          io.AddKeyEvent(ImGuiKey_Escape, true); otherFrame();
+          io.AddKeyEvent(ImGuiKey_Escape, false); otherFrame();
+        }
+      }
       require(glGetError() == GL_NO_ERROR, "Discrete/PL linked rendering caused an OpenGL error");
+      checkRegionUI(other, [&] { otherFrame(); });
+      checkStudyUI(other, [&] { otherFrame(); });
+      if (mode == 0) topology::MedicalExplorationChecks::mapperOverlap(other);
     }
     std::cout << "PASS CT rectangle linking across Mapper, merge, split, Reeb preview and PL\n";
+    std::cout << "PASS six-mode linked selection, discrete CT picking, native membership and unchanged field/graph\n";
+    std::cout << "PASS region-first unions, original-ID selection, descendants, subtraction, undo and stable CT across all modes\n";
+    const auto savedRows = topology::MedicalExplorationChecks::switchStudyCase(view);
+    const auto caseDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!view.ready() && std::chrono::steady_clock::now() < caseDeadline) {
+      frame(); require(view.error().empty(), view.error().c_str());
+    }
+    require(view.ready(), "New case did not load");
+    topology::MedicalExplorationChecks::verifyCaseSwitch(view, savedRows);
+    std::cout << "PASS study comparators, 3D reference, metrics/export and patient switch across six modes\n";
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

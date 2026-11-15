@@ -41,6 +41,16 @@ TrilinearRayResult trilinearRay(const TrilinearContourTree &tree,
     const TransferFunction &global, glm::dvec3 origin, glm::dvec3 direction,
     const TrilinearRaySettings &s, const TrilinearBuildOptions &options) {
   window(s.centerHu, s.widthHu);
+  if (s.selectedBranches && s.selectedBranches->size() != exploration.hierarchy.branches.size())
+    throw std::invalid_argument("Ray branch selection size mismatch");
+  const bool selection = s.selectedBranches
+      ? std::any_of(s.selectedBranches->begin(), s.selectedBranches->end(), [](auto x) { return x != 0; })
+      : s.selectedBranch >= 0;
+  const auto focused = [&](const TrilinearMaterialSample &material) {
+    return s.selectedBranches
+        ? material.branch >= 0 && s.selectedBranches->at(material.branch) != 0
+        : s.selectedBranch >= 0 && material.representative == s.selectedBranch;
+  };
   const double norm = glm::length(direction);
   if (!tree.nativeSource || !finite(origin) || !finite(direction) || !std::isfinite(norm) || norm <= 0 ||
       !std::isfinite(s.stepMm) || s.stepMm <= 0 || !std::isfinite(s.opacityScale) || s.opacityScale < 0 ||
@@ -79,19 +89,19 @@ TrilinearRayResult trilinearRay(const TrilinearContourTree &tree,
     const double ds = std::min(s.stepMm, result.distanceMm - start);
     const auto p = glm::clamp(origin + direction*(entry + (start + s.phase*ds)/mmPerIndex), glm::dvec3(0), high);
     auto material = trilinearMaterialSample(tree, exploration, transfer, global, p, s.centerHu, s.widthHu);
-    const bool focus = s.selectedBranch >= 0 && material.representative == s.selectedBranch;
+    const bool focus = focused(material);
     if (s.band && std::abs(material.hu.convert_to<long double>() - s.bandCenterHu) <= s.bandWidthHu)
       material.optical.a = std::max(material.optical.a, .25f);
-    if (s.selectedBranch >= 0 && !focus) material.optical.a *= float(s.contextOpacity);
+    if (selection && !focus) material.optical.a *= float(s.contextOpacity);
     return material;
   };
   double focusDistance = result.distanceMm + 1;
-  if (s.revealFocus && s.selectedBranch >= 0) {
+  if (s.revealFocus && selection) {
     double tau = 0;
     for (std::size_t i = 0; i < count; ++i) {
       const double ds = std::min(s.stepMm, result.distanceMm - i*s.stepMm);
       const auto material = sampleAt(i);
-      if (material.representative == s.selectedBranch && material.optical.a > 0) {
+      if (focused(material) && material.optical.a > 0) {
         focusDistance = i*s.stepMm + s.phase*ds;
         result.foregroundScale = std::min(1., -std::log(s.focusTransmittance)/std::max(tau, 1e-8));
         break;
@@ -105,7 +115,7 @@ TrilinearRayResult trilinearRay(const TrilinearContourTree &tree,
     const auto material = sampleAt(i);
     const double scale = start + s.phase*ds < focusDistance ? result.foregroundScale : 1;
     const double alpha = -std::expm1(-double(material.optical.a)*s.opacityScale*ds*scale);
-    if (material.representative == s.selectedBranch && s.selectedBranch >= 0 && alpha > 0 &&
+    if (focused(material) && alpha > 0 &&
         result.firstFocusTransmittance < 0) result.firstFocusTransmittance = result.transmittance;
     if (result.firstBranch < 0 && alpha > 0 && alpha >= s.pickAlpha)
       result.firstBranch = material.representative;

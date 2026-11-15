@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <set>
 #include <stdexcept>
 
 namespace topology {
@@ -148,13 +149,62 @@ Image readImage(const std::filesystem::path &path) {
 }
 } // namespace
 
-MedicalVolume loadMedicalVolume(const std::string &directory) {
+namespace {
+std::filesystem::path imagePath(const std::filesystem::path &stem) {
+  for (const auto *suffix : {".nii", ".nii.gz"}) {
+    const auto path = std::filesystem::path(stem.string() + suffix);
+    if (std::filesystem::is_regular_file(path)) return path;
+  }
+  return {};
+}
+struct CaseFiles { std::filesystem::path ct, labels; bool list; };
+CaseFiles caseFiles(const std::filesystem::path &root, int number) {
+  const auto id = std::to_string(number);
+  for (const auto &ctDirectory : {root / "volume", root}) {
+    const auto ct = imagePath(ctDirectory / ("volume-" + id));
+    if (ct.empty()) continue;
+    auto labels = imagePath((ctDirectory == root ? root : root / "segmentations") / ("segmentation-" + id));
+    if (!labels.empty()) return {ct, labels, true};
+    if (ctDirectory == root) {
+      labels = imagePath(root / ("labels-" + id));
+      if (!labels.empty()) return {ct, labels, false};
+    }
+  }
+  throw std::runtime_error("No complete CT / annotation pair for case " + id + " in " + root.string());
+}
+} // namespace
+std::vector<int> availableMedicalCases(const std::string &directory) {
   const auto root = std::filesystem::path(directory);
-  const auto listCt = root / "volume" / "volume-8.nii";
-  const auto listLabels = root / "segmentations" / "segmentation-8.nii";
-  const bool list = std::filesystem::exists(listCt) || std::filesystem::exists(listLabels);
-  auto ct = readImage(list ? listCt : root / "volume-8.nii.gz");
-  auto labels = readImage(list ? listLabels : root / "labels-8.nii.gz");
+  std::set<int> cases;
+  for (const auto &folder : {root / "volume", root}) {
+    if (!std::filesystem::is_directory(folder)) continue;
+    for (const auto &entry : std::filesystem::directory_iterator(folder)) {
+      auto name = entry.path().filename().string();
+      if (name.rfind("volume-", 0) != 0) continue;
+      const auto end = name.find(".nii", 7);
+      if (end == std::string::npos || (name.substr(end) != ".nii" && name.substr(end) != ".nii.gz")) continue;
+      const auto text = name.substr(7, end - 7);
+      if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) continue;
+      try {
+        const int id = std::stoi(text);
+        caseFiles(root, id);
+        cases.insert(id);
+      } catch (const std::exception &) { /* Ignore incomplete/unrepresentable cases. */ }
+    }
+  }
+  return {cases.begin(), cases.end()};
+}
+MedicalVolume loadMedicalVolume(const std::string &directory, int number) {
+  const auto root = std::filesystem::absolute(directory);
+  if (number < 0) {
+    const auto cases = availableMedicalCases(directory);
+    if (cases.empty()) throw std::runtime_error("No complete medical cases in " + directory);
+    number = std::find(cases.begin(), cases.end(), 8) != cases.end() ? 8 : cases.front();
+  }
+  const auto files = caseFiles(root, number);
+  const bool list = files.list;
+  auto ct = readImage(files.ct);
+  auto labels = readImage(files.labels);
   if (ct.dimensions != labels.dimensions)
     throw std::runtime_error("CT / label dimensions differ");
   for (int c = 0; c < 4; ++c)
@@ -162,6 +212,9 @@ MedicalVolume loadMedicalVolume(const std::string &directory) {
       if (std::abs(ct.affine[c][r] - labels.affine[c][r]) > 0.001f)
         throw std::runtime_error("CT / label affines differ");
   MedicalVolume volume;
+  volume.caseNumber = number;
+  volume.ctFile = files.ct.string();
+  volume.labelsFile = files.labels.string();
   volume.listSegmentation = list;
   volume.dimensions = ct.dimensions;
   volume.voxelToPatient = ct.affine;

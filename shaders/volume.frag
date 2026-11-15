@@ -25,6 +25,8 @@ uniform bool topologyEnabled;
 uniform sampler3D centerVertices, cornerVertices;
 uniform samplerBuffer branchRecords, branchTables;
 uniform int branchCount, selectedBranch, queryMode;
+uniform usamplerBuffer branchSelection;
+uniform bool branchSelectionActive;
 uniform bool trilinearMode;
 uniform bool nativeUniformMaterial;
 uniform vec3 queryPosition, pickUv, pickPixel;
@@ -35,6 +37,19 @@ uniform float contextOpacity, focusTransmittance, shadowDistanceMm,
 uniform sampler3D lightingFieldTexture;
 uniform bool smoothNormals, ambientOcclusion, linearCompositing;
 uniform float normalRadiusMm, aoDistanceMm, aoStrength;
+uniform bool hybridEnabled, hybridVolume;
+uniform vec3 hybridViewportOrigin;
+#ifdef HYBRID_PPLL
+layout(r32ui, binding = 0) uniform uimage2D headPointers;
+struct SurfaceNode { vec4 material; float depth; uint next; uint label; uint pad; };
+layout(std430, binding = 0) readonly buffer SurfaceNodes { SurfaceNode nodes[]; };
+layout(std430, binding = 1) buffer SurfaceCounters { uint fragments; uint overflow; uint longLists; };
+const int maxSurfaceLayers = 128;
+float surfaceDistances[maxSurfaceLayers];
+vec4 surfaceMaterials[maxSurfaceLayers];
+uint surfaceLabels[maxSurfaceLayers];
+#endif
+int surfaceCount = 0, surfaceCursor = 0;
 const vec3 background = vec3(0.055, 0.077, 0.105);
 const vec3 gold = vec3(1.0, 0.76, 0.30);
 const vec3 liverContextColor = vec3(0.10, 0.65, 0.68);
@@ -49,6 +64,69 @@ vec3 displayColor(vec3 c) {
   c = max(c, vec3(0));
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055,
              step(vec3(0.0031308), c));
+}
+
+// Both meshes and DVR use unpremultiplied materials and a premultiplied
+// front-to-back accumulator. Surface alpha is NOT a volume extinction.
+void blendMaterial(inout vec4 result, vec4 material) {
+  result.rgb += (1.0 - result.a) * material.rgb * material.a;
+  result.a += (1.0 - result.a) * material.a;
+}
+vec4 finishedComposite(vec4 result) {
+  vec3 c = result.rgb + (1.0 - result.a) *
+           (linearCompositing ? linearColor(background) : background);
+  return vec4(linearCompositing ? displayColor(c) : c, 1);
+}
+bool loadSurfaces(vec2 screenUv, vec3 rayOrigin, vec3 rayDirection) {
+#ifdef HYBRID_PPLL
+  if (hybridEnabled) {
+    // A globally exhausted pool invalidates this frame, not just its last objects.
+    if (overflow > 0u) return false;
+    uint index = imageLoad(headPointers, ivec2(gl_FragCoord.xy - hybridViewportOrigin.xy)).r;
+    while (index != 0xffffffffu && surfaceCount < maxSurfaceLayers) {
+      SurfaceNode node = nodes[index];
+      vec4 scene = inverseView * vec4(screenUv * 2.0 - 1.0, node.depth * 2.0 - 1.0, 1);
+      vec3 voxel = (sceneToVoxel * vec4(scene.xyz / scene.w, 1)).xyz;
+      float distance = dot(voxel - rayOrigin, rayDirection);
+      // Camera/near-plane clipping was already performed by rasterization.
+      int j = surfaceCount;
+      while (j > 0 && (surfaceDistances[j-1] > distance ||
+             (surfaceDistances[j-1] == distance && surfaceLabels[j-1] > node.label))) {
+        surfaceDistances[j] = surfaceDistances[j-1];
+        surfaceMaterials[j] = surfaceMaterials[j-1];
+        surfaceLabels[j] = surfaceLabels[j-1];
+        --j;
+      }
+      surfaceDistances[j] = distance;
+      surfaceMaterials[j] = vec4(linearCompositing ? linearColor(node.material.rgb) : node.material.rgb,
+                                 node.material.a);
+      surfaceLabels[j] = node.label;
+      ++surfaceCount;
+      index = node.next;
+    }
+    if (index != 0xffffffffu) { atomicAdd(longLists, 1u); return false; }
+  }
+#endif
+  return true;
+}
+float nextSurfaceDistance() {
+#ifdef HYBRID_PPLL
+  if (surfaceCursor < surfaceCount) return surfaceDistances[surfaceCursor];
+#endif
+  return 1e30;
+}
+void blendSurfacesThrough(inout vec4 result, float distance) {
+#ifdef HYBRID_PPLL
+  while (surfaceCursor < surfaceCount && surfaceDistances[surfaceCursor] <= distance) {
+    blendMaterial(result, surfaceMaterials[surfaceCursor]);
+    ++surfaceCursor;
+  }
+#endif
+}
+vec4 surfaceOnly() {
+  vec4 result = vec4(0);
+  blendSurfacesThrough(result, 1e30);
+  return finishedComposite(result);
 }
 
 // The contour forest and this interpolant share the same twelve tetrahedra.
@@ -265,7 +343,7 @@ vec2 nativeContourSample(vec3 p, out vec3 gradient) {
   // No owner is asserted (-3). Identical effective material across all branches
   // permits compositing without any ownership decision, only when no focus or
   // query needs an ID. Local/inherited overrides still use their common table.
-  if (nativeUniformMaterial && selectedBranch < 0 && queryMode == 0) return vec2(hu, -3);
+  if (nativeUniformMaterial && selectedBranch < 0 && !branchSelectionActive && queryMode == 0) return vec2(hu, -3);
   vec2 value = tensorBounds(v, q);
   if (q == round(q)) return vec2(hu, texelFetch(centerVertices, cell + ivec3(q), 0).r);
   bool constant = true;
@@ -377,11 +455,12 @@ float lightingScalar(vec3 p) {
   return field.r / max(field.g, 1e-6);
 }
 bool focus(int branch) {
-  return topologyEnabled && branch >= 0 && selectedBranch >= 0 &&
-         int(texelFetch(branchRecords, 2 * branch).w) == selectedBranch;
+  if (!topologyEnabled || branch < 0 || branch >= branchCount) return false;
+  if (branchSelectionActive) return texelFetch(branchSelection, branch).r != 0u;
+  return selectedBranch >= 0 && int(texelFetch(branchRecords, 2 * branch).w) == selectedBranch;
 }
 bool selectionActive() {
-  return hasSelection || (topologyEnabled && selectedBranch >= 0);
+  return hasSelection || (topologyEnabled && (selectedBranch >= 0 || branchSelectionActive));
 }
 bool selectedAt(vec3 p, int branch) {
   return focus(branch) || (hasSelection && texture(maskTexture, p).r * 255.0 > 1.5);
@@ -398,8 +477,8 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   branch = -1;
   if (any(lessThan(p, vec3(0))) || any(greaterThan(p, vec3(1))))
     return vec4(0);
-  vec2 sample = topologyEnabled ? contourSample(p * dimensions - 0.5, gradient) : vec2(0, -1);
-  branch = int(sample.y);
+  vec2 scalarSample = topologyEnabled ? contourSample(p * dimensions - 0.5, gradient) : vec2(0, -1);
+  branch = int(scalarSample.y);
   if (branch == -2) return vec4(1, 0, 1, 0);
   float weight = branch == -3 ? 1.0 : domainCoverage(p, branch);
   float mask = round(texture(maskTexture, p).r * 255.0);
@@ -411,19 +490,19 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   }
   if (weight <= 0.0 || (sublevelOnly && (mask < 0.5 || texture(scalarTexture, p).r > threshold)))
     return vec4(0);
-  vec4 m = optical(topologyEnabled ? sample.x : texture(densityTexture, p).r, branch == -3 ? 0 : branch);
+  vec4 m = optical(topologyEnabled ? scalarSample.x : texture(densityTexture, p).r, branch == -3 ? 0 : branch);
   if (anatomicalContextAvailable) {
     m.rgb = tumorColor;
     m.a = max(m.a, 0.12);
   }
-  if (topologyEnabled && selectedBranch >= 0) {
+  if (topologyEnabled && (selectedBranch >= 0 || branchSelectionActive)) {
     if (focus(branch)) m.rgb = mix(m.rgb, gold, 0.7);
   }
   if (hasSelection) {
     if (mask > 1.5) { m.rgb = gold; m.a = max(m.a, 0.25); }
   }
   if (showBand && mask > 0.5 &&
-      abs((topologyEnabled ? sample.x : texture(scalarTexture, p).r) - threshold) <= bandWidth) {
+      abs((topologyEnabled ? scalarSample.x : texture(scalarTexture, p).r) - threshold) <= bandWidth) {
     m.rgb = gold; m.a = max(m.a, 0.25);
   }
   // Apply last: a scalar-band overlay must not resurrect isolated context.
@@ -534,8 +613,8 @@ void main() {
   // Query misses must never return display background interpreted as an ID.
   vec4 empty = queryMode == 3 ? vec4(-1, 0, 1, 0) : queryMode == 1 ? vec4(0) : vec4(background, 1);
   if (queryMode == 2) {
-    vec2 sample = contourSample(queryPosition);
-    color = vec4(sample.y + 1.0, sample.x, 0, 1);
+    vec2 scalarSample = contourSample(queryPosition);
+    color = vec4(scalarSample.y + 1.0, scalarSample.x, 0, 1);
     return;
   }
   if (queryMode == 4) {
@@ -557,8 +636,8 @@ void main() {
     }
     vec3 t = vec3(p, (float(slice) + 0.5) / dimensions.z);
     if (topologyEnabled && queryMode == 1) {
-      vec2 sample = contourSample(t * dimensions - 0.5);
-      int branch = int(sample.y);
+      vec2 scalarSample = contourSample(t * dimensions - 0.5);
+      int branch = int(scalarSample.y);
       color = vec4(branch == -2 ? -1.0 : branch < 0 ? 0.0 : texelFetch(branchRecords, 2 * branch).w + 1.0, 0, 0, 1);
       return;
     }
@@ -580,9 +659,9 @@ void main() {
               anatomicalContextAvailable ? 0.85 : sublevelOnly ? 0.7 : 0.22);
     if (mask > 1.5 && included)
       c = mix(c, gold, 0.7);
-    if (topologyEnabled && selectedBranch >= 0) {
-      vec2 sample = contourSample(t * dimensions - 0.5);
-      if (sample.y >= 0.0 && int(texelFetch(branchRecords, 2 * int(sample.y)).w) == selectedBranch)
+    if (topologyEnabled && (selectedBranch >= 0 || branchSelectionActive)) {
+      vec2 scalarSample = contourSample(t * dimensions - 0.5);
+      if (focus(int(scalarSample.y)))
         c = mix(c, gold, 0.7);
     }
     if (showBand && mask > 0.5 &&
@@ -592,15 +671,19 @@ void main() {
     color = vec4(mix(c, guide.rgb, guide.a), 1);
     return;
   }
-  if (opacity <= 0.0) {
-    color = empty;
-    return;
-  }
   vec4 nearPoint = inverseView * vec4(screenUv * 2.0 - 1.0, -1, 1);
   vec4 farPoint = inverseView * vec4(screenUv * 2.0 - 1.0, 1, 1);
   vec3 a = (sceneToVoxel * vec4(nearPoint.xyz / nearPoint.w, 1)).xyz;
   vec3 b = (sceneToVoxel * vec4(farPoint.xyz / farPoint.w, 1)).xyz;
   vec3 direction = normalize(b - a);
+  if (!loadSurfaces(screenUv, a, direction)) {
+    color = vec4(1, 0, 1, 1);
+    return;
+  }
+  if (opacity <= 0.0 || (hybridEnabled && !hybridVolume)) {
+    color = hybridEnabled ? surfaceOnly() : empty;
+    return;
+  }
   // Native trilinear rays stop at native sample bounds, not the padded PL box.
   vec3 boxLow = trilinearMode && topologyEnabled ? vec3(0) : vec3(-0.5);
   vec3 boxHigh = trilinearMode && topologyEnabled ? dimensions - 1.0 : dimensions - 0.5;
@@ -609,7 +692,7 @@ void main() {
   for (int axis = 0; axis < 3; ++axis) {
     if (abs(direction[axis]) < 1e-7) {
       if (a[axis] < boxLow[axis] || a[axis] > boxHigh[axis]) {
-        color = empty;
+        color = hybridEnabled ? surfaceOnly() : empty;
         return;
       }
     } else {
@@ -620,7 +703,7 @@ void main() {
     }
   }
   if (exit <= entry) {
-    color = empty;
+    color = hybridEnabled ? surfaceOnly() : empty;
     return;
   }
   float mmPerVoxel = length(mat3(voxelToPatient) * direction);
@@ -660,11 +743,30 @@ void main() {
   }
   float firstFocusTransmission = -1.0;
   vec4 result = vec4(0);
+  blendSurfacesThrough(result, entry);
+#ifdef HYBRID_PPLL
+  int stepIndex = 0;
+  float segmentStart = entry;
+  // Each iteration advances either a DVR boundary or a surface event, so
+  // 4096 volume intervals plus 128 mesh crossings bound the complete traversal.
+  for (int event = 0; event < 4224; ++event) {
+    if (segmentStart >= exit || result.a > 0.995) break;
+    float segmentEnd = min(entry + float(stepIndex + 1) * stepSize, exit);
+    float partEnd = min(segmentEnd, max(segmentStart, nextSurfaceDistance()));
+    float segmentLength = partEnd - segmentStart;
+    if (segmentLength <= 0.0) {
+      blendSurfacesThrough(result, partEnd);
+      if (partEnd >= segmentEnd) ++stepIndex;
+      segmentStart = partEnd;
+      continue;
+    }
+#else
   for (int i = 0; i < 4096; ++i) {
     float segmentStart = entry + float(i) * stepSize;
     if (segmentStart >= exit || (queryMode != 3 && result.a > 0.995))
       break;
     float segmentLength = min(stepSize, exit - segmentStart);
+#endif
     float distance = segmentStart + phase * segmentLength;
     vec3 t = (a + direction * distance + 0.5) / dimensions;
     vec3 plGradient; int branch;
@@ -679,10 +781,16 @@ void main() {
     if (linearCompositing) c = linearColor(c);
     // An independent display material, never used by picking or classification.
     float extinction = max(classified.a, guide.a * 0.08);
-    if (extinction <= 0.0)
+    if (extinction <= 0.0) {
+#ifdef HYBRID_PPLL
+      blendSurfacesThrough(result, partEnd);
+      if (partEnd >= segmentEnd) ++stepIndex;
+      segmentStart = partEnd;
+#endif
       continue;
+    }
     if (distance < focusDistance) extinction *= foregroundScale;
-    if (selectedAt(t, branch) && firstFocusTransmission < 0.0)
+    if (extinction > 0.0 && selectedAt(t, branch) && firstFocusTransmission < 0.0)
       firstFocusTransmission = 1.0 - result.a;
     if (shading)
       c = illuminate(c, t, viewDirection, plGradient);
@@ -693,12 +801,14 @@ void main() {
       color = vec4(branch < 0 ? 0.0 : texelFetch(branchRecords, 2 * branch).w + 1.0, 0, 0, 1);
       return;
     }
-    result.rgb += (1.0 - result.a) * c * alpha;
-    result.a += (1.0 - result.a) * alpha;
+    blendMaterial(result, vec4(c, alpha));
+#ifdef HYBRID_PPLL
+    blendSurfacesThrough(result, partEnd);
+    if (partEnd >= segmentEnd) ++stepIndex;
+    segmentStart = partEnd;
+#endif
   }
-  vec3 composite = result.rgb + (1.0 - result.a) *
-                   (linearCompositing ? linearColor(background) : background);
-  if (linearCompositing) composite = displayColor(composite);
+  blendSurfacesThrough(result, 1e30);
   color = queryMode == 3 ? vec4(firstFocusTransmission, result.a, foregroundScale, firstFocusTransmission >= 0.0 ? 1.0 : 0.0) :
-          queryMode == 1 ? vec4(0) : vec4(composite, 1);
+          queryMode == 1 ? vec4(0) : finishedComposite(result);
 }

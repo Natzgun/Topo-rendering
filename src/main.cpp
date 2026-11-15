@@ -26,6 +26,13 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("Expected --hu-threshold 19..90");
       } else if (argument == "--ct-dir")
         options.ctDirectory = value();
+      else if (argument == "--ct-case") {
+        const auto text = value();
+        std::size_t consumed = 0;
+        options.ctCase = std::stoi(text, &consumed);
+        if (options.ctCase < 0 || consumed != text.size())
+          throw std::invalid_argument("--ct-case must be a nonnegative integer");
+      }
       else if (argument == "--full-ct")
         options.fullCT = true;
       else if (argument == "--roi-selected-label")
@@ -109,7 +116,8 @@ int main(int argc, char **argv) {
                "lesson\n"
                "  --field hu|height --medical-mode "
                 "mapper|merge|split|reeb-preview|contour|trilinear\n"
-               "  --select-node N           Select a visible CT graph node\n"
+                "  --select-node N           Select a visible CT graph node\n"
+                "  --ct-case N               Load a specific case (auto prefers 8, then first available)\n"
                "  --roi-margin-mm 0..100    Organ box margin for every medical mode (default 20 mm)\n"
                "  --full-ct                 Analyze full CT instead of organ box in any medical mode\n"
                "  --roi-selected-label      Box only the selected label (no LiST liver/tumor union)\n"

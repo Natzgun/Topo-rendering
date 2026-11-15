@@ -1,4 +1,4 @@
-"""Exercise rectangular medical domains and persistent trilinear construction."""
+"""Exercise rectangular medical domains and persistent medical topology caches."""
 import gzip
 import pathlib
 import struct
@@ -129,6 +129,14 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
             )
             if result.returncode or f"{voxels} voxels," not in result.stdout:
                 raise AssertionError(f"Rectangular {mode} failed for {extra}: {result.stdout}\n{result.stderr}")
+            if "Analysis cache: built and saved" not in result.stdout:
+                raise AssertionError(f"Cold {mode} did not save analysis: {result.stdout}\n{result.stderr}")
+            warm = subprocess.run(
+                [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", mode,
+                 "--frames", "2", *extra], capture_output=True, text=True, timeout=60,
+            )
+            if warm.returncode or "Analysis cache: hit" not in warm.stdout or f"{voxels} voxels," not in warm.stdout:
+                raise AssertionError(f"Warm {mode} did not reuse analysis: {warm.stdout}\n{warm.stderr}")
     (root / "volume").mkdir()
     (root / "segmentations").mkdir()
     write_volume(root / "volume" / "volume-8.nii", False, False)
@@ -158,6 +166,21 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
             raise AssertionError(f"Local tumor {mode} failed: {result.stdout}\n{result.stderr}")
     # UI interaction now builds a tree for linked CT selection. Run it after the
     # independent preview/cold-cache checks so it cannot prepopulate their cache.
+    write_volume(root / "volume" / "volume-9.nii", False, False)
+    write_volume(root / "segmentations" / "segmentation-9.nii", True, False)
+    explicit = subprocess.run(
+        [sys.argv[1], "--ct", "--ct-dir", directory, "--ct-case", "9",
+         "--medical-mode", "mapper", "--frames", "2"],
+        capture_output=True, text=True, timeout=60,
+    )
+    if explicit.returncode or "45 voxels," not in explicit.stdout:
+        raise AssertionError(f"Explicit case CLI failed: {explicit.stdout}\n{explicit.stderr}")
+    invalid_case = subprocess.run(
+        [sys.argv[1], "--ct", "--ct-dir", directory, "--ct-case", "9oops"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if invalid_case.returncode == 0:
+        raise AssertionError("Malformed case number silently selected a patient")
     if len(sys.argv) > 2:
         ui = subprocess.run([sys.argv[2], directory], capture_output=True, text=True, timeout=60)
         if ui.returncode:
@@ -166,3 +189,4 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     print("PASS organ-box selection, full CT override and LiST liver/tumor union")
     print("PASS rectangular HU/height/full-CT domains across all medical modes")
     print("PASS persistent tree cache reused across independent viewer processes")
+    print("PASS persistent Mapper/merge/split/band/PL caches for HU, height and full CT")

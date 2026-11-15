@@ -41,6 +41,8 @@ glm::vec2 enclosure(const TrilinearCriticalValue &value, float low, float high) 
 } // namespace
 void VolumeRenderer::topology(const TrilinearContourTree &tree,
     const TrilinearExploration &exploration, const BranchTransfer &transfer) {
+  branchSelectionActive_ = false;
+  branchSelection_.clear();
   if (!tree.nativeSource || tree.complex.dimensions != dimensions_ || tree.nodes.empty() ||
       tree.vertexRegions.size() != tree.nativeSource->density.size())
     throw std::invalid_argument("Native trilinear tree does not match uploaded volume");
@@ -126,6 +128,7 @@ TrilinearRayResult VolumeRenderer::cpuTrilinearRay(glm::vec2 uv, Viewport viewpo
   ray.centerHu = center; ray.widthHu = width; ray.opacityScale = opacity;
   ray.stepMm = minimumSpacing_*std::clamp(settings.stepVoxels, .1f, 1.f);
   ray.selectedBranch = selectedBranch_;
+  ray.selectedBranches = branchSelectionActive_ ? &branchSelection_ : nullptr;
   ray.contextOpacity = std::clamp(settings.contextOpacity, 0.f, 1.f);
   ray.revealFocus = settings.revealFocus;
   ray.focusTransmittance = std::clamp(settings.focusTransmittance, .05f, .95f);

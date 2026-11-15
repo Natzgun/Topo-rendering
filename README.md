@@ -108,6 +108,20 @@ patient coordinates, but changes the analysis domain and potentially its tree.
 Margins are clipped to the CT boundary and are not clinical safety margins.
 The full CT remains in RAM for organ switching; only the chosen box is analyzed
 and uploaded. Interactive box drawing over a full-CT preview is not implemented.
+
+All medical algorithms reuse [persistent topology caches](docs/medical-topology-cache.md).
+Inspect cache status or force a rebuild under **Domain / ROI... → Cache**.
+Start from a CT seed or box with [Regions together](docs/medical-region-selection.md)
+(Spanish), or keep **One element** for individual nodes/branches. Joint selections
+support add/remove, contour descendants, undo and focus/context without smoothing.
+For the remaining thesis experiment tasks, see the
+[pilot checklist](docs/thesis-pilot-tasks.md) (Spanish).
+
+**ANALYSIS → Analyze...** provides HU/connected-HU comparators, a full 3D
+annotation reference, coverage/purity/Dice and CSV/JSON session exports.
+Use **Case...** or `--ct-case N` to select another patient.
+Follow the [analysis workflow](docs/medical-study-workflow.md) (Spanish) to run
+the pilot; measurements do not imply anatomical or clinical validation.
 See [local CT exploration](docs/medical-local-exploration.md) for local tumor
 domains, preview-only runs and optional continuous branch measures.
 
@@ -150,7 +164,7 @@ mask-induced domain holes. See [architecture](docs/architecture.md) for details.
 **Display min. voxels** hides nodes and incident edges without changing the
 computed graph or statistics. Hidden nodes and sparse Mapper overlap can make
 the drawing disconnected. Graph cycles are not anatomical-handle estimates.
-The filter defaults to zero (full graph). See the [algorithm audit](docs/topology-algorithm-audit.md)
+The filter defaults to 32 voxels for drawing performance; set it to zero to show the full graph. See the [algorithm audit](docs/topology-algorithm-audit.md)
 for independent checks on LiST, Mapper sensitivity and the missing exact Reeb extractor.
 
 ## Controls

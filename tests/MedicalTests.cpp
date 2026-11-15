@@ -218,6 +218,9 @@ void niftiTests() {
   writeFixture(dir / "volume-0.nii.gz", false);
   writeFixture(dir / "labels-0.nii.gz", true);
   const auto source = loadMedicalVolume(dir.string());
+  require(source.caseNumber == 8 && availableMedicalCases(dir.string()) == std::vector<int>({0, 8}) &&
+      loadMedicalVolume(dir.string(), 0).caseNumber == 0,
+          "Automatic case discovery failed");
   require(source.organs == std::vector<int>{1},
           "Decoded label classes incorrect");
   require(source.density[13] == 13 && source.labels[13] == 1 &&
@@ -266,6 +269,15 @@ void niftiTests() {
   uncompressFixture(dir / "volume-0.nii.gz", list / "volume/volume-8.nii");
   uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-8.nii");
   const auto tumor = loadMedicalVolume(list.string());
+  uncompressFixture(dir / "volume-0.nii.gz", list / "volume/volume-9.nii");
+  uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-9.nii");
+  const auto caseNine = loadMedicalVolume(list.string(), 9);
+  require(caseNine.caseNumber == 9 && caseNine.ctFile.find("volume-9.nii") != std::string::npos &&
+      availableMedicalCases(list.string()) == std::vector<int>({8, 9}) &&
+      loadMedicalVolume(list.string()).caseNumber == 8, "Explicit/automatic multi-case selection failed");
+  bool missingCase = false;
+  try { loadMedicalVolume(list.string(), 10); } catch (const std::exception &) { missingCase = true; }
+  require(missingCase, "Missing explicit case silently fell back to another patient");
   require(tumor.listSegmentation && tumor.organs == std::vector<int>{2} &&
               tumor.labels[13] == 2 && tumor.density[13] == 13 &&
               std::string(organName(tumor, 2)) == "Tumor" &&

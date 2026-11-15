@@ -19,6 +19,9 @@ struct TrilinearRaySettings {
   double pickAlpha = .01;
   double phase = .5, contextOpacity = 1, focusTransmittance = .65;
   int selectedBranch = -1;
+  // Optional original-ID mask overrides selectedBranch; borrowed for this ray.
+  // An all-zero mask disables focus, matching an empty interactive selection.
+  const std::vector<uint8_t> *selectedBranches = nullptr;
   bool revealFocus = false, band = false;
   double bandCenterHu = 0, bandWidthHu = 0;
   std::size_t maxSamples = 100000;

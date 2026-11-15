@@ -20,6 +20,7 @@ struct RunOptions {
   float huThreshold = 40;
   std::string ctDirectory = TOPOLOGY_CT_DIR;
   int organ = 1, field = 0, medicalMode = 0, selectedNode = -1;
+  int ctCase = -1;
   bool fullCT = false;
   float roiMarginMm = 20.f;
   bool includeRelatedLabels = true;

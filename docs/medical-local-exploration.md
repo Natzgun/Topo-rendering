@@ -1,5 +1,13 @@
 # Local CT exploration
 
+For joint selection from a CT seed or 3D box, see
+[Regions together](medical-region-selection.md) (Spanish). The individual-node/
+branch workflow is still available as **One element**; no smoothing is applied.
+
+For the shared CT-to-graph workflow in **all six medical algorithms**, see
+[Explore tumor-related regions](medical-algorithm-exploration.md). The details
+below describe the additional native-trilinear construction and branch controls.
+
 Interactive trilinear mode starts with **CT preview only**: the native volume and
 slices appear after loading/cropping, without constructing a contour tree. Adjust
 the domain, press **Preview domain**, inspect the CT, then press **Compute tree**.

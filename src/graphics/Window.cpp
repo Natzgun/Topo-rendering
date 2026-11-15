@@ -11,13 +11,20 @@ Window::Window(bool hidden) {
   if (!glfwInit())
     throw std::runtime_error(
         "Cannot initialize GLFW; check DISPLAY and graphics drivers");
-  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
   glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
   glfwWindowHint(GLFW_SAMPLES, 4);
   glfwWindowHint(GLFW_VISIBLE, hidden ? GLFW_FALSE : GLFW_TRUE);
   handle_ = glfwCreateWindow(1440, 960, "Topology Lab | Reeb graphs & Mapper",
-                             nullptr, nullptr);
+                              nullptr, nullptr);
+  if (!handle_) {
+    // Legacy DVR/topology remain available on drivers without PPLL support.
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    handle_ = glfwCreateWindow(1440, 960, "Topology Lab | Reeb graphs & Mapper",
+                              nullptr, nullptr);
+  }
   if (!handle_) {
     glfwTerminate();
     throw std::runtime_error("Cannot create an OpenGL 3.3 window");

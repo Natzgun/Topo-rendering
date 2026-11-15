@@ -15,6 +15,8 @@ struct MedicalVolume {
   std::vector<uint8_t> labels;
   std::vector<int> organs;
   bool listSegmentation = false;
+  int caseNumber = -1;
+  std::string ctFile, labelsFile;
 };
 
 // Cropped in index space without resampling. sourceIds retain original CT
@@ -49,7 +51,9 @@ struct OrganVolume {
   }
 };
 
-MedicalVolume loadMedicalVolume(const std::string &directory);
+// Auto (-1) prefers case 8 when present, otherwise the first complete case.
+std::vector<int> availableMedicalCases(const std::string &directory);
+MedicalVolume loadMedicalVolume(const std::string &directory, int caseNumber = -1);
 // Index-aligned box: low inclusive, high exclusive. All samples are retained,
 // including background and other labels; no masking or resampling is applied.
 struct VolumeBox { glm::ivec3 low{}, high{}; };

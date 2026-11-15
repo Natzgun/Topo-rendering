@@ -37,7 +37,7 @@ Application::Application(RunOptions options)
         options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm,
         options_.includeRelatedLabels,
         options_.ctAnalyze || options_.ctContinuousMeasures || (options_.frames > 0 && !options_.ctPreview),
-        options_.ctContinuousMeasures);
+        options_.ctContinuousMeasures, options_.ctCase);
   rebuildSurface();
 }
 
@@ -79,7 +79,7 @@ void Application::drawHeader(float width) {
           options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm,
           options_.includeRelatedLabels,
           options_.ctAnalyze || options_.ctContinuousMeasures || (options_.frames > 0 && !options_.ctPreview),
-          options_.ctContinuousMeasures);
+          options_.ctContinuousMeasures, options_.ctCase);
   }
   ImGui::SameLine(width - 330);
   ImGui::Text("Scalar field:  f(x, y, z) = y");
@@ -445,7 +445,7 @@ int Application::run() {
               options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm,
               options_.includeRelatedLabels,
               options_.ctAnalyze || options_.ctContinuousMeasures || (options_.frames > 0 && !options_.ctPreview),
-              options_.ctContinuousMeasures);
+              options_.ctContinuousMeasures, options_.ctCase);
       }
       if (ImGui::IsKeyPressed(ImGuiKey_Escape))
         glfwSetWindowShouldClose(window_.handle(), true);

@@ -16,7 +16,11 @@ void MedicalView::trilinearBranchEditor() {
   ImGui::SetNextWindowSize({530, 650}, ImGuiCond_FirstUseEver);
   if (!ImGui::Begin("Trilinear branches / analysis box", &showBranches_)) { ImGui::End(); return; }
   bool transferChanged = false;
+  ImGui::BeginDisabled(regionSelectionActive_ && !selectedRegionIds_.empty());
   ImGui::Checkbox("Native branch rendering", &topologyRendering_);
+  ImGui::EndDisabled();
+  if (regionSelectionActive_ && !selectedRegionIds_.empty())
+    ImGui::TextDisabled("Joint branch selection requires topological rendering.");
   ImGui::TextWrapped("Display grouping preserves native HU and saved TF edits. "
       "Small branches remain available; support estimates are not continuous volume.");
   if (!continuous_) {

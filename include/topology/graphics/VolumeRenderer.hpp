@@ -6,7 +6,9 @@
 #include "topology/graphics/BranchTransfer.hpp"
 #include "topology/graphics/VolumeRenderSettings.hpp"
 #include "topology/medical/TrilinearRay.hpp"
+#include "topology/graphics/HybridSurfaceRenderer.hpp"
 #include <functional>
+#include <memory>
 
 namespace topology {
 class VolumeRenderer {
@@ -18,6 +20,12 @@ public:
   void upload(const OrganVolume &volume);
   void segmentationLabels(const std::vector<uint8_t> &labels);
   void segmentationGuide(const SegmentationGuide &guide) { guide_ = guide; }
+  void hybridSettings(const HybridSettings &settings) { hybridSettings_ = settings; }
+  bool hybridSupported() const { return HybridSurfaceRenderer::supported(); }
+  HybridStats hybridStats() const { return hybrid_ ? hybrid_->stats() : HybridStats{}; }
+  std::size_t hybridTriangles() const { return hybrid_ ? hybrid_->triangles() : 0; }
+  // Custom triangle surfaces must use this uploaded CT's cropped voxel frame.
+  void hybridSurfaces(const std::vector<LabelSurfaceVertex> &vertices);
   void transferFunction(const TransferFunction &transfer);
   void anatomicalContext(bool enabled, float extinction) {
     contextEnabled_ = enabled;
@@ -29,7 +37,12 @@ public:
   void branchTransfer(const ContourSegmentation &segmentation,
                       const ContourBranches &branches,
                       const BranchTransfer &transfer);
-  void selectBranch(int branch) { selectedBranch_ = branch; }
+  void selectBranch(int branch) {
+    selectedBranch_ = branch;
+    branchSelectionActive_ = false;
+  }
+  // Original branch IDs, independent of TF inheritance/display representatives.
+  void selectBranches(const std::vector<uint8_t> &mask);
   // Borrowed objects must outlive the renderer's trilinear mode.
   void topology(const TrilinearContourTree &tree, const TrilinearExploration &exploration,
                 const BranchTransfer &transfer);
@@ -58,10 +71,15 @@ public:
             const VolumeRenderSettings &settings = {});
 
 private:
-  void configureRendering(const VolumeRenderSettings &settings);
-  void bindTextures();
+  void configureRendering(const Shader &program, const VolumeRenderSettings &settings);
+  void bindTextures(const Shader &program);
   void prepareRayQuery(glm::vec2 uv, Viewport viewport, int mode);
   Shader shader_;
+  std::unique_ptr<Shader> hybridShader_;
+  std::unique_ptr<HybridSurfaceRenderer> hybrid_;
+  HybridSettings hybridSettings_;
+  std::vector<uint8_t> surfaceLabels_;
+  bool surfacesUploaded_ = false;
   GLuint textures_[3]{}, transferTexture_ = 0, coverageTexture_ = 0, vao_ = 0;
   GLuint lightingFieldTexture_ = 0;
   GLuint anatomicalContextTexture_ = 0;
@@ -81,6 +99,9 @@ private:
   const BranchTransfer *trilinearTransfer_ = nullptr;
   TransferFunction globalTransfer_;
   bool nativeUniformMaterial_ = false;
+  GLuint branchSelectionTexture_ = 0, branchSelectionBuffer_ = 0;
+  bool branchSelectionActive_ = false;
+  std::vector<uint8_t> branchSelection_;
   void uploadBranchTransfer(const ContourBranches &branches, const BranchTransfer &transfer,
                            const std::function<glm::vec3(unsigned)> &heightBounds);
   int cpuTrilinearPick(glm::vec2 uv, Viewport viewport, const Camera &camera,

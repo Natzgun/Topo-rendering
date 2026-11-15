@@ -68,6 +68,26 @@ int main() {
     const auto isolated = trilinearRay(tree, exploration, transfer, global, {-1, 1, 1}, {1, 0, 0}, focusSettings);
     require(isolated.firstBranch == branch && std::abs(isolated.transmittance - std::exp(-.5)) < 1e-12,
              "CPU query fallback ignored selected-branch context extinction");
+    std::vector<uint8_t> branchMask(exploration.hierarchy.branches.size(), 0);
+    branchMask[branch] = 1;
+    auto unionSettings = focusSettings;
+    unionSettings.selectedBranch = -1;
+    unionSettings.selectedBranches = &branchMask;
+    const auto unionRay = trilinearRay(tree, exploration, transfer, global, {-1, 1, 1}, {1, 0, 0}, unionSettings);
+    require(glm::length(unionRay.premultiplied - isolated.premultiplied) < 1e-12,
+            "Original-ID union disagrees with isolated ungrouped branch");
+    std::fill(branchMask.begin(), branchMask.end(), 1);
+    const auto allRay = trilinearRay(tree, exploration, transfer, global, {-1, 1, 1}, {1, 0, 0}, unionSettings);
+    require(std::abs(allRay.transmittance - ray.transmittance) < 1e-12,
+            "Selecting all original branches lost part of the field");
+    std::fill(branchMask.begin(), branchMask.end(), 0);
+    require(std::abs(trilinearRay(tree, exploration, transfer, global, {-1, 1, 1}, {1, 0, 0},
+        unionSettings).transmittance - ray.transmittance) < 1e-12, "Empty union did not disable focus");
+    std::fill(branchMask.begin(), branchMask.end(), 0); branchMask[branch] = 1;
+    transfer.representative = exploration.hierarchy.representatives(1000);
+    require(glm::length(trilinearRay(tree, exploration, transfer, global, {-1, 1, 1}, {1, 0, 0},
+        unionSettings).premultiplied - unionRay.premultiplied) < 1e-12, "Grouping changed original-ID union");
+    transfer = BranchTransfer(exploration.hierarchy);
     focusSettings.band = true;
     focusSettings.bandCenterHu = 50;
     focusSettings.bandWidthHu = 100;

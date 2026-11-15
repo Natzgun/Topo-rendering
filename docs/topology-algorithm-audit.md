@@ -94,7 +94,8 @@ the band graph and call it exact.
    robust feature significance. Merge/split currently have no dedicated
    persistence-based simplification; node deletion is not such a method.
 
-The viewer now starts with **Display min. voxels = 0**, reports full versus
+The viewer starts with **Display min. voxels = 32** for drawing performance (set
+it to 0 to show the full graph), reports full versus
 visible graph sizes separately, and warns when node deletion filters the
 drawing. Rendering tests and actual LiST merge/split/Mapper/preview launches
 pass; none of these establish an exact tumor Reeb graph or diagnostic validity.

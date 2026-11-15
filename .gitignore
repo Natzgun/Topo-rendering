@@ -6,4 +6,5 @@ imgui.ini
 .codegraph/
 compile_commands.json
 ct-org/
+dataset/
 out/

@@ -27,9 +27,14 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(1, &segmentationTexture_);
   glGenTextures(4, topologyTextures_);
   glGenBuffers(2, topologyBuffers_);
+  glGenTextures(1, &branchSelectionTexture_);
+  glGenBuffers(1, &branchSelectionBuffer_);
+  selectBranches({});
   transferFunction(TransferFunction{});
 }
 VolumeRenderer::~VolumeRenderer() {
+  glDeleteTextures(1, &branchSelectionTexture_);
+  glDeleteBuffers(1, &branchSelectionBuffer_);
   glDeleteTextures(3, textures_);
   glDeleteTextures(1, &transferTexture_);
   glDeleteTextures(1, &coverageTexture_);
@@ -53,6 +58,8 @@ void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
   glActiveTexture(GL_TEXTURE0);
 }
 void VolumeRenderer::upload(const OrganVolume &volume) {
+  surfaceLabels_.clear();
+  surfacesUploaded_ = false;
   hasSegmentation_ = false;
   trilinearTree_ = nullptr;
   trilinearExploration_ = nullptr;
@@ -61,6 +68,8 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
   topologyEnabled_ = false;
   branchCount_ = 0;
   selectedBranch_ = -1;
+  branchSelectionActive_ = false;
+  branchSelection_.clear();
   dimensions_ = volume.dimensions;
   hasAnatomicalContext_ = !volume.contextMask.empty();
   if (hasAnatomicalContext_ && volume.contextMask.size() != volume.mask.size())
@@ -170,10 +179,33 @@ void VolumeRenderer::select(const OrganVolume &v,
   glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, dimensions_.x, dimensions_.y,
                   dimensions_.z, GL_RED, GL_UNSIGNED_BYTE, mask.data());
 }
+void VolumeRenderer::selectBranches(const std::vector<uint8_t> &mask) {
+  if (!mask.empty() && mask.size() != std::size_t(branchCount_))
+    throw std::invalid_argument("Branch selection does not match uploaded topology");
+  GLint limit = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &limit);
+  if (mask.size() > std::size_t(limit))
+    throw std::length_error("Branch selection exceeds GPU texture-buffer capacity");
+  const uint8_t zero = 0;
+  glBindBuffer(GL_TEXTURE_BUFFER, branchSelectionBuffer_);
+  glBufferData(GL_TEXTURE_BUFFER, std::max(std::size_t(1), mask.size()),
+               mask.empty() ? &zero : mask.data(), GL_DYNAMIC_DRAW);
+  glActiveTexture(GL_TEXTURE10);
+  glBindTexture(GL_TEXTURE_BUFFER, branchSelectionTexture_);
+  glTexBuffer(GL_TEXTURE_BUFFER, GL_R8UI, branchSelectionBuffer_);
+  glActiveTexture(GL_TEXTURE0);
+  if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Cannot upload branch selection");
+  branchSelection_ = mask;
+  branchSelectionActive_ = std::any_of(mask.begin(), mask.end(), [](auto x) { return x != 0; });
+  selectedBranch_ = -1;
+  selected_ = false; // This original-ID selection replaces a native voxel mask.
+}
 void VolumeRenderer::segmentationLabels(const std::vector<uint8_t> &labels) {
   const auto count = std::size_t(dimensions_.x) * dimensions_.y * dimensions_.z;
   if (!labels.empty() && labels.size() != count)
     throw std::invalid_argument("Segmentation guide dimensions differ from CT");
+  surfaceLabels_ = labels;
+  surfacesUploaded_ = false;
   hasSegmentation_ = false;
   if (labels.empty()) return;
   glActiveTexture(GL_TEXTURE13);
@@ -191,108 +223,139 @@ void VolumeRenderer::segmentationLabels(const std::vector<uint8_t> &labels) {
   hasSegmentation_ = true;
 }
 
+void VolumeRenderer::hybridSurfaces(const std::vector<LabelSurfaceVertex> &vertices) {
+  if (!hybridSupported()) throw std::runtime_error("Hybrid PPLL requires OpenGL 4.3");
+  if (!hybrid_) hybrid_ = std::make_unique<HybridSurfaceRenderer>();
+  hybrid_->upload(vertices);
+  surfacesUploaded_ = true;
+}
+
 void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
                           float width, float opacity, float threshold,
                           float bandWidth, bool band, int slice, bool sublevel,
                           const VolumeRenderSettings &settings) {
+  const bool hybridActive = hybridSettings_.enabled && queryMode_ == 0 && slice < 0 && hybridSupported();
+  const bool multisample = glIsEnabled(GL_MULTISAMPLE);
+  if (hybridActive) {
+    if (!hybridShader_)
+      hybridShader_ = std::make_unique<Shader>(std::string(TOPOLOGY_SHADER_DIR) + "/volume.vert",
+          std::string(TOPOLOGY_SHADER_DIR) + "/volume.frag", "#version 430 core\n#define HYBRID_PPLL\n");
+    if (!surfacesUploaded_)
+      hybridSurfaces(surfaceLabels_.empty() ? std::vector<LabelSurfaceVertex>{} :
+                     labelSurface(dimensions_, surfaceLabels_));
+    hybrid_->capture(vp, camera.matrix(static_cast<float>(vp.width) / vp.height) *
+                         glm::inverse(sceneToVoxel_), hybridSettings_, guide_);
+  }
   glViewport(vp.x, vp.y, vp.width, vp.height);
   glEnable(GL_SCISSOR_TEST);
   glScissor(vp.x, vp.y, vp.width, vp.height);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
   glDisable(GL_CULL_FACE);
-  shader_.use();
-  shader_.set("segmentationGuideEnabled", queryMode_ == 0 && hasSegmentation_ &&
+  const Shader &program = hybridActive ? *hybridShader_ : shader_;
+  program.use();
+  program.set("hybridEnabled", hybridActive);
+  program.set("hybridVolume", !hybridActive || hybridSettings_.volume);
+  program.set("hybridViewportOrigin", glm::vec3(vp.x, vp.y, 0));
+  program.set("segmentationGuideEnabled", queryMode_ == 0 && hasSegmentation_ &&
       guide_.enabled && (slice >= 0 ? guide_.slice : guide_.volume));
-  shader_.set("segmentationOpacity", std::clamp(guide_.opacity, 0.f, 1.f));
+  program.set("segmentationOpacity", std::clamp(guide_.opacity, 0.f, 1.f));
   for (unsigned label = 1; label < guide_.colors.size(); ++label) {
-    shader_.set(("segmentationColors[" + std::to_string(label) + "]").c_str(), guide_.colors[label]);
-    shader_.set(("segmentationVisible[" + std::to_string(label) + "]").c_str(), guide_.visible[label]);
+    program.set(("segmentationColors[" + std::to_string(label) + "]").c_str(), guide_.colors[label]);
+    program.set(("segmentationVisible[" + std::to_string(label) + "]").c_str(), guide_.visible[label]);
   }
-  shader_.set("topologyEnabled", topologyEnabled_);
-  shader_.set("anatomicalContextEnabled", hasAnatomicalContext_ && contextEnabled_);
-  shader_.set("anatomicalContextAvailable", hasAnatomicalContext_);
-  shader_.set("anatomicalContextExtinction", std::clamp(contextExtinction_, 0.f, .1f));
-  shader_.set("trilinearMode", trilinearTree_ != nullptr);
-  shader_.set("nativeUniformMaterial", nativeUniformMaterial_);
-  shader_.set("branchCount", branchCount_);
-  shader_.set("selectedBranch", selectedBranch_);
-  shader_.set("queryMode", queryMode_);
-  shader_.set("queryPosition", queryPosition_);
-  shader_.set("pickUv", glm::vec3(pickUv_, 0));
-  shader_.set("pickPixel", glm::vec3(pickPixel_, 0));
-  shader_.set("inverseView", glm::inverse(camera.matrix(
+  program.set("topologyEnabled", topologyEnabled_);
+  program.set("anatomicalContextEnabled", hasAnatomicalContext_ && contextEnabled_);
+  program.set("anatomicalContextAvailable", hasAnatomicalContext_);
+  program.set("anatomicalContextExtinction", std::clamp(contextExtinction_, 0.f, .1f));
+  program.set("trilinearMode", trilinearTree_ != nullptr);
+  program.set("nativeUniformMaterial", nativeUniformMaterial_);
+  program.set("branchCount", branchCount_);
+  program.set("selectedBranch", selectedBranch_);
+  program.set("branchSelectionActive", branchSelectionActive_);
+  program.set("queryMode", queryMode_);
+  program.set("queryPosition", queryPosition_);
+  program.set("pickUv", glm::vec3(pickUv_, 0));
+  program.set("pickPixel", glm::vec3(pickPixel_, 0));
+  program.set("inverseView", glm::inverse(camera.matrix(
                                  static_cast<float>(vp.width) / vp.height)));
-  shader_.set("sceneToVoxel", sceneToVoxel_);
-  shader_.set("voxelToPatient", voxelToPatient_);
-  shader_.set("gradientToPatient",
+  program.set("sceneToVoxel", sceneToVoxel_);
+  program.set("voxelToPatient", voxelToPatient_);
+  program.set("gradientToPatient",
               glm::transpose(glm::inverse(voxelToPatient_)));
-  configureRendering(settings);
-  shader_.set("dimensions", glm::vec3(dimensions_));
-  shader_.set("windowCenter", center);
-  shader_.set("windowWidth", width);
-  shader_.set("opacity", opacity);
-  shader_.set("threshold", threshold);
-  shader_.set("bandWidth", bandWidth);
-  shader_.set("showBand", band);
-  shader_.set("hasSelection", selected_);
-  shader_.set("slice", slice);
-  shader_.set("sublevelOnly", sublevel);
-  shader_.set("aspectCorrection",
+  configureRendering(program, settings);
+  program.set("dimensions", glm::vec3(dimensions_));
+  program.set("windowCenter", center);
+  program.set("windowWidth", width);
+  program.set("opacity", opacity);
+  program.set("threshold", threshold);
+  program.set("bandWidth", bandWidth);
+  program.set("showBand", band);
+  program.set("hasSelection", selected_);
+  program.set("slice", slice);
+  program.set("sublevelOnly", sublevel);
+  program.set("aspectCorrection",
               static_cast<float>(vp.width) / vp.height / sliceAspect_);
-  bindTextures();
+  bindTextures(program);
   glBindVertexArray(vao_);
   glDrawArrays(GL_TRIANGLES, 0, 3);
+  if (hybridActive) {
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+    if (multisample) glEnable(GL_MULTISAMPLE);
+  }
   glBindVertexArray(0);
   glActiveTexture(GL_TEXTURE0);
   glDisable(GL_SCISSOR_TEST);
 }
 
-void VolumeRenderer::configureRendering(const VolumeRenderSettings &settings) {
-  shader_.set("shading", settings.shading);
-  shader_.set("jitter", settings.jitter);
-  shader_.set("smoothMask", settings.smoothMask);
-  shader_.set("contextOpacity", std::clamp(settings.contextOpacity, 0.f, 1.f));
-  shader_.set("desaturateContext", settings.desaturateContext && settings.contextOpacity < 1.f);
-  shader_.set("revealFocus", settings.revealFocus);
-  shader_.set("focusTransmittance",
+void VolumeRenderer::configureRendering(const Shader &program, const VolumeRenderSettings &settings) {
+  program.set("shading", settings.shading);
+  program.set("jitter", settings.jitter);
+  program.set("smoothMask", settings.smoothMask);
+  program.set("contextOpacity", std::clamp(settings.contextOpacity, 0.f, 1.f));
+  program.set("desaturateContext", settings.desaturateContext && settings.contextOpacity < 1.f);
+  program.set("revealFocus", settings.revealFocus);
+  program.set("focusTransmittance",
               std::clamp(settings.focusTransmittance, 0.05f, 0.95f));
-  shader_.set("shadows",
+  program.set("shadows",
               settings.shadows && settings.shading && queryMode_ == 0);
-  shader_.set("shadowDistanceMm",
+  program.set("shadowDistanceMm",
               std::clamp(settings.shadowDistanceMm, 1.f, 100.f));
-  shader_.set("shadowStrength", std::clamp(settings.shadowStrength, 0.f, 1.f));
-  shader_.set("ambient", std::clamp(settings.ambient, 0.1f, 1.f));
-  shader_.set("smoothNormals", settings.smoothNormals);
-  shader_.set("normalRadiusMm",
+  program.set("shadowStrength", std::clamp(settings.shadowStrength, 0.f, 1.f));
+  program.set("ambient", std::clamp(settings.ambient, 0.1f, 1.f));
+  program.set("smoothNormals", settings.smoothNormals);
+  program.set("normalRadiusMm",
               std::clamp(settings.normalRadiusMm, 0.25f, 5.f));
-  shader_.set("ambientOcclusion",
+  program.set("ambientOcclusion",
               settings.ambientOcclusion && settings.shading && queryMode_ == 0);
-  shader_.set("aoDistanceMm", std::clamp(settings.aoDistanceMm, 0.5f, 20.f));
-  shader_.set("aoStrength", std::clamp(settings.aoStrength, 0.f, 1.f));
-  shader_.set("linearCompositing", settings.linearCompositing);
-  shader_.set("sampleStepMm",
+  program.set("aoDistanceMm", std::clamp(settings.aoDistanceMm, 0.5f, 20.f));
+  program.set("aoStrength", std::clamp(settings.aoStrength, 0.f, 1.f));
+  program.set("linearCompositing", settings.linearCompositing);
+  program.set("sampleStepMm",
               minimumSpacing_ * std::clamp(settings.stepVoxels, 0.1f, 1.f));
 }
 
-void VolumeRenderer::bindTextures() {
-  bindTexture(shader_, "segmentationTexture", 13, GL_TEXTURE_3D, segmentationTexture_);
-  bindTexture(shader_, "anatomicalContextTexture", 12, GL_TEXTURE_3D, anatomicalContextTexture_);
-  bindTexture(shader_, "densityTexture", 0, GL_TEXTURE_3D, textures_[0]);
-  bindTexture(shader_, "maskTexture", 1, GL_TEXTURE_3D, textures_[1]);
-  bindTexture(shader_, "scalarTexture", 2, GL_TEXTURE_3D, textures_[2]);
-  bindTexture(shader_, "transferTexture", 3, GL_TEXTURE_1D, transferTexture_);
-  bindTexture(shader_, "coverageTexture", 4, GL_TEXTURE_3D, coverageTexture_);
-  bindTexture(shader_, "centerVertices", 5, GL_TEXTURE_3D, topologyTextures_[0]);
-  bindTexture(shader_, "cornerVertices", 6, GL_TEXTURE_3D, topologyTextures_[1]);
-  bindTexture(shader_, "branchRecords", 7, GL_TEXTURE_BUFFER, topologyTextures_[2]);
-  bindTexture(shader_, "branchTables", 8, GL_TEXTURE_BUFFER, topologyTextures_[3]);
-  bindTexture(shader_, "lightingFieldTexture", 9, GL_TEXTURE_3D,
+void VolumeRenderer::bindTextures(const Shader &program) {
+  bindTexture(program, "branchSelection", 10, GL_TEXTURE_BUFFER, branchSelectionTexture_);
+  bindTexture(program, "segmentationTexture", 13, GL_TEXTURE_3D, segmentationTexture_);
+  bindTexture(program, "anatomicalContextTexture", 12, GL_TEXTURE_3D, anatomicalContextTexture_);
+  bindTexture(program, "densityTexture", 0, GL_TEXTURE_3D, textures_[0]);
+  bindTexture(program, "maskTexture", 1, GL_TEXTURE_3D, textures_[1]);
+  bindTexture(program, "scalarTexture", 2, GL_TEXTURE_3D, textures_[2]);
+  bindTexture(program, "transferTexture", 3, GL_TEXTURE_1D, transferTexture_);
+  bindTexture(program, "coverageTexture", 4, GL_TEXTURE_3D, coverageTexture_);
+  bindTexture(program, "centerVertices", 5, GL_TEXTURE_3D, topologyTextures_[0]);
+  bindTexture(program, "cornerVertices", 6, GL_TEXTURE_3D, topologyTextures_[1]);
+  bindTexture(program, "branchRecords", 7, GL_TEXTURE_BUFFER, topologyTextures_[2]);
+  bindTexture(program, "branchTables", 8, GL_TEXTURE_BUFFER, topologyTextures_[3]);
+  bindTexture(program, "lightingFieldTexture", 9, GL_TEXTURE_3D,
               lightingFieldTexture_);
 }
 
 void VolumeRenderer::topology(const ContourSegmentation &s,
                               const ContourBranches &b) {
+  branchSelectionActive_ = false;
+  branchSelection_.clear();
   trilinearTree_ = nullptr;
   trilinearExploration_ = nullptr;
   trilinearTransfer_ = nullptr;
@@ -452,7 +515,7 @@ glm::vec4 VolumeRenderer::visibility(glm::vec2 uv, Viewport vp,
                                      const Camera &camera, float center,
                                      float width, float opacity,
                                      const VolumeRenderSettings &settings) {
-  if (!topologyEnabled_ || selectedBranch_ < 0 || vp.width <= 0 ||
+  if (!topologyEnabled_ || (selectedBranch_ < 0 && !branchSelectionActive_) || vp.width <= 0 ||
       vp.height <= 0)
     return {-1, 0, 1, 0};
   prepareRayQuery(uv, vp, 3);

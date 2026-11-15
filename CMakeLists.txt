@@ -19,7 +19,8 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/topology/Mapper.cpp src/topology/LevelSet.cpp src/topology/GraphLayout.cpp
     src/medical/Volume.cpp src/medical/VolumeRoi.cpp src/medical/VolumeTopology.cpp src/medical/ContourTree.cpp
-    src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp
+    src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp src/medical/MedicalTopologyCache.cpp
+    src/medical/MedicalStudy.cpp
     src/medical/TrilinearField.cpp
     src/medical/TrilinearFaces.cpp
     src/medical/TrilinearBody.cpp
@@ -41,7 +42,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearProductionSample.cpp
     src/medical/TrilinearNativeMeasures.cpp
     src/medical/TrilinearRay.cpp
-    src/graphics/VolumeLighting.cpp)
+    src/graphics/VolumeLighting.cpp src/medical/LabelSurface.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads OpenSSL::Crypto)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
 target_include_directories(topology_core PUBLIC ${BOOST_MULTIPRECISION_INCLUDE_DIR})
@@ -72,7 +73,8 @@ if(TOPOLOGY_BUILD_VIEWER)
         src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/app/MedicalView.cpp
         src/app/IntensityView.cpp src/app/MedicalBranches.cpp
         src/app/MedicalAnalysis.cpp src/app/MedicalDisplay.cpp src/app/MedicalTrilinear.cpp
-        src/graphics/VolumeTrilinear.cpp)
+        src/app/MedicalHybrid.cpp src/app/MedicalRegions.cpp src/app/MedicalStudy.cpp
+        src/graphics/VolumeTrilinear.cpp src/graphics/HybridSurfaceRenderer.cpp)
     target_link_libraries(topology_lab PRIVATE topology_core imgui Threads::Threads)
     target_compile_definitions(topology_lab PRIVATE
         TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
@@ -82,6 +84,26 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(medical_study_tests tests/MedicalStudyTests.cpp)
+    target_link_libraries(medical_study_tests PRIVATE topology_core)
+    add_test(NAME medical_study_invariants COMMAND medical_study_tests)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME medical_study_export COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/MedicalStudyExport.py $<TARGET_FILE:medical_study_tests>)
+    endif()
+    add_executable(region_selection_tests tests/RegionSelectionTests.cpp)
+    target_link_libraries(region_selection_tests PRIVATE topology_core)
+    add_test(NAME region_selection_invariants COMMAND region_selection_tests)
+    add_executable(medical_cache_tests tests/MedicalTopologyCacheTests.cpp)
+    target_link_libraries(medical_cache_tests PRIVATE topology_core)
+    add_test(NAME medical_cache_invariants COMMAND medical_cache_tests)
+    add_executable(slice_region_tests tests/SliceRegionTests.cpp)
+    target_link_libraries(slice_region_tests PRIVATE topology_core)
+    add_test(NAME guided_slice_region_invariants COMMAND slice_region_tests)
+    add_executable(label_surface_tests tests/LabelSurfaceTests.cpp)
+    target_link_libraries(label_surface_tests PRIVATE topology_core)
+    add_test(NAME label_surface_invariants COMMAND label_surface_tests)
     add_executable(topology_tests tests/TopologyTests.cpp)
     target_link_libraries(topology_tests PRIVATE topology_core)
     add_test(NAME topology_invariants COMMAND topology_tests)
@@ -176,11 +198,29 @@ if(BUILD_TESTING)
     add_test(NAME volume_render_settings_invariants COMMAND volume_render_settings_tests)
     option(TOPOLOGY_TEST_GPU "Run rendering tests (requires a display)" OFF)
     if(TOPOLOGY_BUILD_VIEWER AND TOPOLOGY_TEST_GPU)
+        add_executable(region_rendering_tests tests/RegionRenderingTests.cpp
+            src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/VolumeRenderer.cpp
+            src/graphics/Renderer.cpp src/graphics/Buffer.cpp src/graphics/VolumeTrilinear.cpp
+            src/graphics/HybridSurfaceRenderer.cpp)
+        target_link_libraries(region_rendering_tests PRIVATE topology_core PkgConfig::GLFW OpenGL::GL)
+        target_compile_definitions(region_rendering_tests PRIVATE
+            TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        add_test(NAME region_rendering COMMAND region_rendering_tests)
+        add_executable(hybrid_rendering_tests tests/HybridRenderingTests.cpp
+            src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/VolumeRenderer.cpp
+            src/graphics/Renderer.cpp src/graphics/Buffer.cpp src/graphics/VolumeTrilinear.cpp
+            src/graphics/HybridSurfaceRenderer.cpp)
+        target_link_libraries(hybrid_rendering_tests PRIVATE topology_core PkgConfig::GLFW OpenGL::GL)
+        target_compile_definitions(hybrid_rendering_tests PRIVATE
+            TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        add_test(NAME hybrid_rendering COMMAND hybrid_rendering_tests)
+        set_tests_properties(hybrid_rendering PROPERTIES SKIP_RETURN_CODE 77)
         add_executable(transfer_rendering_tests tests/TransferRenderingTests.cpp
             tests/VolumeAppearanceTests.cpp
             tests/VolumePerformance.cpp
             src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
-            src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/graphics/VolumeTrilinear.cpp)
+            src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/graphics/VolumeTrilinear.cpp
+            src/graphics/HybridSurfaceRenderer.cpp)
         target_link_libraries(transfer_rendering_tests PRIVATE topology_core
             PkgConfig::GLFW OpenGL::GL)
         target_compile_definitions(transfer_rendering_tests PRIVATE

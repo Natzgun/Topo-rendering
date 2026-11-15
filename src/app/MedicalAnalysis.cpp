@@ -1,5 +1,6 @@
 #include "topology/app/MedicalView.hpp"
 #include "topology/medical/TrilinearCache.hpp"
+#include "topology/medical/MedicalTopologyCache.hpp"
 #include "topology/topology/GraphLayout.hpp"
 #include <imgui.h>
 #include <algorithm>
@@ -22,6 +23,7 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
   treePending_ = false;
   const auto directory = directory_;
   const auto source = source_;
+  const int caseNumber = caseNumber_;
   const int label = label_, field = field_, mode = mode_,
             intervals = intervals_;
   const float overlap = overlap_;
@@ -32,13 +34,17 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
   buildState_ = std::make_shared<BuildState>();
   pending_ = std::async(std::launch::async, [=] {
     Result result;
+    result.intervals = intervals; result.overlap = overlap;
+    result.roiMode = fullCT ? "full" : customBox ? "custom" : "organ";
     result.source =
         source ? source
-               : std::make_shared<MedicalVolume>(loadMedicalVolume(directory));
+               : std::make_shared<MedicalVolume>(loadMedicalVolume(directory, caseNumber));
+    result.roiLabel = std::find(result.source->organs.begin(), result.source->organs.end(), label) !=
+        result.source->organs.end() ? label : result.source->organs.front();
     const auto start = std::chrono::steady_clock::now();
     const auto box = fullCT ? VolumeBox{glm::ivec3(0), result.source->dimensions}
                            : customBox ? customBounds
-                           : organVolumeBox(*result.source, label, roiMarginMm, includeRelatedLabels);
+                           : organVolumeBox(*result.source, result.roiLabel, roiMarginMm, includeRelatedLabels);
     result.roiOffset = box.low;
     if (mode == 5) {
       result.analysisSource = result.source;
@@ -57,24 +63,19 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       result.organ.minimum = *range.first; result.organ.maximum = *range.second;
       return result; // Publish the CT before starting any topology work.
     } else result.organ = cropRectangularVolume(*result.source, box, static_cast<ScalarField>(field));
-    if (mode == 0)
-      result.graph = volumeMapper(result.organ, intervals, overlap);
-    else if (mode == 1 || mode == 2)
-      result.graph = volumeMergeTree(result.organ, mode == 2);
-    else if (mode == 3)
-      result.graph = volumeBandGraph(result.organ, intervals);
-    else {
-      try {
-        result.segmentation =
-            std::make_shared<ContourSegmentation>(volumeContourSegmentation(
-                result.organ, static_cast<ScalarField>(field), true));
-        result.branches =
-            std::make_shared<ContourBranches>(result.segmentation->graph);
-        result.graph = result.segmentation->graph;
-      } catch (const std::runtime_error &error) {
-        result.error = error.what();
-        return result;
-      }
+    try {
+      auto cached = cachedMedicalTopology(result.organ, static_cast<ScalarField>(field),
+          static_cast<MedicalTopologyMode>(mode), intervals, overlap,
+          std::filesystem::path(directory) / ".cache" / "medical-v1", rebuildTree);
+      result.graph = std::move(cached.graph);
+      result.segmentation = std::move(cached.segmentation);
+      result.branches = std::move(cached.branches);
+      result.treeCacheHit = cached.hit;
+      result.treeCacheStatus = std::move(cached.status);
+      std::cout << result.treeCacheStatus << '\n';
+    } catch (const std::runtime_error &error) {
+      result.error = error.what();
+      return result;
     }
     if (mode == 4)
       for (const auto &node : result.graph.nodes) {
@@ -154,6 +155,15 @@ void MedicalView::receiveResult() {
     if (!result.error.empty())
       throw std::runtime_error(result.error);
     if (!result.trilinear) {
+      caseNumber_ = source_->caseNumber; caseInput_ = caseNumber_;
+      label_ = result.roiLabel;
+      computedIntervals_ = result.intervals; computedOverlap_ = result.overlap;
+      computedRoiMode_ = result.roiMode;
+    }
+    studyBaselineActive_ = false; studyBaselineMask_.clear(); studyMetrics_.reset();
+    studyBaselineSamples_ = 0;
+    studyTrialStart_ = -1; studyEdits_ = 0;
+    if (!result.trilinear) {
       organ_ = std::move(result.organ);
       volumeRenderer_.upload(organ_);
       std::vector<uint8_t> labels;
@@ -172,12 +182,17 @@ void MedicalView::receiveResult() {
     treeCacheStatus_ = std::move(result.treeCacheStatus);
     graph_ = std::move(result.graph);
     sliceRegion_.reset();
+    labelSlice_.reset();
+    labelLinkStatus_.clear();
     sliceRegionDragging_ = false;
     regionOwners_.clear();
+    regionMatches_.clear();
+    openExploration_ = false;
     segmentation_ = std::move(result.segmentation);
     branches_ = std::move(result.branches);
     trilinear_ = std::move(result.trilinear);
     exploration_ = std::move(result.exploration);
+    clearRegionSelection();
     continuous_.reset();
     measuresError_.clear();
     branchTransfer_.reset();
