@@ -64,20 +64,28 @@ Shader::Shader(const std::string &vertexPath, const std::string &fragmentPath,
 
 Shader::~Shader() { glDeleteProgram(program_); }
 void Shader::use() const { glUseProgram(program_); }
+GLint Shader::location(const char *name) const {
+  const auto found = locations_.find(name);
+  if (found != locations_.end())
+    return found->second;
+  const GLint value = glGetUniformLocation(program_, name);
+  locations_.emplace(name, value);
+  return value;
+}
 void Shader::set(const char *name, const glm::mat4 &value) const {
-  glUniformMatrix4fv(glGetUniformLocation(program_, name), 1, GL_FALSE,
+  glUniformMatrix4fv(location(name), 1, GL_FALSE,
                      glm::value_ptr(value));
 }
 void Shader::set(const char *name, float value) const {
-  glUniform1f(glGetUniformLocation(program_, name), value);
+  glUniform1f(location(name), value);
 }
 void Shader::set(const char *name, bool value) const {
-  glUniform1i(glGetUniformLocation(program_, name), value);
+  glUniform1i(location(name), value);
 }
 void Shader::set(const char *name, int value) const {
-  glUniform1i(glGetUniformLocation(program_, name), value);
+  glUniform1i(location(name), value);
 }
 void Shader::set(const char *name, const glm::vec3 &value) const {
-  glUniform3fv(glGetUniformLocation(program_, name), 1, glm::value_ptr(value));
+  glUniform3fv(location(name), 1, glm::value_ptr(value));
 }
 } // namespace topology

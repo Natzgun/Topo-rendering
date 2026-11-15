@@ -2,6 +2,7 @@
 #include "topology/graphics/Gl.hpp"
 #include <glm/glm.hpp>
 #include <string>
+#include <map>
 
 namespace topology {
 
@@ -21,7 +22,9 @@ public:
   void set(const char *name, const glm::vec3 &value) const;
 
 private:
+  GLint location(const char *name) const;
   GLuint program_ = 0;
+  mutable std::map<std::string, GLint, std::less<>> locations_;
 };
 
 } // namespace topology

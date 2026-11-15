@@ -84,6 +84,13 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    if(TOPOLOGY_BUILD_VIEWER)
+        add_executable(shader_tests tests/ShaderTests.cpp src/graphics/Shader.cpp)
+        target_include_directories(shader_tests PRIVATE include ${GLM_INCLUDE_DIR} ${OPENGL_INCLUDE_DIR})
+        target_compile_definitions(shader_tests PRIVATE
+            TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        add_test(NAME shader_uniform_cache COMMAND shader_tests)
+    endif()
     add_executable(medical_study_tests tests/MedicalStudyTests.cpp)
     target_link_libraries(medical_study_tests PRIVATE topology_core)
     add_test(NAME medical_study_invariants COMMAND medical_study_tests)
