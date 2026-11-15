@@ -205,6 +205,35 @@ Rendering requires a display and driver, even for hidden windows. For CPU-only
 tests, configure with `-DTOPOLOGY_BUILD_VIEWER=OFF`. Use `--frames N` and
 `--screenshot output.ppm` for reproducible renders; `--help` lists CLI options.
 
+### GPU tests on Intel/NVIDIA laptops
+
+Enable the real rendering tests explicitly:
+
+```bash
+cmake -S . -B build -DTOPOLOGY_TEST_GPU=ON
+cmake --build build -j 4
+```
+
+Check `glxinfo -B` for the active renderer. On PRIME systems, select NVIDIA for
+the test process and its child viewers, without changing the desktop default:
+
+```bash
+env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia \
+  glxinfo -B
+env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia \
+  ctest --test-dir build --output-on-failure \
+  -R '^(region_rendering|hybrid_rendering|transfer_rendering|trilinear_viewer_smoke)$'
+```
+
+On Intel RPL-P with Mesa 26.2.2, rendering tests timed out after 120 seconds;
+a debugger located the delay in `glLinkProgram` / Mesa's NIR optimizer,
+before any GPU query.
+The pre-refactor shader and linker path reproduce the delay; it is not a
+uniform-cache regression. The four rendering tests pass on the RTX 4060.
+This validates NVIDIA execution, **not** resolution of the Intel/Mesa delay.
+Keep the rendering assertions and timeouts; investigate the active driver
+instead of treating a timeout as a passing test.
+
 Supports CT-ORG NIfTI case 0, not DICOM or exact general Reeb extraction.
 Loading scales both CT and labels and rejects misaligned dimensions/affines.
 Memory use scales with the organ crop; this is not an out-of-core pipeline.
