@@ -15,6 +15,29 @@ template <class F> MedicalVolume volume(glm::ivec3 dims, F f) {
       for (int x = 0; x < dims.x; ++x) result.density.push_back(f(glm::dvec3(x, y, z)));
   return result;
 }
+void deepSelectionTests(TrilinearExploration exploration) {
+  // Isolate selection from exact-tree construction to exercise a deep forest.
+  constexpr unsigned depth = 2048;
+  exploration.hierarchy.branches.assign(depth + 1, {});
+  for (unsigned i = 0; i + 1 < depth; ++i)
+    exploration.hierarchy.branches[i].parent = i + 1;
+  exploration.nativeBranch.resize(2 * (depth + 1));
+  for (unsigned i = 0; i < exploration.nativeBranch.size(); ++i)
+    exploration.nativeBranch[i] = i / 2;
+  for (unsigned branch : {0u, depth / 2, depth - 1, depth}) {
+    require(exploration.selectNative(branch, false) ==
+                std::vector<unsigned>{2 * branch, 2 * branch + 1},
+            "Exclusive selection must contain only the branch's native samples");
+    std::vector<unsigned> expected(branch < depth ? 2 * (branch + 1) : 2);
+    std::iota(expected.begin(), expected.end(), branch < depth ? 0 : 2 * depth);
+    require(exploration.selectNative(branch) == expected,
+            "Deep subtree selection must preserve order and exclude other roots");
+  }
+  bool refused = false;
+  try { exploration.selectNative(depth + 1); }
+  catch (const std::out_of_range &) { refused = true; }
+  require(refused, "Invalid selection branch must be rejected");
+}
 }
 int main() {
   try {
@@ -32,6 +55,7 @@ int main() {
     });
     const auto tree = trilinearContourTree(TrilinearField(peaks));
     TrilinearExploration exploration(tree, peaks);
+    deepSelectionTests(exploration);
     require(exploration.measures.size() == 2, "Fork needs two hierarchical branches");
     unsigned child = 0;
     while (exploration.hierarchy.branches[child].parent < 0) ++child;

@@ -131,13 +131,17 @@ unsigned TrilinearExploration::parentOrSelf(unsigned branch) const {
   return p < 0 ? branch : unsigned(p);
 }
 std::vector<unsigned> TrilinearExploration::selectNative(unsigned branch, bool includeDescendants) const {
-  (void)hierarchy.branches.at(branch);
+  std::vector<bool> selected(hierarchy.branches.size());
+  selected.at(branch) = true;
+  if (includeDescendants)
+    // Parents follow children in the pruning order.
+    for (std::size_t i = selected.size(); i-- > 0;) {
+      const int parent = hierarchy.branches[i].parent;
+      if (parent >= 0 && selected[parent]) selected[i] = true;
+    }
   std::vector<unsigned> ids;
-  for (unsigned i = 0; i < nativeBranch.size(); ++i) {
-    int b = nativeBranch[i];
-    while (includeDescendants && b >= 0 && unsigned(b) != branch) b = hierarchy.branches[b].parent;
-    if (b >= 0 && unsigned(b) == branch) ids.push_back(i);
-  }
+  for (unsigned i = 0; i < nativeBranch.size(); ++i)
+    if (selected[nativeBranch[i]]) ids.push_back(i);
   return ids;
 }
 } // namespace topology
