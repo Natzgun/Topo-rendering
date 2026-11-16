@@ -8,3 +8,11 @@ compile_commands.json
 ct-org/
 dataset/
 out/
+
+# Paper transcriptions are kept locally.
+/Cinematic rendering in CT angiography: a*
+/Perception-Based-Transparency-Optimization.md
+/State‐of‐the‐art in Large‐Scale Volume Visualization Beyond Structured Data.md
+/Visibility-Optimization-for-dvr.md
+/WeberDillardCarrPascucciHamann2006RevisionFinal07142006.md
+/hybrid-visualization.md
