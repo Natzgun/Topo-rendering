@@ -31,13 +31,22 @@ P4 — Editor único integrado en Regions together y One element; target origina
      fuente efectiva y selección. Reconstrucción requiere confirmar el descarte.
      PENDIENTES estado completo de escena, recorrido humano y verificación
      clínica de selección/diagnósticos; no se declara completa toda P4.
-P5 — PENDIENTES construcción CPU de tubos y obstáculos de cancelación (IV).
+P5 — Construcción CPU automática parcial: correspondencia física de eventos,
+     caminos padre/hijo con métrica física y monotonía racional por segmento,
+     radios por obstáculos de zonas continuas, control de intervalos interpolados,
+     tablas generadas y escalado del hijo si el padre no tiene altura suficiente.
+     Controles 3D de máximos/mínimos verifican conectividad y extremos en una
+     malla de prueba; no constituyen una prueba continua universal.
+     PENDIENTES truncamiento por obstrucción del hijo, casos degenerados/
+     ambiguos y aceptación de composición geométrica anidada. No se declara P5
+     completa; los casos no soportados se rechazan con motivo.
 P6 — Implementado núcleo numérico CPU/GPU para tablas suministradas: pt/rt/ft,
      mezcla con sigma > 1, mayor influencia por zona, scale-bias antes de mezcla,
      composición anidada y undo canónico incluso tras aplanamiento no invertible.
-     Integrado en material/rayos CPU y shader principal, con 210 acuerdos GPU
-     y CT original preservado. Suite integrada final 47/47, 165.60 s.
-     PENDIENTES generación geométrica P5, aceleración por vóxel, integración de
+     Integrado en material/rayos CPU y shader principal, con 276 acuerdos GPU
+     (66 nuevos con geometría generada) y CT original preservado.
+     Suite integrada final 49/49, 178.42 s.
+     PENDIENTES completar generación geométrica P5, aceleración por vóxel, integración de
      operaciones completas en UI y coste clínico. No se declara completa P6.
      No se ha añadido un botón que simule tener estas operaciones.
 P7 — Retirados 3D graph y DVR quality/opciones lentas del flujo médico.
@@ -58,7 +67,8 @@ Evidencias por unidad:
 baseline.txt, continuous-zones.txt, local-transfer.txt, inline-editor.txt,
 medical-ui-cleanup.txt, reference-slice.txt, reproduction.txt,
 geometric-hierarchy.txt, hierarchy-workflow.txt, intuitive-local-tf.txt,
-cancellation-reference.txt, cancellation-gpu.txt.
+cancellation-reference.txt, cancellation-gpu.txt, saddle-locations.txt,
+generated-cancellation.txt.
 Guía del cambio entregado: use-local-transfers.txt.
 
 Próximo trabajo matemático: P5 y P6 antes de cualquier afirmación de reproducción

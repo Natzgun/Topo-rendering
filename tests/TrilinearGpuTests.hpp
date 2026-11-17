@@ -1,6 +1,7 @@
 #pragma once
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/graphics/Window.hpp"
+#include "topology/medical/TrilinearCancellationConstruction.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <random>
@@ -206,6 +207,26 @@ inline void cancellationGpuTests(VolumeRenderer &renderer) {
     verify();
     require(state.undo() && state.undo(), "Canonical cancellation undo failed");
     verify();
+    TrilinearPathOptions po; po.stepMm = .5;
+    TrilinearRadiusOptions ro;
+    ro.maximumMm = 1; ro.toleranceMm = .025; ro.subdivisionDepth = 6;
+    const auto generated = trilinearConstructCancellation(tree, h, child, po, ro);
+    require(generated.operation && !generated.flattening,
+            "GPU fixture did not construct actual automatic child/parent tubes");
+    state.append(*generated.operation);
+    renderer.cancellation(&state);
+    for (unsigned i = 0; i <= 32; ++i) {
+      const glm::vec3 p(3 + i/16.f, 1, 1);
+      const auto cpu = trilinearMaterialSample(tree, exploration, transfer, ramp, glm::dvec3(p), 0, 40, &state);
+      const auto gpu = renderer.cancellationGpu(p);
+      require(gpu.w == cpu.branch && std::abs(gpu.x - cpu.displayValue) < 2e-5 &&
+                  std::abs(gpu.y - cpu.cancellationBlend) < 2e-5 && gpu.z == cpu.cancellationTube &&
+                  glm::length(renderer.materialGpu(p, 0, 40) - cpu.optical) < 2e-5,
+              "Automatically generated tube field differs between actual GPU and CPU");
+      ++checked;
+    }
+    require(state.undo(), "Automatically generated GPU operation cannot be undone");
+    renderer.cancellation(&state);
     require(source.density == original && glGetError() == GL_NO_ERROR, "Cancellation mutated HU or caused GL errors");
     renderer.upload(nativeDisplay(source));
   }
