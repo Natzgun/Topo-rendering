@@ -96,6 +96,8 @@ if(BUILD_TESTING)
     add_test(NAME medical_study_invariants COMMAND medical_study_tests)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME weber_probe_diagnostics COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/WeberProbeTests.py $<TARGET_FILE:trilinear_production>)
         add_test(NAME medical_study_export COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/MedicalStudyExport.py $<TARGET_FILE:medical_study_tests>)
     endif()

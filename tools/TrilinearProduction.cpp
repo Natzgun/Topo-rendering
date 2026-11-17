@@ -4,6 +4,7 @@
 #include <charconv>
 #include <csignal>
 #include <iostream>
+#include <iomanip>
 #include <string>
 
 using namespace topology;
@@ -22,17 +23,32 @@ int main(int argc, char **argv) {
     std::string directory;
     bool explore = false;
     bool rayReference = false;
+    std::vector<glm::dvec3> probes;
     TrilinearBuildOptions options;
     TrilinearKernelProfile profile;
     for (int i = 1; i < argc; ++i) {
       const std::string argument = argv[i];
       if (argument == "--help") {
-        std::cout << "Usage: trilinear_production [--ct-dir DIR] [--kernel-threads N] [--explore] [--profile] [--ray-reference]\n"
+        std::cout << "Usage: trilinear_production [--ct-dir DIR] [--kernel-threads N] [--explore] [--profile] [--ray-reference] [--probe X Y Z]...\n"
                      "Default: two-peak analytical field. SIGINT cancels construction.\n";
         return 0;
       }
       if (argument == "--explore") { explore = true; continue; }
       if (argument == "--ray-reference") { rayReference = explore = true; continue; }
+      if (argument == "--probe") {
+        if (i + 3 >= argc) throw std::invalid_argument("Expected --probe X Y Z in native index coordinates");
+        glm::dvec3 position;
+        for (int axis = 0; axis < 3; ++axis) {
+          const std::string value = argv[++i];
+          std::size_t consumed = 0;
+          position[axis] = std::stod(value, &consumed);
+          if (consumed != value.size() || !std::isfinite(position[axis]))
+            throw std::invalid_argument("Probe coordinates must be finite numbers");
+        }
+        probes.push_back(position);
+        explore = true;
+        continue;
+      }
       if (argument == "--profile") {
         options.kernelProfile = [&](auto p) {
           profile = p;
@@ -53,7 +69,7 @@ int main(int argc, char **argv) {
         continue;
       }
       if (argument != "--ct-dir" || i + 1 == argc)
-        throw std::invalid_argument("Expected --ct-dir DIR, --kernel-threads N, --explore, --profile, --ray-reference or --help");
+        throw std::invalid_argument("Expected --ct-dir DIR, --kernel-threads N, --explore, --profile, --ray-reference, --probe X Y Z or --help");
       directory = argv[++i];
     }
     std::signal(SIGINT, interrupt);
@@ -86,6 +102,22 @@ int main(int argc, char **argv) {
     if (explore) {
       const auto begin = std::chrono::steady_clock::now();
       const TrilinearExploration exploration(tree, source, source.density.size(), options);
+      const BranchTransfer transfer(exploration.hierarchy);
+      // Full-domain tool: local and original indices coincide. No labels enter
+      // classification. Emit exact HU and discrete identities, not colors.
+      for (const auto &position : probes) {
+        const auto material = trilinearMaterialSample(tree, exploration, transfer,
+            TransferFunction::softTissue(), position, 40, 400);
+        const auto patient = glm::dmat4(source.voxelToPatient)*glm::dvec4(position, 1);
+        std::cout << std::setprecision(17) << "Probe local/original "
+                  << position.x << ' ' << position.y << ' ' << position.z
+                  << "; patient-mm " << patient.x << ' ' << patient.y << ' ' << patient.z
+                  << "; HU " << material.hu << "; region-kind " << int(material.region.kind)
+                  << "; region-id " << material.region.index
+                  << "; branch " << material.branch << "; representative " << material.representative
+                  << "; TF-source " << material.transferSource
+                  << "; CPU exact; GPU not queried\n";
+      }
       const auto continuous = trilinearContinuousMeasures(tree, exploration, source);
       std::cout << "Branches " << exploration.hierarchy.branches.size()
                 << "; physical domain mm^3 " << continuous.domainVolumeMm3
@@ -93,7 +125,6 @@ int main(int argc, char **argv) {
                 << "; exploration seconds "
                 << std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() << '\n';
       if (rayReference) {
-        const BranchTransfer transfer(exploration.hierarchy);
         auto origin = glm::dvec3(source.dimensions - 1)/2.;
         origin.x = -1;
         const auto ray = trilinearRay(tree, exploration, transfer, TransferFunction{}, origin, {1, 0, 0}, {}, options);
