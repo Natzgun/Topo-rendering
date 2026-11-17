@@ -121,6 +121,7 @@ private:
   std::string measuresError_;
   bool autoContinuousMeasures_ = false;
   int trilinearCriterion_ = 0;
+  int trilinearConstruction_ = 0; // New hierarchy identity; never a display filter.
   float trilinearThreshold_ = 0;
   std::unique_ptr<BranchTransfer> branchTransfer_;
   std::vector<unsigned> visibleNodes_, visibleBranches_;

@@ -14,13 +14,17 @@ void MedicalView::anatomicalAppearance() {
 }
 
 void MedicalView::analysisControls() {
-  ImGui::TextUnformatted("ANALYSIS");
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Analyze...")) showStudy_ = !showStudy_;
+  ImGui::TextUnformatted("TOPOLOGY");
+  if (branches_) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Edit branch TFs...")) showBranches_ = !showBranches_;
+  }
   if (!graph_.nodes.empty()) {
     ImGui::SameLine();
     if (ImGui::SmallButton("Explore...")) openExploration_ = true;
   }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Validation tools...")) showStudy_ = !showStudy_;
   if (openExploration_) {
     ImGui::OpenPopup("Explore topological regions");
     openExploration_ = false;

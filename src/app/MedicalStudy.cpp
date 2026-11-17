@@ -164,7 +164,7 @@ void MedicalView::studyEditor() {
   const auto display = ImGui::GetIO().DisplaySize;
   ImGui::SetNextWindowSize({600, 650}, ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSizeConstraints({300, 200}, {display.x - 24, display.y - 24});
-  if (!ImGui::Begin("Selection analysis / pilot", &showStudy_)) { ImGui::End(); return; }
+  if (!ImGui::Begin("Selection validation", &showStudy_)) { ImGui::End(); return; }
   const auto extent = ImGui::GetWindowSize(), position = ImGui::GetWindowPos();
   ImGui::SetWindowPos({std::clamp(position.x, 12.f, std::max(12.f, display.x - extent.x - 12)),
                        std::clamp(position.y, 12.f, std::max(12.f, display.y - extent.y - 12))});
@@ -172,6 +172,8 @@ void MedicalView::studyEditor() {
     try { action(); } catch (const std::exception &e) { studyStatus_ = e.what(); }
   };
   ImGui::Text("Case %d | %zu captured rows", caseNumber_, studyRecords_.size());
+  ImGui::TextWrapped("Optional pilot comparators and annotation metrics. "
+      "These do not validate contour membership or independent local TFs.");
   ImGui::TextWrapped("Same CT box and seed for all methods. Labels are evaluation only; disclose any annotation-assisted localization or tuning.");
   ImGui::BeginDisabled(pending_.valid());
   ImGui::PushItemWidth(std::max(100.f, ImGui::GetContentRegionAvail().x * .5f));

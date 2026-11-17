@@ -105,9 +105,14 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
 }
 
 void MedicalView::requestTree(bool rebuildTree) {
+  if (pending_.valid() || !analysisSource_) return;
   const auto source = source_, analysisSource = analysisSource_;
   const auto directory = directory_;
+  const auto construction = static_cast<TrilinearBranchCriterion>(trilinearConstruction_);
+  buildState_ = std::make_shared<BuildState>();
   const auto state = buildState_;
+  error_.clear();
+  computeMs_ = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0;
   treePending_ = true;
   previewFrameReported_ = false;
   pending_ = std::async(std::launch::async, [=] {
@@ -127,7 +132,7 @@ void MedicalView::requestTree(bool rebuildTree) {
     std::cout << result.treeCacheStatus << '\n';
     result.trilinear = std::make_shared<TrilinearContourTree>(std::move(cached.tree));
     result.exploration = std::make_shared<TrilinearExploration>(*result.trilinear, analysis,
-        analysis.density.size(), options);
+        analysis.density.size(), options, construction);
     result.branches = std::shared_ptr<ContourBranches>(result.exploration, &result.exploration->hierarchy);
     result.graph = trilinearOrderingGraph(*result.trilinear);
     for (unsigned i = 0; i < result.graph.nodes.size(); ++i) {
@@ -227,6 +232,7 @@ void MedicalView::receiveResult() {
       }
       if (trilinear_) {
         volumeRenderer_.topology(*trilinear_, *exploration_, *branchTransfer_);
+        trilinearConstruction_ = static_cast<int>(exploration_->constructionCriterion);
         trilinearCriterion_ = 0; trilinearThreshold_ = persistence_;
         showBranches_ = true;
       }

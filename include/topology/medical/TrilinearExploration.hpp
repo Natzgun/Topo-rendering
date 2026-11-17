@@ -13,6 +13,9 @@ struct TrilinearBranchMeasures {
 // uses a separate exact node-value comparator, including above 2^24 events.
 Graph trilinearOrderingGraph(const TrilinearContourTree &tree);
 struct TrilinearExploration {
+  // Construction is separate from representatives(). Geometric construction
+  // uses directional support costs: V or |sum(w*HU)-attachmentHU*V|.
+  // These are Riemann estimates without a continuous-geometry error bound.
   TrilinearBranchCriterion constructionCriterion;
   ContourBranches hierarchy;
   std::vector<TrilinearBranchMeasures> measures;

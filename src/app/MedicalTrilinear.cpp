@@ -23,6 +23,16 @@ void MedicalView::trilinearBranchEditor() {
     ImGui::TextDisabled("Joint branch selection requires topological rendering.");
   ImGui::TextWrapped("Display grouping preserves native HU and saved TF edits. "
       "Small branches remain available; support estimates are not continuous volume.");
+  const char *construction[]{"Persistence (HU)", "Support volume (estimate)",
+      "Support hypervolume (Riemann estimate)"};
+  ImGui::Text("Built hierarchy: %s", construction[int(exploration_->constructionCriterion)]);
+  ImGui::BeginDisabled(pending_.valid() || pendingMeasures_.valid());
+  ImGui::Combo("Construction priority", &trilinearConstruction_, construction, 3);
+  ImGui::TextWrapped("Rebuilding changes branch identities and resets local TFs, "
+      "TF undo, grouping and selection. It does not change HU or cancel the field.");
+  if (ImGui::Button("Rebuild hierarchy and reset local edits")) requestTree(false);
+  ImGui::EndDisabled();
+  ImGui::Separator();
   if (!continuous_) {
     if (pendingMeasures_.valid())
       ImGui::TextUnformatted("Optional continuous bounds computing; exploration remains available.");
@@ -85,6 +95,7 @@ void MedicalView::trilinearBranchEditor() {
     const auto &m = exploration_->measures[b];
     ImGui::Separator();
     ImGui::Text("Branch %u | parent %d | persistence %.6g HU", b, branch.parent, double(m.persistenceHu));
+    ImGui::Text("Construction pruning cost: %.6g", double(branch.pruningPriority));
     ImGui::Text("Native support: own %.6g / subtree %.6g mm^3 (estimate)",
         double(m.ownVolumeMm3), double(m.subtreeVolumeMm3));
     ImGui::Text("Native subtree hypervolume: %.6g HU*mm^3 (estimate)", double(m.subtreeHypervolumeHuMm3));
@@ -102,7 +113,7 @@ void MedicalView::trilinearBranchEditor() {
   }
   ImGui::Separator();
   if (transferChanged) volumeRenderer_.branchTransfer(*exploration_, *branchTransfer_);
-  ImGui::TextWrapped("Stage 5: native trilinear branch TFs and linked selection. "
+  ImGui::TextWrapped("Local TFs use the original trilinear regions. "
       "Magenta marks uncertified GPU classification or an exceeded ray budget; it is not a branch. "
       "Right-click queries retry uncertain classification with the exact CPU reference.");
   ImGui::End();

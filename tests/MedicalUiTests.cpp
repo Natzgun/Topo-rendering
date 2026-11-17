@@ -55,6 +55,26 @@ struct MedicalExplorationChecks {
     const auto &tf = view.branchTransfer_->overrides.at(branch);
     return tf && tf->domain;
   }
+  static void prepareHierarchyRebuild(MedicalView &view, int criterion) {
+    view.select(-1);
+    view.showBranches_ = false;
+    view.trilinearConstruction_ = criterion;
+    // A numeric ID may exist in both hierarchies without denoting the same zone.
+    view.branchTransfer_->remember(0);
+    view.branchTransfer_->overrides[0] = TransferFunction{};
+    view.editingTransferBranch_ = 0;
+  }
+  static void verifyHierarchyRebuild(const MedicalView &view, int criterion,
+      const std::vector<float> &original, int slice) {
+    if (int(view.exploration_->constructionCriterion) != criterion ||
+        view.organ_.density != original || view.analysisSource_->density != original ||
+        view.slice_ != slice || view.selectedBranch_ != -1 ||
+        view.editingTransferBranch_ != -1 || !view.branchTransfer_->history.empty() ||
+        std::any_of(view.branchTransfer_->overrides.begin(), view.branchTransfer_->overrides.end(),
+            [](const auto &tf) { return bool(tf); }))
+      throw std::runtime_error("Hierarchy rebuild reused old branch styles/IDs or changed original CT");
+  }
+  static std::vector<float> nativeHu(const MedicalView &view) { return view.organ_.density; }
   static void verifyLocalRecovery(MedicalView &view, unsigned a, unsigned b) {
     const auto before = view.organ_.density;
     const auto slice = view.slice_;
@@ -690,7 +710,7 @@ int main(int argc, char **argv) {
     const auto checkStudyUI = [&](topology::MedicalView &target, const auto &draw) {
       topology::MedicalExplorationChecks::studyChecks(target, std::filesystem::path(argv[1]) / "study-results");
       draw(); draw(); draw(); draw(); // Settle first-appearance scrollbar sizing.
-      auto *study = ImGui::FindWindowByName("Selection analysis / pilot");
+      auto *study = ImGui::FindWindowByName("Selection validation");
       if (study && study->ScrollMax.x != 0)
         std::cerr << "Study width " << study->Size.x << " inner " << study->InnerRect.GetWidth()
                   << " content " << study->ContentSize.x << " tip width "
@@ -738,6 +758,28 @@ int main(int argc, char **argv) {
     std::cout << "PASS guided tumor Ctrl-click, exact label membership and background rejection\n";
     checkRegionUI(view, [&] { frame(); });
     checkStudyUI(view, [&] { frame(); });
+    const auto originalHu = topology::MedicalExplorationChecks::nativeHu(view);
+    const auto originalSlice = view.currentSlice();
+    for (int criterion : {1, 2, 0}) {
+      topology::MedicalExplorationChecks::prepareHierarchyRebuild(view, criterion);
+      frame(); frame();
+      auto *controls = ImGui::FindWindowByName("CT controls");
+      require(controls && controls->Active, "Main CT controls did not open");
+      ImGui::ActivateItemByID(controls->GetID("Edit branch TFs..."));
+      frame(); frame();
+      auto *editor = ImGui::FindWindowByName("Trilinear branches / analysis box");
+      require(editor && editor->Active, "Hierarchy construction editor did not open");
+      ImGui::ActivateItemByID(editor->GetID("Rebuild hierarchy and reset local edits"));
+      frame();
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      while (!view.ready() && std::chrono::steady_clock::now() < until) {
+        frame(); require(view.error().empty(), view.error().c_str());
+      }
+      require(view.ready(), "Geometric hierarchy rebuild did not finish");
+      topology::MedicalExplorationChecks::verifyHierarchyRebuild(view, criterion, originalHu, originalSlice);
+      require(glGetError() == GL_NO_ERROR, "Rebuilt hierarchy failed to upload to the main renderer");
+    }
+    std::cout << "PASS real UI geometric hierarchy construction, informed TF reset and preserved CT\n";
     for (int mode = 0; mode < 5; ++mode) {
       topology::MedicalView other(argv[1], 1, 0, mode, -1);
       const auto otherFrame = [&](bool openGuides = false) {
