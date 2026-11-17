@@ -38,9 +38,37 @@ void deepSelectionTests(TrilinearExploration exploration) {
   catch (const std::out_of_range &) { refused = true; }
   require(refused, "Invalid selection branch must be rejected");
 }
+void constructionTests() {
+  const auto data = volume({9, 3, 3}, [](glm::dvec3 p) {
+    if (p.y != 1 || p.z != 1) return 0.;
+    if (p.x == 1) return 6.;
+    return p.x >= 3 && p.x <= 7 ? p.x - 2 : 0.;
+  });
+  const auto tree = trilinearContourTree(TrilinearField(data));
+  const TrilinearExploration persistence(tree, data);
+  const auto firstHeight = [&](const TrilinearExploration &e) {
+    return tree.nodes[e.hierarchy.branches.front().extremum].value.a.convert_to<double>();
+  };
+  require(firstHeight(persistence) == 5, "Persistence should prune the shorter, broad peak first");
+  for (auto criterion : {TrilinearBranchCriterion::SampleSupportVolume,
+                         TrilinearBranchCriterion::SampleSupportHypervolume}) {
+    const TrilinearExploration geometric(tree, data, 1000000, {}, criterion);
+    require(firstHeight(geometric) == 6 && geometric.constructionCriterion == criterion,
+            "Geometric priority must prune the narrow tall peak before the broad shorter peak");
+    require(geometric.hierarchy.branches.front().pruningPriority ==
+                (criterion == TrilinearBranchCriterion::SampleSupportVolume ? 1 : 6),
+            "Directional support cost disagrees with independent hand-integrated native weights");
+    require(geometric.hierarchy.branches.front().persistence == 6,
+            "Geometric cost must not replace HU persistence");
+    require(geometric.domainVolumeMm3 == persistence.domainVolumeMm3 &&
+                geometric.selectNative(geometric.hierarchy.branches.size() - 1).size() == data.density.size(),
+            "Changing hierarchy must preserve the original domain and full native partition");
+  }
+}
 }
 int main() {
   try {
+    constructionTests();
     auto linear = volume({3, 2, 2}, [](glm::dvec3 p) { return p.x; });
     linear.voxelToPatient[0][0] = -2; linear.voxelToPatient[1][1] = 3;
     linear.voxelToPatient[2][2] = 5; linear.voxelToPatient[1][0] = 1;

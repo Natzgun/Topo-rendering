@@ -13,6 +13,7 @@ struct TrilinearBranchMeasures {
 // uses a separate exact node-value comparator, including above 2^24 events.
 Graph trilinearOrderingGraph(const TrilinearContourTree &tree);
 struct TrilinearExploration {
+  TrilinearBranchCriterion constructionCriterion;
   ContourBranches hierarchy;
   std::vector<TrilinearBranchMeasures> measures;
   std::vector<unsigned> nativeBranch;
@@ -23,7 +24,8 @@ struct TrilinearExploration {
   // samples in the production O(N log B) subtree-aggregation path.
   TrilinearExploration(const TrilinearContourTree &tree, const MedicalVolume &source,
       std::size_t maxAncestorAccumulations = 1000000,
-      const TrilinearBuildOptions &options = {});
+      const TrilinearBuildOptions &options = {},
+      TrilinearBranchCriterion construction = TrilinearBranchCriterion::Persistence);
   std::vector<unsigned> representatives(TrilinearBranchCriterion criterion,
                                         long double threshold) const;
   unsigned parentOrSelf(unsigned branch) const;

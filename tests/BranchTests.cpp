@@ -54,10 +54,44 @@ void highDegreeTests() {
     }
   }
 }
+void directionalCostsTests() {
+  for (float sign : {-1.f, 1.f}) for (bool reverse : {false, true}) {
+    Graph g;
+    for (float height : {0.f, 2.f, 3.f, 4.f, 5.f}) {
+      GraphNode n; n.position.y = sign*height; g.nodes.push_back(n);
+    }
+    g.edges = {{0, 1, {}}, {1, 2, {}}, {1, 3, {}}, {3, 4, {}}};
+    std::vector<ContourPruningCost> costs{{500, 500}, {100, 100}, {1, 100}, {50, 100}};
+    if (reverse) for (unsigned e = 0; e < g.edges.size(); ++e) {
+      std::swap(g.edges[e].from, g.edges[e].to);
+      std::swap(costs[e].towardFrom, costs[e].towardTo);
+    }
+    const auto persistence = [&](unsigned a, unsigned b) {
+      return std::abs(g.nodes[a].position.y - g.nodes[b].position.y);
+    };
+    const auto less = [&](unsigned a, unsigned b) { return g.nodes[a].position.y < g.nodes[b].position.y; };
+    const ContourBranches ordinary(g), geometric(g, persistence, less, {}, costs);
+    require(ordinary.branches.front().extremum == 2 &&
+                geometric.branches.front().extremum == 4,
+            "Directional construction must change pruning, not just representatives");
+    require(geometric.branches.front().pruningPriority == 1 &&
+                geometric.branches.front().persistence == 3 &&
+                geometric.branches.front().arcs.size() == 2,
+            "Reduction must inherit the cost at the saddle, retaining HU persistence");
+    require(geometric.branches.front().parent >= 0,
+            "Geometric pruning must retain branch ancestry");
+    costs.front().towardFrom = -1;
+    bool rejected = false;
+    try { ContourBranches invalid(g, persistence, less, {}, costs); }
+    catch (const std::invalid_argument &) { rejected = true; }
+    require(rejected, "Invalid geometric costs must be rejected");
+  }
+}
 } // namespace
 int main() {
   try {
     highDegreeTests();
+    directionalCostsTests();
     const auto graph = tree();
     const ContourBranches b(graph), repeated(graph);
     require(b.arcBranch == repeated.arcBranch &&

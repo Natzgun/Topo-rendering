@@ -20,15 +20,23 @@ ContourBranches::ContourBranches(const Graph &g,
 ContourBranches::ContourBranches(const Graph &g,
     const std::function<long double(unsigned, unsigned)> &persistenceBetween,
     const std::function<bool(unsigned, unsigned)> &less,
-    const std::function<void()> &checkpoint)
+    const std::function<void()> &checkpoint,
+    const std::vector<ContourPruningCost> &costs)
     : arcBranch(g.edges.size(), std::numeric_limits<unsigned>::max()),
       nodeBranch(g.nodes.size(), std::numeric_limits<unsigned>::max()) {
   if (checkpoint) checkpoint();
   if (g.cycleRank() != 0)
     throw std::invalid_argument("Branch decomposition requires a forest");
+  if (!costs.empty() && costs.size() != g.edges.size())
+    throw std::invalid_argument("Directional pruning costs must match contour arcs");
+  for (const auto &cost : costs)
+    if (!std::isfinite(cost.towardFrom) || !std::isfinite(cost.towardTo) ||
+        cost.towardFrom < 0 || cost.towardTo < 0)
+      throw std::invalid_argument("Pruning costs must be finite and nonnegative");
   struct Edge {
     unsigned a, b;
     std::vector<unsigned> arcs, nodes, children;
+    ContourPruningCost cost;
   };
   std::vector<Edge> edges;
   std::vector<std::set<unsigned>> adjacent(g.nodes.size());
@@ -58,7 +66,7 @@ ContourBranches::ContourBranches(const Graph &g,
   for (unsigned i = 0; i < g.edges.size(); ++i) {
     if (!(i % 4096) && checkpoint) checkpoint();
     const auto &e = g.edges[i];
-    attach({e.from, e.to, {i}, {}, {}});
+    attach({e.from, e.to, {i}, {}, {}, costs.empty() ? ContourPruningCost{} : costs[i]});
   }
   using Candidate = std::tuple<long double, unsigned, unsigned>;
   std::priority_queue<Candidate, std::vector<Candidate>,
@@ -67,7 +75,8 @@ ContourBranches::ContourBranches(const Graph &g,
   const auto enqueue = [&](unsigned n) {
     if (adjacent[n].size() == 1) {
       const unsigned e = *adjacent[n].begin();
-      const long double persistence = persistenceBetween(n, other(e, n));
+      const long double persistence = costs.empty() ? persistenceBetween(n, other(e, n))
+          : edges[e].a == n ? edges[e].cost.towardTo : edges[e].cost.towardFrom;
       if (!std::isfinite(persistence) || persistence < 0)
         throw std::invalid_argument("Branch persistence must be finite and nonnegative");
       queue.emplace(persistence, n, e);
@@ -81,7 +90,9 @@ ContourBranches::ContourBranches(const Graph &g,
     const unsigned a = other(x, saddle), b = other(y, saddle);
     if (!((less(a, saddle) && less(saddle, b)) || (less(b, saddle) && less(saddle, a))))
       return;
-    Edge joined{a, b, {}, {saddle}, std::move(waiting[saddle])};
+    Edge joined{a, b, {}, {saddle}, std::move(waiting[saddle]), {}};
+    joined.cost.towardFrom = edges[x].a == a ? edges[x].cost.towardFrom : edges[x].cost.towardTo;
+    joined.cost.towardTo = edges[y].a == b ? edges[y].cost.towardFrom : edges[y].cost.towardTo;
     const auto merge = [](auto &target, auto &source) {
       if (target.size() < source.size())
         target.swap(source);
@@ -124,7 +135,8 @@ ContourBranches::ContourBranches(const Graph &g,
         ((less(leaf, saddle) && below[saddle] == 1) ||
          (less(saddle, leaf) && above[saddle] == 1)))
       continue;
-    branches.push_back({-1, 0, leaf, saddle, static_cast<float>(priority), std::move(edge.arcs)});
+    branches.push_back({-1, 0, leaf, saddle,
+        static_cast<float>(persistenceBetween(leaf, saddle)), std::move(edge.arcs), priority});
     nodeBranch[leaf] = branch;
     for (unsigned n : edge.nodes)
       nodeBranch[n] = branch;

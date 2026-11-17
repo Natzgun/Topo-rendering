@@ -44,6 +44,119 @@ long double score(const TrilinearBranchMeasures &m, TrilinearBranchCriterion cri
   }
   throw std::invalid_argument("Unknown trilinear branch criterion");
 }
+// Equivalent cut-component accumulation for Carr's Combine/Remove/Invert:
+// a tree arc separates two regions; include its native support on either side
+// when evaluating the cost at the opposite endpoint. Keeping both directions
+// matters for nested split/join saddles. No labels participate.
+std::vector<ContourPruningCost> pruningCosts(const TrilinearContourTree &tree,
+    const MedicalVolume &source, TrilinearBranchCriterion criterion,
+    std::size_t budget, const TrilinearBuildOptions &options) {
+  if (criterion == TrilinearBranchCriterion::Persistence) return {};
+  if (criterion != TrilinearBranchCriterion::SampleSupportVolume &&
+      criterion != TrilinearBranchCriterion::SampleSupportHypervolume)
+    throw std::invalid_argument("Unknown hierarchy construction criterion");
+  if (source.dimensions != tree.complex.dimensions ||
+      source.density.size() != tree.vertexRegions.size() ||
+      (tree.nativeSource && tree.nativeSource != &source))
+    throw std::invalid_argument("Pruning costs require the original tree source grid");
+  if (source.density.size() > budget)
+    throw std::length_error("Geometric pruning costs exceed native sample budget");
+  for (int c = 0; c < 4; ++c)
+    for (int r = 0; r < 4; ++r)
+      if (!std::isfinite(source.voxelToPatient[c][r]))
+        throw std::invalid_argument("Nonfinite patient affine");
+  const long double voxel = std::abs(glm::determinant(glm::dmat3(source.voxelToPatient)));
+  if (!std::isfinite(voxel) || voxel <= 0 || source.voxelToPatient[0][3] != 0 ||
+      source.voxelToPatient[1][3] != 0 || source.voxelToPatient[2][3] != 0 ||
+      source.voxelToPatient[3][3] != 1)
+    throw std::invalid_argument("Pruning costs require a nonsingular affine in millimetres");
+  struct Moment {
+    long double volume = 0, integral = 0;
+    Moment &operator+=(const Moment &b) {
+      volume += b.volume; integral += b.integral; return *this;
+    }
+    Moment operator-(const Moment &b) const {
+      return {volume - b.volume, integral - b.integral};
+    }
+  };
+  std::vector<Moment> nodes(tree.nodes.size()), arcs(tree.arcs.size());
+  // Shift the integral to reduce cancellation for a large common HU offset.
+  const long double origin = source.density.empty() ? 0 : source.density.front();
+  const auto dims = source.dimensions;
+  for (std::size_t i = 0; i < source.density.size(); ++i) {
+    if (!(i % 4096)) options.checkpoint(TrilinearBuildStage::Measures, i, source.density.size());
+    if (!std::isfinite(source.density[i]))
+      throw std::invalid_argument("Nonfinite HU in geometric pruning costs");
+    if (!tree.nativeSource &&
+        detail::compare({detail::binary(source.density[i]), 0, 0},
+            tree.complex.nodes[tree.complex.vertexNodes[i]].value) != 0)
+      throw std::invalid_argument("Native HU changed after constructing the tree");
+    const int p[]{int(i % dims.x), int((i / dims.x) % dims.y),
+                  int(i / (std::size_t(dims.x)*dims.y))};
+    long double weight = voxel;
+    for (int axis = 0; axis < 3; ++axis)
+      if (!p[axis] || p[axis] == dims[axis] - 1) weight /= 2;
+    const auto region = tree.vertexRegions[i];
+    if (region.kind == ContourRegion::Kind::Outside)
+      throw std::logic_error("Native support outside the contour tree");
+    auto &m = region.kind == ContourRegion::Kind::Node
+        ? nodes.at(region.index) : arcs.at(region.index);
+    m += {weight, weight*(source.density[i] - origin)};
+  }
+  constexpr unsigned absent = std::numeric_limits<unsigned>::max();
+  std::vector<std::vector<std::pair<unsigned, unsigned>>> adjacent(nodes.size());
+  for (unsigned e = 0; e < arcs.size(); ++e) {
+    const auto &arc = tree.arcs[e];
+    adjacent.at(arc.from).emplace_back(arc.to, e);
+    adjacent.at(arc.to).emplace_back(arc.from, e);
+  }
+  std::vector<unsigned> parent(nodes.size(), absent), parentArc(nodes.size(), absent),
+      root(nodes.size()), order;
+  for (unsigned start = 0; start < nodes.size(); ++start) {
+    if (parent[start] != absent) continue;
+    parent[start] = start; root[start] = start;
+    std::vector<unsigned> pending{start};
+    while (!pending.empty()) {
+      const unsigned n = pending.back(); pending.pop_back(); order.push_back(n);
+      if (!(order.size() % 4096)) options.checkpoint(TrilinearBuildStage::Measures, 0, nodes.size());
+      for (const auto &[other, e] : adjacent[n]) {
+        if (e == parentArc[n]) continue;
+        if (parent[other] != absent)
+          throw std::invalid_argument("Geometric pruning requires a forest");
+        parent[other] = n; parentArc[other] = e; root[other] = start;
+        pending.push_back(other);
+      }
+    }
+  }
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    const unsigned n = *it;
+    if (parent[n] != n) {
+      nodes[parent[n]] += nodes[n];
+      nodes[parent[n]] += arcs[parentArc[n]];
+    }
+  }
+  const auto cost = [&](Moment m, unsigned target) {
+    if (criterion == TrilinearBranchCriterion::SampleSupportVolume)
+      return std::max(0.L, m.volume);
+    const auto &value = tree.nodes[target].value;
+    const long double height = detail::compare(value, {0, 0, 0})*
+        distance(value, {0, 0, 0}) - origin;
+    // Carr section 4.1: |sum(w*f) - h*sum(w)|, a signed Riemann
+    // integral's magnitude, NOT sum(w*|f-h|) used by the display filter.
+    return std::abs(m.integral - height*m.volume);
+  };
+  std::vector<ContourPruningCost> result(arcs.size());
+  for (unsigned n : order) if (parent[n] != n) {
+    const unsigned e = parentArc[n], p = parent[n];
+    Moment childSide = nodes[n]; childSide += arcs[e];
+    const long double towardParent = cost(childSide, p);
+    const long double towardChild = cost(nodes[root[n]] - nodes[n], n);
+    result[e] = tree.arcs[e].from == p
+        ? ContourPruningCost{towardParent, towardChild}
+        : ContourPruningCost{towardChild, towardParent};
+  }
+  return result;
+}
 } // namespace
 Graph trilinearOrderingGraph(const TrilinearContourTree &tree) {
   Graph graph;
@@ -55,14 +168,15 @@ Graph trilinearOrderingGraph(const TrilinearContourTree &tree) {
 }
 TrilinearExploration::TrilinearExploration(const TrilinearContourTree &tree,
     const MedicalVolume &source, std::size_t maxAncestorAccumulations,
-    const TrilinearBuildOptions &options)
-    : hierarchy(trilinearOrderingGraph(tree), [&](unsigned a, unsigned b) {
+    const TrilinearBuildOptions &options, TrilinearBranchCriterion construction)
+    : constructionCriterion(construction),
+      hierarchy(trilinearOrderingGraph(tree), [&](unsigned a, unsigned b) {
         return distance(tree.nodes[a].value, tree.nodes[b].value);
       }, [&](unsigned a, unsigned b) {
         return compareTrilinearCriticalValues(tree.nodes[a].value, tree.nodes[b].value) < 0;
       }, [&] {
         options.checkpoint(TrilinearBuildStage::Measures, 0, 2*source.density.size());
-      }) {
+      }, pruningCosts(tree, source, construction, maxAncestorAccumulations, options)) {
   if (source.dimensions != tree.complex.dimensions || source.density.size() != tree.vertexRegions.size())
     throw std::invalid_argument("Branch measures require the original tree source grid");
   if (tree.nativeSource && tree.nativeSource != &source)
