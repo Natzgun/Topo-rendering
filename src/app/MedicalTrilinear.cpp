@@ -98,6 +98,19 @@ void MedicalView::trilinearBranchEditor() {
     ImGui::BeginDisabled(branch.parent < 0);
     if (ImGui::Button("Select parent")) selectBranch(branch.parent);
     ImGui::EndDisabled();
+    localTrilinearTransferEditor(b);
+  }
+  ImGui::Separator();
+  if (transferChanged) volumeRenderer_.branchTransfer(*exploration_, *branchTransfer_);
+  ImGui::TextWrapped("Stage 5: native trilinear branch TFs and linked selection. "
+      "Magenta marks uncertified GPU classification or an exceeded ray budget; it is not a branch. "
+      "Right-click queries retry uncertain classification with the exact CPU reference.");
+  ImGui::End();
+}
+void MedicalView::localTrilinearTransferEditor(unsigned b) {
+    ImGui::PushID(int(b));
+    bool transferChanged = false;
+    ImGui::Text("Editing original branch %u", b);
     const int inherited = branchTransfer_->source(b, *branches_);
     ImGui::Text("TF source: %s", inherited < 0 ? "global" : inherited == int(b) ? "local" : "ancestor");
     if (inherited >= 0) ImGui::Text("Effective TF supplied by branch %d", inherited);
@@ -162,12 +175,7 @@ void MedicalView::trilinearBranchEditor() {
       }
       ImGui::PopID();
     }
-  }
-  ImGui::Separator();
-  if (transferChanged) volumeRenderer_.branchTransfer(*exploration_, *branchTransfer_);
-  ImGui::TextWrapped("Stage 5: native trilinear branch TFs and linked selection. "
-      "Magenta marks uncertified GPU classification or an exceeded ray budget; it is not a branch. "
-      "Right-click queries retry uncertain classification with the exact CPU reference.");
-  ImGui::End();
+    if (transferChanged) volumeRenderer_.branchTransfer(*exploration_, *branchTransfer_);
+    ImGui::PopID();
 }
 } // namespace topology

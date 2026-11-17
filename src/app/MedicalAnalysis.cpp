@@ -197,6 +197,7 @@ void MedicalView::receiveResult() {
     measuresError_.clear();
     branchTransfer_.reset();
     selectedBranch_ = -1;
+    editingTransferBranch_ = -1;
     graphView_ = {};
     graphComponents_ = graph_.componentCount();
     graphCycles_ = static_cast<int>(graph_.edges.size()) -

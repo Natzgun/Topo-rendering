@@ -407,6 +407,8 @@ void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const Branch
       // domain flag. IDs/row offsets still use discrete buffer fetches.
       const auto domain = tf.overrides[i]->scalarDomain(0, 1);
       tables.emplace_back(domain.center, domain.width, tf.overrides[i]->domain ? 1 : 0, 0);
+      if (tables.size() >= (1u << 24))
+        throw std::length_error("Local TF row offsets exceed exact GPU float storage");
       rows[i] = static_cast<int>(tables.size());
       const auto table = tf.overrides[i]->table();
       tables.insert(tables.end(), table.begin(), table.end());

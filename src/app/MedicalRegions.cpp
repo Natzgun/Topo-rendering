@@ -138,6 +138,12 @@ void MedicalView::regionSelectionEditor() {
     std::snprintf(label, sizeof(label), "%s %u", branches_ ? "Branch" : "Node", id);
     if (ImGui::Checkbox(label, &included))
       editRegionSelection({id}, included ? RegionEdit::Add : RegionEdit::Remove, scope);
+    if (trilinear_) {
+      ImGui::SameLine();
+      ImGui::PushID(int(id));
+      if (ImGui::SmallButton("Local TF")) editingTransferBranch_ = int(id);
+      ImGui::PopID();
+    }
   }
   ImGui::EndChild();
   ImGui::Separator();
@@ -158,7 +164,7 @@ void MedicalView::regionSelectionEditor() {
   if (branches_) {
     if (ImGui::Button("Include descendants"))
       editRegionSelection(selectedRegionIds_, RegionEdit::Add, RegionScope::Subtree);
-    ImGui::TextWrapped("Selection does not edit local TFs or their inheritance. Use One element for branch TF controls.");
+    ImGui::TextWrapped("Selection does not create or edit a TF. Local TF beside a candidate edits only that original branch.");
   }
   ImGui::TextUnformatted("Selected original regions (uncheck to remove only that region)");
   // Snapshot the IDs because removing one rebuilds selectedRegionIds_.
@@ -180,5 +186,9 @@ void MedicalView::regionSelectionEditor() {
   ImGui::SameLine();
   if (ImGui::Button("Clear selection")) select(-1);
   ImGui::TextWrapped("The CT slice stays unchanged by selection and attenuation. Hide Show graph for a wider CT workspace. Blue graph marks explain the selection; a coarse displayed group can be only partially selected. Guides and meshes remain independent references.");
+  if (trilinear_ && editingTransferBranch_ >= 0) {
+    ImGui::Separator();
+    localTrilinearTransferEditor(unsigned(editingTransferBranch_));
+  }
 }
 } // namespace topology

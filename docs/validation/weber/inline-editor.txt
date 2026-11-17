@@ -1,0 +1,36 @@
+P4 (partial) / Weber VI — local editing in the normal exploration popup
+
+Reused the same local trilinear TF editor in the branch-details window and
+both normal selection workflows. Regions together has a Local TF action beside
+each original candidate, including hidden detail. This sets an editing target
+without changing the selection union or creating a TF. One element exposes
+the same editor inline after graph navigation. No parallel TF store/editor.
+Domain changes clear the incompatible original-ID editing target.
+
+The editor reports original branch, effective TF source and visible group;
+editing a grouped child's saved TF explicitly warns that expansion is needed
+to make it effective. Selection, union, grouping and TF creation remain
+different operations. Reference CT slice and native HU are preserved.
+
+Automated UI path:
+- Native CT seeds (1,1,1) and (3,1,1), different equal-HU peak branches.
+- Real ImGui Create local TF button activation in the regional popup for both.
+- Inherit TF, then Undo last local TF edit; both pinned overrides recovered.
+- Collapse/expand preserves curves, native field, reference slice and union.
+- Existing mouse-driven linked selection/navigation, compact popup and resize
+  tests continue to run. This does not substitute for a human manual trial.
+
+Command:
+cmake --build build -j 3 --target topology_lab medical_ui_tests
+prime-run ctest --test-dir build --output-on-failure -R '^trilinear_viewer_smoke$'
+Result: 1/1 pass, 12.33 s; real NVIDIA GL context.
+
+Additional guard: LUT row offsets stored in float branch records must remain
+below 2^24 after adding local-domain headers. Refuse larger offsets rather
+than rounding a discrete TF identity.
+
+Remaining P4: complete exploration-state save/restore, linked continuous
+diagnostics in UI, human walkthrough, vertically linked tree/TF editor,
+and further original-region DVR picking verification under grouping.
+Rollback boundary: shared inline editor entry points, editing target, UI tests
+and LUT offset guard. No tree, native field or cache semantics change.

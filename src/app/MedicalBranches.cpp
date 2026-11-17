@@ -121,6 +121,10 @@ void MedicalView::explorationEditor() {
       ImGui::EndDisabled();
     }
     ImGui::EndChild();
+    if (trilinear_) {
+      ImGui::Separator();
+      localTrilinearTransferEditor(unsigned(selected));
+    }
   }
   ImGui::EndPopup();
 }

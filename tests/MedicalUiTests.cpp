@@ -11,6 +11,32 @@
 
 namespace topology {
 struct MedicalExplorationChecks {
+  static unsigned prepareLocalTransfer(MedicalView &view, glm::ivec2 seed) {
+    view.showBranches_ = false;
+    view.regionalWorkflow_ = true;
+    view.slice_ = 1;
+    view.linkSlicePoint(seed);
+    const auto id = view.exploration_->nativeBranch.at(view.organ_.index(glm::ivec3(seed, 1)));
+    view.editingTransferBranch_ = int(id);
+    return id;
+  }
+  static bool hasLocalTransfer(const MedicalView &view, unsigned branch) {
+    const auto &tf = view.branchTransfer_->overrides.at(branch);
+    return tf && tf->domain;
+  }
+  static void verifyLocalRecovery(MedicalView &view, unsigned a, unsigned b) {
+    const auto before = view.organ_.density;
+    const auto slice = view.slice_;
+    const auto selected = view.regionSelection_.mask;
+    const auto representatives = view.branchTransfer_->representative;
+    view.branchTransfer_->representative = view.branches_->representatives(1e20f);
+    view.filterGraph();
+    view.branchTransfer_->representative = representatives;
+    view.filterGraph();
+    if (!hasLocalTransfer(view, a) || !hasLocalTransfer(view, b) ||
+        view.organ_.density != before || view.slice_ != slice || view.regionSelection_.mask != selected)
+      throw std::runtime_error("Inline TF editing/detail recovery changed HU, CT slice or selection");
+  }
   static void verifyMedicalBaseline(const MedicalView &view) {
     const auto expected = VolumeRenderSettings::anatomical();
     const auto &actual = view.renderSettings_;
@@ -379,6 +405,45 @@ int main(int argc, char **argv) {
     }
     require(view.ready(), "CT preview did not become ready");
     topology::MedicalExplorationChecks::verifyMedicalBaseline(view);
+    // Exercise actual ImGui buttons inside the normal regional popup. Select
+    // original IDs from CT seeds; editing never turns a candidate into a union.
+    glfwSetWindowSize(window.handle(), 1440, 960);
+    const auto regionalPopup = [&]() -> ImGuiWindow * {
+      for (auto *candidate : ImGui::GetCurrentContext()->Windows)
+        if (candidate->Active && (candidate->Flags & ImGuiWindowFlags_Popup))
+          return candidate;
+      return nullptr;
+    };
+    const auto activateLocal = [&](unsigned branch, const char *label) {
+      frame(); frame();
+      auto *popup = regionalPopup();
+      require(popup, "Inline local TF popup did not open");
+      ImGui::SetScrollY(popup, popup->ScrollMax.y);
+      frame(); frame();
+      const int id = int(branch);
+      const auto seed = ImHashData(&id, sizeof(id), popup->ID);
+      ImGui::ActivateItemByID(ImHashStr(label, 0, seed));
+      frame(); frame();
+    };
+    const auto localA = topology::MedicalExplorationChecks::prepareLocalTransfer(view, {1, 1});
+    activateLocal(localA, "Create local TF");
+    require(topology::MedicalExplorationChecks::hasLocalTransfer(view, localA),
+            "CT candidate could not create a local TF inside the regional explorer");
+    const auto localB = topology::MedicalExplorationChecks::prepareLocalTransfer(view, {3, 1});
+    require(localB != localA, "UI CT seeds merged disconnected equal-HU peaks");
+    activateLocal(localB, "Create local TF");
+    require(topology::MedicalExplorationChecks::hasLocalTransfer(view, localB),
+            "Second CT candidate could not keep its own local TF");
+    activateLocal(localB, "Inherit TF");
+    require(!topology::MedicalExplorationChecks::hasLocalTransfer(view, localB),
+            "Inline inherit did not remove the override");
+    activateLocal(localB, "Undo last local TF edit");
+    topology::MedicalExplorationChecks::verifyLocalRecovery(view, localA, localB);
+    for (int escape = 0; escape < 2; ++escape) {
+      ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true); frame();
+      ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frame();
+    }
+    std::cout << "PASS inline CT candidate local TF creation, inherit, undo and detail recovery\n";
     topology::MedicalExplorationChecks::legacy(view);
     for (const auto size : {ImVec2(1000, 760), ImVec2(1440, 960)}) {
       glfwSetWindowSize(window.handle(), int(size.x), int(size.y));
