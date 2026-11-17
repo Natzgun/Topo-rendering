@@ -45,6 +45,42 @@ int main() {
     const auto hidden = trilinearMaterialSample(tree, exploration, transfer, global, position, 50, 100);
     require(hidden.transferSource == parent && transfer.overrides[branch]->points[0].r == 1,
             "LOD grouping must inherit visible TF without erasing hidden local edits");
+    // Independent geometric oracle: x=2 is identically zero. Positive contours
+    // cannot cross that plane; .75 and 1.25 lie on one closed peak contour.
+    transfer.representative = exploration.hierarchy.representatives(0);
+    const glm::dvec3 otherPosition(3.25, 1, 1), sameContour(1.25, 1, 1);
+    const auto other = trilinearMaterialSample(tree, exploration, transfer, global, otherPosition, 50, 100);
+    const auto control = trilinearMaterialSample(tree, exploration, transfer, global, sameContour, 50, 100);
+    require(other.hu == sample.hu && other.branch != branch && control.branch == branch &&
+                control.region.kind == sample.region.kind && control.region.index == sample.region.index,
+            "Equal-HU disconnected contour/control correspondence failed");
+    transfer.overrides[other.branch] = uniform({0, 0, 1, 0});
+    auto &local = *transfer.overrides[branch];
+    local = TransferFunction{};
+    local.domain = TransferFunction::Domain{50, 100};
+    const auto materialA = trilinearMaterialSample(tree, exploration, transfer, global, position, 50, 100);
+    const auto materialB = trilinearMaterialSample(tree, exploration, transfer, global, otherPosition, 50, 100);
+    transfer.remember(branch);
+    local.domain->center = 150;
+    const auto changedA = trilinearMaterialSample(tree, exploration, transfer, global, position, 50, 100);
+    require(changedA.optical != materialA.optical &&
+                trilinearMaterialSample(tree, exploration, transfer, global, otherPosition, 50, 100).optical == materialB.optical,
+            "Local scalar domain edit changed the other contour");
+    require(trilinearMaterialSample(tree, exploration, transfer, global, position, -600, 1500).optical == changedA.optical,
+            "Shared window moved a pinned local curve");
+    require(transfer.undo() &&
+                trilinearMaterialSample(tree, exploration, transfer, global, position, 50, 100).optical == materialA.optical,
+            "TF undo did not restore its scalar domain");
+    transfer.remember(branch);
+    transfer.overrides[branch].reset();
+    require(transfer.undo() &&
+                trilinearMaterialSample(tree, exploration, transfer, global, position, 50, 100).optical == materialA.optical,
+            "Inherit/undo lost the saved local curve");
+    transfer.representative = exploration.hierarchy.representatives(1000);
+    transfer.representative = exploration.hierarchy.representatives(0);
+    require(trilinearMaterialSample(tree, exploration, transfer, global, position, 50, 100).optical == materialA.optical &&
+                trilinearMaterialSample(tree, exploration, transfer, global, otherPosition, 50, 100).optical == materialB.optical,
+            "Collapse/expand lost independent scalar domains or TFs");
     transfer = BranchTransfer(exploration.hierarchy);
     TrilinearRaySettings settings;
     settings.stepMm = .7;

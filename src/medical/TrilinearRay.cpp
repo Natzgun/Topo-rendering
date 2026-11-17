@@ -30,8 +30,7 @@ TrilinearMaterialSample trilinearMaterialSample(const TrilinearContourTree &tree
   result.transferSource = transfer.source(result.branch, exploration.hierarchy);
   const auto &tf = result.transferSource < 0 ? global : *transfer.overrides.at(result.transferSource);
   const long double hu = sample.value.convert_to<long double>();
-  const float normalized = float(std::clamp((hu - center)/width + .5L, 0.L, 1.L));
-  result.optical = tf.sample(normalized);
+  result.optical = tf.sampleScalar(hu, float(center), float(width));
   for (int i = 0; i < 4; ++i) if (!std::isfinite(result.optical[i]) || result.optical[i] < 0)
     throw std::invalid_argument("Trilinear TF requires finite nonnegative RGB and extinction");
   return result;

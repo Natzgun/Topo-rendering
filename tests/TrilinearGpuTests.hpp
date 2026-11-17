@@ -196,7 +196,47 @@ inline void nativeTrilinearGpuTests(VolumeRenderer &renderer) {
   renderer.branchTransfer(peaksExploration, peaksTransfer);
   require(glm::length(renderer.materialGpu(editedPosition, 50, 100) - inherited.points[0]) < .0001f &&
               peaksTransfer.overrides[child]->points[0] == local.points[0],
-          "Native GPU LOD must inherit visible TF without deleting hidden edits");
+           "Native GPU LOD must inherit visible TF without deleting hidden edits");
+  peaksTransfer.representative = peaksExploration.hierarchy.representatives(0);
+  const glm::vec3 a(.75f, 1, 1), b(3.25f, 1, 1), same(1.25f, 1, 1);
+  const auto ownerA = renderer.classifyGpu(a), ownerB = renderer.classifyGpu(b);
+  require(ownerA.y == 75 && ownerB.y == 75 && ownerA.x >= 0 && ownerB.x >= 0 &&
+              ownerA.x != ownerB.x && renderer.classifyGpu(same) == ownerA,
+          "Equal-HU disconnected contour/same-contour GPU control failed");
+  peaksTransfer.overrides[int(ownerA.x)] = local;
+  TransferFunction blue;
+  for (auto &point : blue.points) point = {0, 0, 1, 0};
+  peaksTransfer.overrides[int(ownerB.x)] = blue;
+  renderer.branchTransfer(peaksExploration, peaksTransfer);
+  renderer.selectBranch(-1); // No gold, isolation, guides or HU band.
+  require(glm::length(renderer.materialGpu(a, 50, 100) - local.points[0]) < .0001f &&
+              glm::length(renderer.materialGpu(b, 50, 100) - blue.points[0]) < .0001f,
+          "Same-HU branches did not receive independent red/opaque and blue/transparent TFs");
+  TransferFunction ramp;
+  ramp.domain = TransferFunction::Domain{50, 100};
+  peaksTransfer.overrides[int(ownerA.x)] = ramp;
+  renderer.branchTransfer(peaksExploration, peaksTransfer);
+  const auto pinned = renderer.materialGpu(a, 50, 100);
+  // The existing 512-entry GPU LUT straddles interior control knots (including
+  // .75). Compare its interpolation explicitly, not an exact 5-knot CPU curve.
+  const auto rampTable = ramp.table();
+  const float index = .75f * (rampTable.size() - 1);
+  const auto expectedPinned = glm::mix(rampTable[unsigned(index)], rampTable[unsigned(index) + 1],
+      index - std::floor(index));
+  require(glm::length(pinned - expectedPinned) < .00001f &&
+              glm::length(pinned - ramp.sampleScalar(75, 50, 100)) < .001f &&
+              glm::length(renderer.materialGpu(a, -600, 1500) - pinned) < .0001f,
+          "GPU pinned local HU axis differs from CPU or moves with the shared window");
+  peaksTransfer.remember(unsigned(ownerA.x));
+  peaksTransfer.overrides[int(ownerA.x)]->domain->center = 150;
+  renderer.branchTransfer(peaksExploration, peaksTransfer);
+  require(glm::length(renderer.materialGpu(a, 50, 100) - pinned) > .1f &&
+              glm::length(renderer.materialGpu(b, 50, 100) - blue.points[0]) < .0001f,
+          "GPU local domain edit changed unrelated material");
+  require(peaksTransfer.undo(), "GPU TF edit undo unavailable");
+  renderer.branchTransfer(peaksExploration, peaksTransfer);
+  require(glm::length(renderer.materialGpu(a, 50, 100) - pinned) < .0001f,
+          "GPU did not restore the local domain after undo");
 
   MedicalVolume plateau;
   plateau.dimensions = {3, 3, 3}; plateau.density.assign(27, 40);

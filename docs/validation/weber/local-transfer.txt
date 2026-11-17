@@ -1,0 +1,50 @@
+P1/P3 / Weber III, VII.A — independent scalar domains and material evidence
+
+Reused: exact production lookup, BranchTransfer inheritance and 512-entry LUTs,
+CPU material/ray reference, existing GPU optical path and test harness.
+No alternate renderer or label-based segmentation.
+
+Correction: MedicalTrilinear formerly exposed topologyCenter_/topologyWidth_
+as "Branch TF level/window". These were shared by every branch. Local TFs now
+carry an optional pinned HU domain; new local edits capture the effective
+domain, inherited curves carry their domain, global/unpinned curves retain the
+shared display domain. GPU LUT headers carry this domain; IDs are not filtered.
+Grouping still starts TF lookup at the visible representative. Hidden edits
+are retained, explicitly reported and restored on expansion.
+Local inherit/reset and bounded undo (128 edits) include knots and domains;
+undo is chronological across local branch edits, not selection/grouping.
+
+Discriminating tests:
+- A=(.75,1,1), B=(3.25,1,1), A'=(1.25,1,1), all HU=75.
+- Domain is the full connected 5x3x3 field, two peaks at HU=100.
+- x=2 is identically zero: an independent separation certificate at HU=75.
+- CPU and raw GPU give distinct owners for A/B, same owner for A/A'.
+- A red/extinction .5, B blue/extinction 0; no gold highlight, isolation,
+  guide, HU band or selection attenuation in material queries.
+- Pin A's domain to [0,100]; changing its level changes A but not B.
+- Changing shared display level/window does not move pinned A.
+- Undo and collapse/expand recover both saved curves and their domains.
+- Existing uniform-material optimization remains keyed to effective LUT
+  rows; different local rows disable it. The plateau render/pick test still
+  exercises the uniform shortcut and transparency.
+
+Numerical detail: CPU samples the five-knot curve directly; GPU interpolates
+its existing 512-sample LUT. A control knot at normalized .75 falls between GPU
+entries. Test compares the exact interpolated GPU LUT (<1e-5 vector error) and
+bounds the difference to the analytical curve (<1e-3); no classifier tolerance
+or arbitrary parent assignment was introduced.
+
+Commands/results:
+cmake --build build -j 3 — all targets compiled.
+prime-run ctest --test-dir build --output-on-failure -R '^(transfer_function_invariants|trilinear_ray_reference|transfer_rendering|region_rendering|trilinear_viewer_smoke)$'
+CPU curve/ray, region rendering and real UI smoke passed. Initial new GPU
+assertion exposed the LUT approximation above; corrected to explicitly model
+the existing table, rather than silently claim exact knot interpolation.
+cmake --build build -j 3 --target transfer_rendering_tests
+prime-run ctest --test-dir build --output-on-failure -R '^transfer_rendering$'
+Result: 1/1 pass, 2.75 s.
+
+Limits: this validates local TF/material separation, not cancellation tubes,
+hypervolume-built hierarchy, clinical-scale performance or all P1 cases.
+Rollback boundary: optional TF domains, local history/UI, LUT headers and the
+tests accompanying this behavior. No topology/cache payload was changed.

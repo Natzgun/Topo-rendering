@@ -403,6 +403,10 @@ void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const Branch
   std::vector<glm::vec4> tables;
   for (unsigned i = 0; i < b.branches.size(); ++i)
     if (tf.overrides[i]) {
+      // Header immediately before each LUT: pinned scalar domain or shared
+      // domain flag. IDs/row offsets still use discrete buffer fetches.
+      const auto domain = tf.overrides[i]->scalarDomain(0, 1);
+      tables.emplace_back(domain.center, domain.width, tf.overrides[i]->domain ? 1 : 0, 0);
       rows[i] = static_cast<int>(tables.size());
       const auto table = tf.overrides[i]->table();
       tables.insert(tables.end(), table.begin(), table.end());

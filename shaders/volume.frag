@@ -422,6 +422,9 @@ vec4 optical(float value, int branch) {
     float count = float(textureSize(transferTexture, 0));
     return texture(transferTexture, (normalized * (count - 1.0) + 0.5) / count);
   }
+  vec4 domain = texelFetch(branchTables, offset - 1);
+  if (domain.z > 0.0)
+    normalized = clamp((value - domain.x) / domain.y + 0.5, 0.0, 1.0);
   float index = normalized * 511.0;
   int a = int(floor(index)), b = min(a + 1, 511);
   return mix(texelFetch(branchTables, offset + a), texelFetch(branchTables, offset + b), fract(index));

@@ -3,11 +3,18 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
+#include <stdexcept>
 
 namespace topology {
 // RGB and extinction (mm^-1), not opacity per ray-marching sample.
-// Knot positions are fixed in window-normalized HU space.
+// Knot positions are uniform within a scalar domain. Local overrides may pin
+// that domain; absent a domain, the explicit shared window/level is used.
 struct TransferFunction {
+  struct Domain {
+    float center = 40, width = 400;
+  };
+  std::optional<Domain> domain;
   std::array<glm::vec4, 5> points{{
       {0.12f, 0.22f, 0.32f, 0.f},
       {0.35f, 0.48f, 0.56f, 0.015f},
@@ -32,6 +39,16 @@ struct TransferFunction {
     const float x = std::clamp(value, 0.f, 1.f) * (points.size() - 1);
     const auto i = std::min(static_cast<std::size_t>(x), points.size() - 2);
     return glm::mix(points[i], points[i + 1], x - i);
+  }
+  Domain scalarDomain(float sharedCenter, float sharedWidth) const {
+    const auto result = domain.value_or(Domain{sharedCenter, sharedWidth});
+    if (!std::isfinite(result.center) || !std::isfinite(result.width) || result.width < 1)
+      throw std::invalid_argument("TF domain requires finite level and window >= 1");
+    return result;
+  }
+  glm::vec4 sampleScalar(long double value, float sharedCenter, float sharedWidth) const {
+    const auto d = scalarDomain(sharedCenter, sharedWidth);
+    return sample(float(std::clamp((value - d.center)/d.width + .5L, 0.L, 1.L)));
   }
 
   static float opacity(float extinction, float distanceMm, float scale) {

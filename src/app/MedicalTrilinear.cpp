@@ -100,25 +100,66 @@ void MedicalView::trilinearBranchEditor() {
     ImGui::EndDisabled();
     const int inherited = branchTransfer_->source(b, *branches_);
     ImGui::Text("TF source: %s", inherited < 0 ? "global" : inherited == int(b) ? "local" : "ancestor");
-    ImGui::InputFloat("Branch TF level (HU)", &topologyCenter_);
-    ImGui::InputFloat("Branch TF window (HU)", &topologyWidth_);
-    if (!std::isfinite(topologyCenter_)) topologyCenter_ = 40;
-    if (!std::isfinite(topologyWidth_)) topologyWidth_ = 400;
-    topologyWidth_ = std::max(1.f, topologyWidth_);
+    if (inherited >= 0) ImGui::Text("Effective TF supplied by branch %d", inherited);
+    if (branchTransfer_->representative[b] != b)
+      ImGui::TextWrapped("Grouped under branch %u. Saved local edits resume when expanded.",
+          branchTransfer_->representative[b]);
     auto &tf = branchTransfer_->overrides[b];
     if (!tf) {
       if (ImGui::Button("Create local TF")) {
+        branchTransfer_->remember(b);
         tf = inherited < 0 ? transfer_ : *branchTransfer_->overrides[inherited];
+        if (!tf->domain) tf->domain = TransferFunction::Domain{topologyCenter_, topologyWidth_};
         transferChanged = true;
       }
-    } else if (ImGui::Button("Inherit TF")) { tf.reset(); transferChanged = true; }
+    } else if (ImGui::Button("Inherit TF")) {
+      branchTransfer_->remember(b);
+      tf.reset(); transferChanged = true;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(branchTransfer_->history.empty());
+    if (ImGui::Button("Undo last local TF edit")) {
+      branchTransfer_->undo();
+      transferChanged = true;
+    }
+    ImGui::EndDisabled();
+    if (tf) {
+      auto domain = tf->scalarDomain(topologyCenter_, topologyWidth_);
+      const bool levelChanged = ImGui::InputFloat("Local TF level (HU)", &domain.center);
+      const bool widthChanged = ImGui::InputFloat("Local TF window (HU)", &domain.width);
+      if (levelChanged || widthChanged) {
+        if (std::isfinite(domain.center) && std::isfinite(domain.width) && domain.width >= 1) {
+          branchTransfer_->remember(b);
+          tf->domain = domain;
+          transferChanged = true;
+        }
+      }
+      ImGui::TextDisabled("Local axis only. Display window/level affects unpinned TFs.");
+      if (ImGui::Button("Reset local TF")) {
+        branchTransfer_->remember(b);
+        tf = TransferFunction::softTissue();
+        tf->domain = domain;
+        transferChanged = true;
+      }
+    }
     if (tf) for (unsigned i = 0; i < tf->points.size(); ++i) {
       ImGui::PushID(int(i));
-      ImGui::Text("%.1f HU", topologyCenter_ + topologyWidth_*(float(i)/(tf->points.size() - 1) - .5f));
+      const auto domain = tf->scalarDomain(topologyCenter_, topologyWidth_);
+      ImGui::Text("%.1f HU", domain.center + domain.width*(float(i)/(tf->points.size() - 1) - .5f));
+      const auto before = *tf;
       transferChanged |= ImGui::ColorEdit3("Color", &tf->points[i].x);
+      if (ImGui::IsItemActivated()) {
+        const auto current = *tf;
+        *tf = before; branchTransfer_->remember(b); *tf = current;
+      }
       ImGui::SameLine();
       ImGui::SetNextItemWidth(140);
+      const auto beforeExtinction = *tf;
       transferChanged |= ImGui::SliderFloat("Extinction (1/mm)", &tf->points[i].w, 0, 1, "%.3f");
+      if (ImGui::IsItemActivated()) {
+        const auto current = *tf;
+        *tf = beforeExtinction; branchTransfer_->remember(b); *tf = current;
+      }
       ImGui::PopID();
     }
   }

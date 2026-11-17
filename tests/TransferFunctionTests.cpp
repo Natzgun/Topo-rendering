@@ -47,5 +47,14 @@ int main() {
     for (int c = 0; c < 4; ++c)
       require(std::isfinite(entry[c]) && entry[c] >= 0 && entry[c] <= 1,
               "Appearance preset must produce bounded finite material values");
+  tf.domain = TransferFunction::Domain{50, 100};
+  const auto fixed = tf.sampleScalar(75, 40, 400);
+  require(fixed == tf.sample(.75f) && tf.sampleScalar(75, -600, 1500) == fixed,
+          "Pinned scalar knots must not move with the shared display window");
+  tf.domain = TransferFunction::Domain{0, 0};
+  bool invalidDomain = false;
+  try { tf.sampleScalar(75, 40, 400); }
+  catch (const std::invalid_argument &) { invalidDomain = true; }
+  require(invalidDomain, "Invalid local domain accepted");
   std::cout << "Transfer function invariants passed\n";
 }
