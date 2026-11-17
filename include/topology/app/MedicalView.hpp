@@ -60,7 +60,6 @@ private:
   void analysisControls();
   void displayControls(float range);
   void transferEditor(bool heightDisplay, float &center, float &width);
-  void qualityEditor();
   void hybridEditor();
   void filterGraph();
   void linkSliceRegion();
@@ -172,10 +171,8 @@ private:
   VolumeRenderSettings renderSettings_;
   Renderer graphRenderer_;
   Camera camera_;
-  Camera graphCamera_;
   GraphView2D graphView_;
-  std::vector<glm::vec3> graphPositions_;
-  bool showGraph_ = true, graph3D_ = false, graphDragging_ = false, graphMoved_ = false;
+  bool showGraph_ = true, graphDragging_ = false, graphMoved_ = false;
   int label_ = 1, field_ = 0, mode_ = 0, intervals_ = 16;
   int selected_ = -1, initialSelection_ = -1, minimumSize_ = 32, slice_ = 0;
   float overlap_ = 0.35f, sweep_ = 0.5f, center_ = 40, width_ = 400,

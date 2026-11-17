@@ -26,7 +26,6 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
   caseNumber_ = caseNumber;
   caseInput_ = caseNumber >= 0 ? caseNumber : 8;
   camera_.distance = 5.0f;
-  graphCamera_.distance = 5.3f;
   if (field_ == 0)
     anatomicalAppearance();
   renderSettings_.contextOpacity = .15f;
@@ -66,9 +65,6 @@ void MedicalView::filterGraph() {
       }
     }
   }
-  graphPositions_.clear();
-  if (graph3D_)
-    graphPositions_ = graphLayout3D(visible_, organ_.minimum, organ_.maximum);
   if (!regionSelectionActive_ && !studyBaselineActive_) select(-1);
   updateRegionHighlights();
 }
@@ -360,7 +356,7 @@ bool MedicalView::frame(int fw, int fh) {
       sliceSize(leftWidth, contentHeight * 0.41f - 8);
   const ImVec2 graphTitlePos(leftWidth + 24, 174);
   const bool hasGraph = mode_ != 5 || bool(trilinear_);
-  const float axisGutter = graph3D_ || !hasGraph ? 0.f : 88.f;
+  const float axisGutter = !hasGraph ? 0.f : 88.f;
   const ImVec2 graphPos(leftWidth + 24 + axisGutter, 234);
   const ImVec2 graphSize(std::max(1.f, size.x - leftWidth - 36 - axisGutter),
                          contentHeight - 60);
@@ -454,10 +450,7 @@ bool MedicalView::frame(int fw, int fh) {
         graphDragging_ = true;
         graphMoved_ = false;
       }
-      if (graph3D_)
-        graphCamera_.distance = std::clamp(
-            graphCamera_.distance - io.MouseWheel * 0.4f, 2.5f, 18.f);
-      else if (io.MouseWheel != 0)
+      if (io.MouseWheel != 0)
         graphView_.zoomAt(
             std::exp(io.MouseWheel * 0.2f),
             {io.MousePos.x - graphPos.x, io.MousePos.y - graphPos.y},
@@ -465,23 +458,14 @@ bool MedicalView::frame(int fw, int fh) {
     }
     if (showGraph_ && graphDragging_ && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
       graphMoved_ = true;
-      if (graph3D_) {
-        graphCamera_.yaw -= io.MouseDelta.x * 0.008f;
-        graphCamera_.pitch = std::clamp(
-            graphCamera_.pitch + io.MouseDelta.y * 0.008f, -1.35f, 1.35f);
-      } else
-        graphView_.pan({io.MouseDelta.x, io.MouseDelta.y},
-                       {graphSize.x, graphSize.y});
+      graphView_.pan({io.MouseDelta.x, io.MouseDelta.y},
+                     {graphSize.x, graphSize.y});
     }
     if (showGraph_ && graphDragging_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
       if (!graphMoved_ && inside(graphPos, graphSize)) {
         const glm::vec2 pixel(io.MousePos.x - graphPos.x,
                               io.MousePos.y - graphPos.y);
-        if (graph3D_)
-          select(pickGraphNode(graphPositions_,
-                               graphCamera_.matrix(graphSize.x / graphSize.y),
-                               {graphSize.x, graphSize.y}, pixel));
-        else {
+        {
           const auto p = graphView_.position(pixel, {graphSize.x, graphSize.y},
                                              organ_.minimum, organ_.maximum);
           const auto b = graphView_.bounds(organ_.minimum, organ_.maximum);
@@ -585,11 +569,7 @@ bool MedicalView::frame(int fw, int fh) {
     std::cout << "CT preview rendered while topology pending\n";
     previewFrameReported_ = true;
   }
-  if (showGraph_ && hasGraph && graph3D_)
-    graphRenderer_.drawGraph3D(vp(graphPos, graphSize), visible_,
-                               graphPositions_, graphCamera_, organ_.minimum,
-                               organ_.maximum, threshold, selected_, regionNodeHighlights_, regionEdgeHighlights_);
-  else if (showGraph_ && hasGraph)
+  if (showGraph_ && hasGraph)
     graphRenderer_.drawGraph(vp(graphPos, graphSize), visible_, organ_.minimum,
                              organ_.maximum, threshold, false, selected_,
                               mode_ == 0, graphView_, regionNodeHighlights_, regionEdgeHighlights_);
@@ -597,18 +577,10 @@ bool MedicalView::frame(int fw, int fh) {
   auto *text = ImGui::GetBackgroundDrawList();
   if (showGraph_ && branches_ && selectedBranch_ >= 0) {
     const auto bounds = graphView_.bounds(organ_.minimum, organ_.maximum);
-    const auto matrix = graphCamera_.matrix(graphSize.x / graphSize.y);
     const auto screen = [&](unsigned node) {
-      glm::vec2 uv;
-      if (graph3D_) {
-        const auto p = matrix * glm::vec4(graphPositions_[node], 1);
-        if (p.w <= 0) return ImVec2(-1e6f, -1e6f);
-        uv = glm::vec2(p) / p.w * 0.5f + 0.5f;
-      } else {
-        const auto p = visible_.nodes[node].position;
-        uv = {(p.x - bounds.x) / (bounds.y - bounds.x),
-              (p.y - bounds.z) / (bounds.w - bounds.z)};
-      }
+      const auto p = visible_.nodes[node].position;
+      const glm::vec2 uv((p.x - bounds.x) / (bounds.y - bounds.x),
+                         (p.y - bounds.z) / (bounds.w - bounds.z));
       return ImVec2(graphPos.x + uv.x * graphSize.x,
                     graphPos.y + (1 - uv.y) * graphSize.y);
     };
@@ -695,7 +667,7 @@ bool MedicalView::frame(int fw, int fh) {
       ? treePending_ ? "Computing tree..."
                      : "Compute tree to explore branches."
       : bounds);
-  if (hasGraph && !graph3D_) {
+  if (hasGraph) {
     const auto b = graphView_.bounds(organ_.minimum, organ_.maximum);
     const int digits = std::clamp(static_cast<int>(std::ceil(-std::log10(
                                       std::max(1e-6f, (b.w - b.z) / 8)))) +

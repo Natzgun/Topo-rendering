@@ -404,31 +404,6 @@ int main(int argc, char **argv) {
         if (i)
           graph.edges.push_back({i - 1, i, {}});
       }
-      const auto layout = graphLayout3D(graph, 0, 4);
-      require(layout == graphLayout3D(graph, 0, 4),
-              "3D layout must be deterministic");
-      require(layout.size() == graph.nodes.size(), "3D layout lost node IDs");
-      for (unsigned i = 0; i < layout.size(); ++i) {
-        require(std::isfinite(layout[i].x) && std::isfinite(layout[i].z),
-                "Nonfinite 3D layout");
-        require(std::abs(layout[i].y -
-                         (3 * graph.nodes[i].position.y / 4 - 1.5f)) < 1e-6f,
-                "Layout altered scalar height");
-        require(graph.nodes[i].members == std::vector<unsigned>{i},
-                "Layout altered ROI membership");
-      }
-      require(glm::length(layout[0] - layout[5]) > 0.01f,
-              "Same-height nodes collapsed");
-      require(graphLayout3D({}, 0, 0).empty(), "Empty layout failed");
-      require(pickGraphNode({{0, 0, 0.5f}, {0, 0, -0.5f}}, glm::mat4(1),
-                            {200, 200}, {100, 100}) == 1,
-              "Picking must choose the front overlapping node");
-      require(pickGraphNode({{0, 0, 2}}, glm::mat4(1), {200, 200},
-                            {100, 100}) == -1,
-              "Picking selected a clipped node");
-      require(pickGraphNode({{0, 0, 0}}, glm::mat4(1), {200, 200}, {20, 20}) ==
-                  -1,
-              "Background picking must clear selection");
       const auto flat = graphLayout2D(graph);
       require(flat == graphLayout2D(graph), "2D layout must be deterministic");
       for (unsigned i = 0; i < flat.size(); ++i) {

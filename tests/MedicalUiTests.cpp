@@ -11,6 +11,26 @@
 
 namespace topology {
 struct MedicalExplorationChecks {
+  static void verifyMedicalBaseline(const MedicalView &view) {
+    const auto expected = VolumeRenderSettings::anatomical();
+    const auto &actual = view.renderSettings_;
+    if (actual.shading != expected.shading || actual.jitter != expected.jitter ||
+        actual.smoothNormals != expected.smoothNormals || actual.smoothMask != expected.smoothMask ||
+        actual.linearCompositing != expected.linearCompositing || actual.ambient != expected.ambient ||
+        actual.stepVoxels != .5f || actual.shadows || actual.ambientOcclusion ||
+        view.center_ != 40 || view.width_ != 400 || view.opacity_ != 1 ||
+        view.transfer_.points != TransferFunction::softTissue().points)
+      throw std::runtime_error("Removing medical quality controls changed the baseline appearance");
+    if (view.trilinear_) {
+      for (unsigned i = 0; i < view.graph_.nodes.size(); ++i) {
+        const auto &value = view.trilinear_->nodes[i].value;
+        const float hu = float(value.a.convert_to<long double>() +
+            value.b.convert_to<long double>()*std::sqrt(value.d.convert_to<long double>()));
+        if (view.graph_.nodes[i].position.y != hu)
+          throw std::runtime_error("Medical 2D graph displays ordering ranks as HU");
+      }
+    }
+  }
   static void studyChecks(MedicalView &view, const std::filesystem::path &directory) {
     const auto original = view.organ_.density;
     view.labelSlice_.reset();
@@ -296,32 +316,6 @@ void allBranchGeometryTest(unsigned leaves) {
   require(bytes <= 2 * 1024 * 1024, "All-branch drawing allocated an unbounded GPU geometry buffer");
   std::cout << "PASS " << graph.nodes.size() << " graph nodes retained; GPU geometry buffer " << bytes << " bytes\n";
 
-  if (leaves == 20000) {
-    const auto render3d = [&](const topology::Graph &g, const std::vector<glm::vec3> &positions) {
-      GLuint query = 0, primitives = 0;
-      glGenQueries(1, &query);
-      glBeginQuery(GL_PRIMITIVES_GENERATED, query);
-      renderer.drawGraph3D({0, 0, 32, 32}, g, positions, topology::Camera{}, 0, 1, .5f, -1);
-      glEndQuery(GL_PRIMITIVES_GENERATED);
-      glGetQueryObjectuiv(query, GL_QUERY_RESULT, &primitives);
-      glDeleteQueries(1, &query);
-      return primitives;
-    };
-    std::vector<glm::vec3> positions;
-    for (const auto &node : graph.nodes) positions.emplace_back(node.position, 0);
-    const auto background3d = render3d({}, {});
-    require(render3d(graph, positions) == background3d + leaves * 2 + leaves + 1,
-            "Batched 3D graph lost nodes or edges");
-    GLint program = 0, screenSpace = -1;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    glGetUniformiv(program, glGetUniformLocation(program, "screenSpace"), &screenSpace);
-    require(screenSpace == 0, "3D graph inherited 2D marker sizing");
-    require(render(graph) == triangles, "Returning to 2D changed the all-branch graph");
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    glGetUniformiv(program, glGetUniformLocation(program, "screenSpace"), &screenSpace);
-    require(screenSpace == 1, "2D graph inherited 3D marker sizing");
-  }
-
   topology::Buffer buffer;
   std::vector<topology::RenderVertex> vertices(3);
   buffer.upload(vertices, {0, 1, 2});
@@ -384,6 +378,7 @@ int main(int argc, char **argv) {
       require(view.error().empty(), view.error().c_str());
     }
     require(view.ready(), "CT preview did not become ready");
+    topology::MedicalExplorationChecks::verifyMedicalBaseline(view);
     topology::MedicalExplorationChecks::legacy(view);
     for (const auto size : {ImVec2(1000, 760), ImVec2(1440, 960)}) {
       glfwSetWindowSize(window.handle(), int(size.x), int(size.y));

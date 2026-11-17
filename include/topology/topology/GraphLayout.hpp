@@ -19,13 +19,4 @@ struct GraphView2D {
   void focus(glm::vec2 point, float minimum, float maximum);
 };
 
-// Display coordinates only: y preserves normalized scalar value, x/z separate
-// branches.
-std::vector<glm::vec3> graphLayout3D(const Graph &graph, float minimum,
-                                     float maximum);
-// Pixels use top-left origin. Depth decides between overlapping node hit
-// targets.
-int pickGraphNode(const std::vector<glm::vec3> &positions,
-                  const glm::mat4 &matrix, glm::vec2 size, glm::vec2 pixel,
-                  float radius = 10.f);
 } // namespace topology

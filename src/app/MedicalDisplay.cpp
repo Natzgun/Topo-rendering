@@ -114,15 +114,10 @@ void MedicalView::displayControls(float range) {
   ImGui::Checkbox("Show graph", &showGraph_);
   if (showGraph_ && (mode_ != 5 || trilinear_)) {
     ImGui::SameLine();
-    if (ImGui::Checkbox("3D graph", &graph3D_) && graph3D_ && graphPositions_.empty())
-      graphPositions_ = graphLayout3D(visible_, organ_.minimum, organ_.maximum);
-    ImGui::SameLine();
     if (ImGui::SmallButton("Reset view")) {
-      graphCamera_ = Camera{};
-      graphCamera_.distance = 5.3f;
       graphView_ = {};
     }
-    if (!graph3D_ && selected_ >= 0) {
+    if (selected_ >= 0) {
       ImGui::SameLine();
       if (ImGui::SmallButton("Focus ROI"))
         graphView_.focus(visible_.nodes[selected_].position, organ_.minimum, organ_.maximum);
@@ -161,10 +156,6 @@ void MedicalView::displayControls(float range) {
       showBranches_ = !showBranches_;
   }
   transferEditor(heightDisplay, displayCenter, displayWidth);
-  sameLineIfFits("DVR quality...");
-  if (ImGui::Button("DVR quality..."))
-    ImGui::OpenPopup("DVR quality");
-  qualityEditor();
   sameLineIfFits("Hybrid...");
   if (ImGui::Button("Hybrid...")) ImGui::OpenPopup("Hybrid surfaces and volume");
   hybridEditor();
@@ -287,59 +278,4 @@ void MedicalView::transferEditor(bool heightDisplay, float &displayCenter,
   ImGui::EndPopup();
 }
 
-void MedicalView::qualityEditor() {
-  if (!ImGui::BeginPopup("DVR quality"))
-    return;
-  ImGui::BeginDisabled(field_ != 0);
-  if (ImGui::Button("Anatomical soft tissue"))
-    anatomicalAppearance();
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  if (ImGui::Button("Basic lighting"))
-    renderSettings_ = VolumeRenderSettings{}.withSelectionFrom(renderSettings_);
-  ImGui::SameLine();
-  if (ImGui::Button("Detailed lighting (slower)"))
-    renderSettings_ = VolumeRenderSettings::detailed().withSelectionFrom(renderSettings_);
-  ImGui::TextDisabled("Illustrative appearance, not tissue identification.");
-  ImGui::Checkbox("Interactive quality", &renderSettings_.adaptiveQuality);
-  ImGui::TextDisabled(
-      "During interaction: coarser rays, no shadows/AO; restored on release.");
-  ImGui::Checkbox("Gradient lighting", &renderSettings_.shading);
-  ImGui::BeginDisabled(!renderSettings_.shading);
-  ImGui::Checkbox("Smooth lighting normals", &renderSettings_.smoothNormals);
-  if (renderSettings_.smoothNormals)
-    ImGui::SliderFloat("Normal radius", &renderSettings_.normalRadiusMm,
-                       0.25f, 5.f, "%.2f mm");
-  if (renderSettings_.smoothNormals)
-    ImGui::TextDisabled("Filtered organ normals only; CT detail stays native.");
-  ImGui::Checkbox("Local volumetric shadows (slower)", &renderSettings_.shadows);
-  if (renderSettings_.shadows) {
-    ImGui::SliderFloat("Shadow reach", &renderSettings_.shadowDistanceMm, 1,
-                       100, "%.0f mm");
-    ImGui::SliderFloat("Shadow strength", &renderSettings_.shadowStrength, 0, 1);
-  }
-  ImGui::SliderFloat("Ambient fill", &renderSettings_.ambient, 0.1f, 1);
-  ImGui::Checkbox("Ambient occlusion (slower)", &renderSettings_.ambientOcclusion);
-  if (renderSettings_.ambientOcclusion) {
-    ImGui::SliderFloat("AO reach", &renderSettings_.aoDistanceMm, 0.5f, 20.f,
-                       "%.1f mm");
-    ImGui::SliderFloat("AO strength", &renderSettings_.aoStrength, 0, 1);
-  }
-  ImGui::EndDisabled();
-  ImGui::Checkbox("Linear-light compositing", &renderSettings_.linearCompositing);
-  ImGui::Checkbox("Ray jitter", &renderSettings_.jitter);
-  ImGui::Checkbox("Smooth organ boundary", &renderSettings_.smoothMask);
-  if (branches_ && renderSettings_.smoothMask)
-    ImGui::TextWrapped(
-        "PL boundary opacity fades inward, without changing branch ownership. "
-        "Disable to inspect thin regions with the original cube boundary.");
-  bool fine = renderSettings_.stepVoxels < 0.5f;
-  if (ImGui::Checkbox("Fine sampling (slower)", &fine))
-    renderSettings_.stepVoxels = fine ? 0.25f : 0.5f;
-  ImGui::TextDisabled(
-      "Display only; native CT, topology and ROI stay unchanged.");
-  ImGui::TextDisabled("Jitter reduces coherent bands but may add fine grain.");
-  ImGui::TextDisabled("Shadows are approximate; compare with unlit CT views.");
-  ImGui::EndPopup();
-}
 } // namespace topology

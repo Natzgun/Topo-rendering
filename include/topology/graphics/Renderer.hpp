@@ -35,12 +35,6 @@ public:
                  const std::vector<uint8_t> &highlightedEdges = {});
   static glm::vec2 graphPosition(glm::vec2 pixel, glm::vec2 size, float minimum,
                                  float maximum);
-  void drawGraph3D(Viewport viewport, const Graph &graph,
-                   const std::vector<glm::vec3> &positions,
-                   const Camera &camera, float minimum, float maximum,
-                   float height, int selected,
-                   const std::vector<uint8_t> &highlightedNodes = {},
-                   const std::vector<uint8_t> &highlightedEdges = {});
 
 private:
   void begin(Viewport viewport, const glm::mat4 &matrix);

@@ -100,7 +100,7 @@ void MedicalView::explorationEditor() {
   if (selected >= 0) {
     ImGui::Separator();
     ImGui::Text("Selected %s %d", branches_ ? "branch" : "node", selected);
-    if (ImGui::Button("Focus graph") && selected_ >= 0 && !graph3D_)
+    if (ImGui::Button("Focus graph") && selected_ >= 0)
       graphView_.focus(visible_.nodes[selected_].position, organ_.minimum, organ_.maximum);
     if (branches_) {
       ImGui::SameLine();

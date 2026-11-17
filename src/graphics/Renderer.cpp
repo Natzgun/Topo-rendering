@@ -38,27 +38,6 @@ void marker(std::vector<RenderVertex> &out, glm::vec2 center, glm::vec3 color, f
   out.push_back({glm::vec3(center, 0), {radius, 0, 0}, color});
 }
 
-void spatialRibbon(std::vector<RenderVertex> &out, glm::vec3 a, glm::vec3 b,
-                   glm::vec3 color, const glm::mat4 &matrix,
-                   const glm::mat4 &inverse, glm::vec2 size, float pixels) {
-  const auto ca = matrix * glm::vec4(a, 1), cb = matrix * glm::vec4(b, 1);
-  if (ca.w <= 0 || cb.w <= 0)
-    return;
-  const auto delta = (glm::vec2(cb) / cb.w - glm::vec2(ca) / ca.w) * size;
-  if (glm::length(delta) < 1e-6f)
-    return;
-  const auto offset =
-      glm::normalize(glm::vec2(-delta.y, delta.x)) * pixels / size;
-  const auto point = [&](glm::vec4 clip, float side) {
-    clip.x += offset.x * clip.w * side;
-    clip.y += offset.y * clip.w * side;
-    const auto world = inverse * clip;
-    return glm::vec3(world) / world.w;
-  };
-  for (const auto p : {point(ca, -1), point(cb, -1), point(cb, 1),
-                       point(ca, -1), point(cb, 1), point(ca, 1)})
-    out.push_back(vertex(p, color));
-}
 } // namespace
 
 glm::vec3 heightColor(float t) {
@@ -193,71 +172,6 @@ void Renderer::drawSurface(Viewport viewport, const Camera &camera,
   glDisable(GL_SCISSOR_TEST);
 }
 
-void Renderer::drawGraph3D(Viewport viewport, const Graph &graph,
-                           const std::vector<glm::vec3> &positions,
-                           const Camera &camera, float minimum, float maximum,
-                           float height, int selected,
-                           const std::vector<uint8_t> &highlightedNodes,
-                           const std::vector<uint8_t> &highlightedEdges) {
-  begin(viewport,
-        camera.matrix(static_cast<float>(viewport.width) / viewport.height));
-  glEnable(GL_DEPTH_TEST);
-  glDisable(GL_CULL_FACE);
-  const float range = std::max(0.001f, maximum - minimum);
-  std::vector<RenderVertex> lines;
-  for (int i = 0; i <= 6; ++i) {
-    const float y = -1.5f + i * 0.5f;
-    line(lines, {-1.9f, y, -1.9f}, {1.9f, y, -1.9f}, muted * 0.5f);
-  }
-  line(lines, {-1.9f, -1.5f, -1.9f}, {-1.9f, 1.5f, -1.9f}, muted);
-  const float level = 3 * (height - minimum) / range - 1.5f;
-  line(lines, {-1.9f, level, -1.9f}, {1.9f, level, -1.9f}, gold);
-  draw(lines, GL_LINES);
-  std::vector<RenderVertex> paths;
-  const auto matrix =
-      camera.matrix(static_cast<float>(viewport.width) / viewport.height);
-  const auto inverse = glm::inverse(matrix);
-  for (unsigned e = 0; e < graph.edges.size(); ++e) {
-    const auto &edge = graph.edges[e];
-    const bool incident = static_cast<int>(edge.from) == selected ||
-                          static_cast<int>(edge.to) == selected;
-    spatialRibbon(
-        paths, positions.at(edge.from), positions.at(edge.to),
-        marked(highlightedEdges, e) ? linked : incident ? gold
-                 : heightColor((graph.nodes[edge.from].position.y - minimum) /
-                               range) *
-                       (selected >= 0 ? 0.35f : 0.8f),
-        matrix, inverse, {viewport.width, viewport.height},
-        incident ? 3.f : 2.5f);
-    drawGraphBatch(paths, GL_TRIANGLES);
-  }
-  drawGraphBatch(paths, GL_TRIANGLES, true);
-  std::vector<RenderVertex> nodes;
-  graphNodeShader_.use();
-  graphNodeShader_.set("screenSpace", false);
-  graphNodeShader_.set("dimFuture", false);
-  graphNodeShader_.set("mvp", camera.matrix(static_cast<float>(viewport.width) /
-                                            viewport.height));
-  graphNodeShader_.set("viewportHeight", static_cast<float>(viewport.height));
-  const glm::vec3 towardEye(std::cos(camera.pitch) * std::sin(camera.yaw),
-                            std::sin(camera.pitch),
-                            std::cos(camera.pitch) * std::cos(camera.yaw));
-  const auto right = glm::normalize(glm::cross(glm::vec3(0, 1, 0), towardEye));
-  graphNodeShader_.set("towardEye", towardEye);
-  graphNodeShader_.set("cameraRight", right);
-  graphNodeShader_.set("cameraUp", glm::cross(towardEye, right));
-  glEnable(GL_PROGRAM_POINT_SIZE);
-  for (unsigned i = 0; i < positions.size(); ++i) {
-    const bool active = static_cast<int>(i) == selected;
-    const auto color = marked(highlightedNodes, i) ? linked : active ? gold : heightColor((graph.nodes[i].position.y - minimum) / range);
-    nodes.push_back({positions[i], {active || marked(highlightedNodes, i) ? 0.085f : 0.055f, 0, 0}, color});
-    drawGraphBatch(nodes, GL_POINTS);
-  }
-  drawGraphBatch(nodes, GL_POINTS, true);
-  glDisable(GL_PROGRAM_POINT_SIZE);
-  glDisable(GL_SCISSOR_TEST);
-}
-
 glm::vec2 Renderer::graphPosition(glm::vec2 pixel, glm::vec2 size,
                                   float minimum, float maximum) {
   return GraphView2D{}.position(pixel, size, minimum, maximum);
@@ -319,7 +233,6 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
   }
   drawGraphBatch(paths, GL_TRIANGLES, true);
   graphNodeShader_.use();
-  graphNodeShader_.set("screenSpace", true);
   graphNodeShader_.set("mvp", glm::ortho(bounds.x, bounds.y, bounds.z, bounds.w));
   graphNodeShader_.set("height", height);
   graphNodeShader_.set("dimFuture", progressive);
