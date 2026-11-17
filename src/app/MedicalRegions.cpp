@@ -91,7 +91,8 @@ void MedicalView::regionSelectionEditor() {
   if (studyBaselineActive_)
     ImGui::TextWrapped("Viewing a HU comparator. The controls below edit/restore the saved topological union.");
   ImGui::TextWrapped("1. Click a CT sample or Shift-drag a rectangle. Ctrl-click a visible guide is optional.");
-  ImGui::TextWrapped("2. Use the linked regions together, then add/remove regions. These are candidates, not detected anatomy.");
+  ImGui::TextWrapped("2. Use Local TF to edit a region's color/transparency. "
+      "Checkboxes only add/remove regions from the selection; they do not assign TFs.");
   if (sliceRegion_) {
     if (labelSlice_) {
       ImGui::TextWrapped("Guide link: one label component on one slice, not a whole 3D lesion.");
@@ -116,6 +117,7 @@ void MedicalView::regionSelectionEditor() {
   ImGui::Text("%zu original %s linked (including hidden detail)", linked.size(), branches_ ? "branches" : "nodes");
   if (branches_) {
     ImGui::SetNextItemWidth(-1);
+    ImGui::TextUnformatted("Selection scope (not TF editing)");
     ImGui::Combo("##Region edit scope", &regionScope_, "Own branches\0Current display groups (snapshot)\0Subtrees (include descendants)\0");
     ImGui::TextWrapped("Scope applies to the next edit only. Changing graph detail does not change the saved selection.");
   }

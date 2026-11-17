@@ -140,12 +140,10 @@ void MedicalView::selectBranch(int branch) {
   if (trilinear_) {
     volumeRenderer_.selectBranch(branch);
     if (branch >= 0) {
+      editingTransferBranch_ = branch;
       const auto extremum = branches_->branches.at(branch).extremum;
       for (unsigned i = 0; i < visibleNodes_.size(); ++i)
         if (visibleNodes_[i] == extremum) selected_ = int(i);
-      const auto anchor = trilinear_->nodes[extremum].anchor;
-      if (anchor < organ_.density.size())
-        slice_ = anchor / (std::size_t(organ_.dimensions.x)*organ_.dimensions.y);
     }
     playing_ = false;
     return; // Native branch highlighting uses GPU ownership, not a voxel mask.

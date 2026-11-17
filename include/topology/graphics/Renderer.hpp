@@ -5,6 +5,7 @@
 #include "topology/topology/GraphLayout.hpp"
 #include "topology/topology/LevelSet.hpp"
 #include <cstdint>
+#include <functional>
 
 namespace topology {
 
@@ -32,7 +33,8 @@ public:
                  float maxHeight, float height, bool progressive, int selected,
                  bool mapper, const GraphView2D &view = {},
                  const std::vector<uint8_t> &highlightedNodes = {},
-                 const std::vector<uint8_t> &highlightedEdges = {});
+                 const std::vector<uint8_t> &highlightedEdges = {},
+                 const std::function<glm::vec4(unsigned, float)> &edgeMaterial = {});
   static glm::vec2 graphPosition(glm::vec2 pixel, glm::vec2 size, float minimum,
                                  float maximum);
 

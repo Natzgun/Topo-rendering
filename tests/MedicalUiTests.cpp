@@ -55,6 +55,54 @@ struct MedicalExplorationChecks {
     const auto &tf = view.branchTransfer_->overrides.at(branch);
     return tf && tf->domain;
   }
+  static glm::vec4 material(const MedicalView &view, unsigned branch, float hu) {
+    const int source = view.branchTransfer_->source(branch, *view.branches_);
+    const auto &tf = source < 0 ? view.transfer_ : *view.branchTransfer_->overrides[source];
+    return tf.sampleScalar(hu, view.topologyCenter_, view.topologyWidth_);
+  }
+  static void verifyTreeEditingKeepsSlice(MedicalView &view, unsigned branch) {
+    view.slice_ = 0; // Deliberately different from the extremum's native slice.
+    view.selectBranch(branch);
+    if (view.slice_ != 0 || view.editingTransferBranch_ != int(branch))
+      throw std::runtime_error("Tree selection moved CT reference or failed to set the TF target");
+    view.slice_ = 1;
+  }
+  static unsigned groupLocalTarget(MedicalView &view, unsigned a, unsigned b) {
+    const unsigned child = view.branches_->branches[a].parent >= 0 ? a : b;
+    view.branchTransfer_->representative = view.branches_->representatives(1e20f);
+    view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
+    view.filterGraph();
+    view.editingTransferBranch_ = int(child);
+    return child;
+  }
+  static void verifyExpandedLocalTarget(const MedicalView &view, unsigned child) {
+    if (view.editingTransferBranch_ != int(child) ||
+        view.branchTransfer_->representative[child] != child ||
+        view.branchTransfer_->source(child, *view.branches_) != int(child))
+      throw std::runtime_error("Restore detail did not reactivate the saved original local TF");
+  }
+  static unsigned prepareEditorEvidence(MedicalView &view, unsigned a, unsigned b, bool grouped) {
+    view.select(-1);
+    view.showBranches_ = true;
+    view.topologyRendering_ = true;
+    const unsigned child = view.branches_->branches[a].parent >= 0 ? a : b;
+    const unsigned parent = view.branches_->branches[child].parent;
+    for (auto &tf : view.branchTransfer_->overrides) {
+      tf = TransferFunction{};
+      for (auto &point : tf->points) point = glm::vec4(0);
+    }
+    for (auto &point : view.branchTransfer_->overrides[child]->points) point = {1, 0, 0, .5f};
+    for (auto &point : view.branchTransfer_->overrides[parent]->points) point = {0, 0, 1, .1f};
+    view.branchTransfer_->representative = view.branches_->representatives(grouped ? 1e20f : 0);
+    view.editingTransferBranch_ = int(child);
+    view.filterGraph();
+    view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
+    return child;
+  }
+  static AppearanceSnapshot appearance(const MedicalView &view) {
+    return {*view.branchTransfer_, view.renderSettings_};
+  }
+  static void closeBranchEditor(MedicalView &view) { view.showBranches_ = false; }
   static void prepareHierarchyRebuild(MedicalView &view, int criterion) {
     view.select(-1);
     view.showBranches_ = false;
@@ -75,6 +123,11 @@ struct MedicalExplorationChecks {
       throw std::runtime_error("Hierarchy rebuild reused old branch styles/IDs or changed original CT");
   }
   static std::vector<float> nativeHu(const MedicalView &view) { return view.organ_.density; }
+  static void verifyRebuildNotStarted(const MedicalView &view) {
+    if (view.pending_.valid() || !view.branchTransfer_->overrides[0] ||
+        view.branchTransfer_->history.empty())
+      throw std::runtime_error("Rebuild discarded local edits before explicit confirmation");
+  }
   static void verifyLocalRecovery(MedicalView &view, unsigned a, unsigned b) {
     const auto before = view.organ_.density;
     const auto slice = view.slice_;
@@ -360,6 +413,41 @@ void sliceRegionTests() {
   std::cout << "PASS native slice mapping and multi-owner region intersection\n";
 }
 
+void materialTreeTest() {
+  topology::Renderer renderer;
+  topology::Graph graph;
+  graph.nodes.resize(3);
+  graph.nodes[0].position = {-.65f, 1};
+  graph.nodes[1].position = {.65f, 1};
+  graph.nodes[2].position = {0, 0};
+  graph.edges = {{2, 0, {graph.nodes[2].position, graph.nodes[0].position}},
+                 {2, 1, {graph.nodes[2].position, graph.nodes[1].position}}};
+  const auto count = [&](bool transparent, bool highlight) {
+    renderer.drawGraph({0, 0, 320, 240}, graph, 0, 1, -1, false, -1, false,
+        {}, {}, highlight ? std::vector<uint8_t>{2, 0} : std::vector<uint8_t>{},
+        [&](unsigned edge, float hu) {
+          require(hu >= 0 && hu <= 1, "TF tree used ranks or out-of-range HU");
+          return edge ? glm::vec4(0, 0, 1, transparent ? 0 : .5f) : glm::vec4(1, 0, 0, .5f);
+        });
+    std::vector<unsigned char> pixels(320*240*3);
+    glReadPixels(0, 0, 320, 240, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    glm::ivec2 colors{};
+    for (unsigned i = 0; i < pixels.size(); i += 3) {
+      colors.x += pixels[i] > 150 && pixels[i+1] < 40 && pixels[i+2] < 40;
+      colors.y += pixels[i+2] > 150 && pixels[i+1] < 40 && pixels[i] < 40;
+    }
+    return colors;
+  };
+  const auto opaque = count(false, false), dashed = count(true, false), selected = count(true, true);
+  require(opaque.x > 200 && opaque.y > 200 &&
+              dashed.y > opaque.y*.3 && dashed.y < opaque.y*.75,
+          "TF colors/transparent dashes are not visible in the actual 2D renderer");
+  require(selected.x == dashed.x && selected.y == dashed.y,
+          "Selection outlines replaced material colors in the tree");
+  require(glGetError() == GL_NO_ERROR, "Material tree caused an OpenGL error");
+  std::cout << "PASS actual tree TF colors, transparent dashes and independent selection outlines\n";
+}
+
 void allBranchGeometryTest(unsigned leaves) {
   topology::Renderer renderer;
   topology::Graph graph;
@@ -421,6 +509,7 @@ int main(int argc, char **argv) {
     const auto leaves = argc == 3 ? std::stoul(argv[2]) : 20000ul;
     require(leaves > 0 && leaves <= 1000000, "Graph stress size must be 1..1000000");
     allBranchGeometryTest(leaves);
+    materialTreeTest();
     sliceRegionTests();
     topology::MedicalView view(argv[1], 1, 0, 5, -1, false, 20, true, true);
     const auto frame = [&](bool openDomain = false, bool openGuides = false, bool openHybrid = false,
@@ -499,11 +588,24 @@ int main(int argc, char **argv) {
     activateLocal(localB, "Create local TF");
     require(topology::MedicalExplorationChecks::hasLocalTransfer(view, localB),
             "Second CT candidate could not keep its own local TF");
+    const auto beforeA = topology::MedicalExplorationChecks::material(view, localA, 75);
+    const auto beforeB = topology::MedicalExplorationChecks::material(view, localB, 75);
+    activateLocal(localB, "Make transparent");
+    require(topology::MedicalExplorationChecks::material(view, localB, 75).w == 0 &&
+                topology::MedicalExplorationChecks::material(view, localA, 75) == beforeA,
+            "Quick transparency failed or changed another region's material");
+    activateLocal(localB, "Undo last local TF edit");
+    require(topology::MedicalExplorationChecks::material(view, localB, 75) == beforeB,
+            "Quick transparency undo did not restore the local material");
     activateLocal(localB, "Inherit TF");
     require(!topology::MedicalExplorationChecks::hasLocalTransfer(view, localB),
             "Inline inherit did not remove the override");
     activateLocal(localB, "Undo last local TF edit");
     topology::MedicalExplorationChecks::verifyLocalRecovery(view, localA, localB);
+    const auto grouped = topology::MedicalExplorationChecks::groupLocalTarget(view, localA, localB);
+    activateLocal(grouped, "Restore original detail");
+    topology::MedicalExplorationChecks::verifyExpandedLocalTarget(view, grouped);
+    topology::MedicalExplorationChecks::verifyTreeEditingKeepsSlice(view, localB);
     for (int escape = 0; escape < 2; ++escape) {
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true); frame();
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frame();
@@ -521,6 +623,39 @@ int main(int argc, char **argv) {
       topology::MedicalExplorationChecks::restoreTransfers(view, saved);
       std::cout << "Weber unselected material captures: " << output << '\n';
     }
+    const auto editorAppearance = topology::MedicalExplorationChecks::appearance(view);
+    for (bool grouped : {false, true}) {
+      const auto branch = topology::MedicalExplorationChecks::prepareEditorEvidence(view, localA, localB, grouped);
+      frame(); frame();
+      auto *editor = ImGui::FindWindowByName("Trilinear branches / analysis box");
+      require(editor && editor->Active, "Local TF editor is missing");
+      const int id = int(branch);
+      const auto seed = ImHashData(&id, sizeof(id), editor->ID);
+      editor->StateStorage.SetInt(ImHashStr("TF preview / tree HU axis", 0, seed), 1);
+      for (const auto size : {ImVec2(1000, 760), ImVec2(1440, 960)}) {
+        glfwSetWindowSize(window.handle(), int(size.x), int(size.y));
+        ImGui::SetWindowSize(editor, {size.x < 1100 ? 340.f : 530.f, size.y - 190});
+        ImGui::SetWindowPos(editor, {size.x - editor->Size.x - 12, 174});
+        ImGui::SetScrollY(editor, 0);
+        frame(); frame(); frame();
+        const auto display = ImGui::GetIO().DisplaySize;
+        require(editor->Pos.x >= 0 && editor->Pos.y >= 0 &&
+                    editor->Pos.x + editor->Size.x <= display.x &&
+                    editor->Pos.y + editor->Size.y <= display.y && editor->ScrollMax.x == 0,
+                ("Local TF state/preview controls overflow compact viewport: pos=" +
+                    std::to_string(editor->Pos.x) + "," + std::to_string(editor->Pos.y) +
+                    " size=" + std::to_string(editor->Size.x) + "," + std::to_string(editor->Size.y) +
+                    " scroll-x=" + std::to_string(editor->ScrollMax.x) +
+                    " content-x=" + std::to_string(editor->ContentSize.x)).c_str());
+      }
+      if (const char *directory = std::getenv("TOPOLOGY_WEBER_CAPTURE_DIR")) {
+        const auto name = grouped ? "grouped-local-tf.ppm" : "local-tf-editor.ppm";
+        frame(false, false, false, (std::filesystem::path(directory) / name).string().c_str());
+      }
+    }
+    topology::MedicalExplorationChecks::restoreTransfers(view, editorAppearance);
+    topology::MedicalExplorationChecks::closeBranchEditor(view);
+    std::cout << "PASS local/rendered TF preview and compact editor bounds in own/grouped states\n";
     topology::MedicalExplorationChecks::legacy(view);
     for (const auto size : {ImVec2(1000, 760), ImVec2(1440, 960)}) {
       glfwSetWindowSize(window.handle(), int(size.x), int(size.y));
@@ -769,8 +904,22 @@ int main(int argc, char **argv) {
       frame(); frame();
       auto *editor = ImGui::FindWindowByName("Trilinear branches / analysis box");
       require(editor && editor->Active, "Hierarchy construction editor did not open");
-      ImGui::ActivateItemByID(editor->GetID("Rebuild hierarchy and reset local edits"));
-      frame();
+      editor->StateStorage.SetInt(editor->GetID("Build hierarchy (advanced)"), 1);
+      frame(); frame();
+      ImGui::SetScrollY(editor, editor->ScrollMax.y);
+      frame(); frame();
+      for (unsigned attempt = 0; attempt < (criterion == 1 ? 2u : 1u); ++attempt) {
+        ImGui::ActivateItemByID(editor->GetID("Rebuild hierarchy..."));
+        frame(); frame();
+        auto *confirmation = ImGui::FindWindowByName("Confirm hierarchy rebuild");
+        require(confirmation && confirmation->Active, "Rebuild confirmation did not open");
+        topology::MedicalExplorationChecks::verifyRebuildNotStarted(view);
+        const bool cancel = criterion == 1 && attempt == 0;
+        ImGui::ActivateItemByID(confirmation->GetID(cancel ? "Keep current hierarchy"
+                                                         : "Rebuild and discard local edits"));
+        frame();
+        if (cancel) topology::MedicalExplorationChecks::verifyRebuildNotStarted(view);
+      }
       const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
       while (!view.ready() && std::chrono::steady_clock::now() < until) {
         frame(); require(view.error().empty(), view.error().c_str());

@@ -181,7 +181,8 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
                          float maximum, float height, bool progressive,
                          int selected, bool mapper, const GraphView2D &view,
                          const std::vector<uint8_t> &highlightedNodes,
-                         const std::vector<uint8_t> &highlightedEdges) {
+                         const std::vector<uint8_t> &highlightedEdges,
+                         const std::function<glm::vec4(unsigned, float)> &edgeMaterial) {
   const float range = std::max(0.001f, maximum - minimum);
   const auto bounds = view.bounds(minimum, maximum);
   begin(viewport, glm::ortho(bounds.x, bounds.y, bounds.z, bounds.w));
@@ -223,6 +224,27 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
       const auto a = edge.path[i - 1], b = edge.path[i];
       const bool incident = static_cast<int>(edge.from) == selected ||
                             static_cast<int>(edge.to) == selected;
+      if (edgeMaterial) {
+        if (std::max(a.y, b.y) < bounds.z || std::min(a.y, b.y) > bounds.w ||
+            std::max(a.x, b.x) < bounds.x || std::min(a.x, b.x) > bounds.y)
+          continue;
+        // Material color is never replaced by the selection tint. Outlines
+        // communicate selection/linking; zero-extinction material is dashed
+        // over a neutral path, so transparent regions remain navigable.
+        const auto outline = marked(highlightedEdges, e)
+            ? highlightedEdges[e] == 2 ? gold : linked : incident ? gold : muted;
+        ribbon(paths, a, b, outline, scale, 8.f);
+        const unsigned pieces = unsigned(std::clamp(std::ceil(std::abs(b.y - a.y)/scale.y/8.f), 1.f, 64.f));
+        for (unsigned piece = 0; piece < pieces; ++piece) {
+          const auto low = glm::mix(a, b, float(piece)/pieces);
+          const auto high = glm::mix(a, b, float(piece + 1)/pieces);
+          const auto material = edgeMaterial(e, (low.y + high.y)*.5f);
+          if (material.w > 0 || piece % 2 == 0)
+            ribbon(paths, low, high, glm::vec3(material), scale, 4.f);
+        }
+        drawGraphBatch(paths, GL_TRIANGLES);
+        continue;
+      }
       const auto color =
           marked(highlightedEdges, e) ? linked : incident ? gold
                    : heightColor(((a.y + b.y) * 0.5f - minimum) / range) *

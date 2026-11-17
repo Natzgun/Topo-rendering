@@ -80,6 +80,13 @@ def main():
                              "red_dvr_pixels": red, "blue_dvr_pixels": blue,
                              "sha256": hashlib.sha256(image.read_bytes()).hexdigest()})
             image.replace(output / image.name)
+        for name in ("local-tf-editor", "grouped-local-tf"):
+            image, size, _ = png_from_ppm(pathlib.Path(fresh) / f"{name}.ppm")
+            captures.append({"file": image.name, "size": size,
+                             "purpose": "rendered versus saved local TF and tree-linked HU preview",
+                             "hierarchy": "persistence, grouped" if name.startswith("grouped") else "persistence, ungrouped",
+                             "sha256": hashlib.sha256(image.read_bytes()).hexdigest()})
+            image.replace(output / image.name)
     values = [100 * int(x in (1, 3) and y == 1 and z == 1)
               for z in range(3) for y in range(3) for x in range(5)]
     try:
@@ -106,6 +113,7 @@ def main():
         "probes": {"A": [.75, 1, 1], "B": [3.25, 1, 1], "HU": 75,
                    "ui_seeds": [[1, 1, 1], [3, 1, 1]]},
         "appearance": {"selection": False, "guides": False, "band": False,
+                       "applies_to": ["a-red-b-transparent.png", "a-transparent-b-blue.png"],
                        "hierarchy": "persistence, ungrouped",
                        "step_voxels": .5, "profile": "anatomical, adaptive quality disabled for capture",
                        "extinction_per_mm": .5, "other_branch_extinction": 0},

@@ -569,13 +569,30 @@ bool MedicalView::frame(int fw, int fh) {
     std::cout << "CT preview rendered while topology pending\n";
     previewFrameReported_ = true;
   }
-  if (showGraph_ && hasGraph)
+  const bool materialTree = trilinear_ && topologyRendering_ && !studyBaselineActive_;
+  if (showGraph_ && hasGraph) {
+    auto edgeHighlights = regionEdgeHighlights_;
+    if (materialTree && selectedBranch_ >= 0)
+      for (unsigned e = 0; e < visibleBranches_.size(); ++e)
+        if (visibleBranches_[e] == unsigned(selectedBranch_)) edgeHighlights[e] = 2;
+    std::function<glm::vec4(unsigned, float)> material;
+    unsigned materialEdge = std::numeric_limits<unsigned>::max();
+    const TransferFunction *materialTf = nullptr;
+    if (materialTree) material = [&](unsigned edge, float hu) {
+      if (edge != materialEdge) {
+        const int source = branchTransfer_->source(visibleBranches_.at(edge), *branches_);
+        materialTf = source < 0 ? &transfer_ : &*branchTransfer_->overrides[source];
+        materialEdge = edge;
+      }
+      return materialTf->sampleScalar(hu, topologyCenter_, topologyWidth_);
+    };
     graphRenderer_.drawGraph(vp(graphPos, graphSize), visible_, organ_.minimum,
                              organ_.maximum, threshold, false, selected_,
-                              mode_ == 0, graphView_, regionNodeHighlights_, regionEdgeHighlights_);
+                              mode_ == 0, graphView_, regionNodeHighlights_, edgeHighlights, material);
+  }
   // Scene annotations belong above the OpenGL image, but below every ImGui window.
   auto *text = ImGui::GetBackgroundDrawList();
-  if (showGraph_ && branches_ && selectedBranch_ >= 0) {
+  if (showGraph_ && branches_ && selectedBranch_ >= 0 && !materialTree) {
     const auto bounds = graphView_.bounds(organ_.minimum, organ_.maximum);
     const auto screen = [&](unsigned node) {
       const auto p = visible_.nodes[node].position;
@@ -666,7 +683,9 @@ bool MedicalView::frame(int fw, int fh) {
   caption({graphTitlePos.x, graphTitlePos.y + 22}, mode_ == 5 && !trilinear_
       ? treePending_ ? "Computing tree..."
                      : "Compute tree to explore branches."
-      : bounds);
+       : bounds);
+  if (materialTree)
+    caption({graphTitlePos.x, graphTitlePos.y + 44}, "TF colors | dashed: transparent");
   if (hasGraph) {
     const auto b = graphView_.bounds(organ_.minimum, organ_.maximum);
     const int digits = std::clamp(static_cast<int>(std::ceil(-std::log10(

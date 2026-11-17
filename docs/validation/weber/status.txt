@@ -1,4 +1,5 @@
-Estado de entrega: PARCIAL. El plan original NO se ha modificado.
+Estado de entrega: PARCIAL. Se añadieron checks al plan a petición del usuario,
+sin cambiar requisitos ni marcar fases incompletas como terminadas.
 Markdown y PDF excluidos de todos los commits.
 
 P0 — Referencia inicial, hardware/compilador/perfil y diagnóstico CPU por punto;
@@ -22,14 +23,21 @@ P3 — Corregido acoplamiento HU de TF locales; dominios fijados, fuente efectiv
 P4 — Editor único integrado en Regions together y One element; target original
      separado de unión/selección; prueba ImGui crea A/B, hereda/deshace y agrupa/
      expande sin perder TF. Corte CT trilineal de referencia ahora gris original.
-     PENDIENTES estado completo de escena, eje vertical TF enlazado con árbol,
-     recorrido humano y verificación clínica de selección/diagnósticos.
+     El árbol muestra colores de TF efectiva por HU, con contornos de selección
+     independientes y trazos discontinuos para extinción cero. Vista previa
+     vertical compara TF efectiva/local guardada usando el rango HU del árbol
+     y su pan/zoom. Seleccionar desde árbol ya no mueve el CT de referencia.
+     Editor prioriza color/transparencia y diferencia rama original, grupo,
+     fuente efectiva y selección. Reconstrucción requiere confirmar el descarte.
+     PENDIENTES estado completo de escena, recorrido humano y verificación
+     clínica de selección/diagnósticos; no se declara completa toda P4.
 P5 — PENDIENTES construcción CPU de tubos y obstáculos de cancelación (IV).
 P6 — PENDIENTES tablas/tubo aplicable/scale-bias/composición GPU y undo (VII.B).
      No se ha añadido un botón que simule tener estas operaciones.
 P7 — Retirados 3D graph y DVR quality/opciones lentas del flujo médico.
      Acceso principal a ramas/TF locales; comparadores del piloto permanecen
-     auxiliares bajo Validation tools, no como validación del método de Weber.
+     auxiliares bajo Method > Open validation tools, no como validación de Weber.
+     Eliminado acceso duplicado Branches; global TF queda identificado como tal.
      Conservados 2D, DVR, calidad base, otros modos y muestreo de referencia.
      PENDIENTE medir rendimiento/memoria a escala de trabajo y comparar presupuesto.
 P8 — Capturas sintéticas reproducibles en la aplicación principal y manifiesto
@@ -43,7 +51,7 @@ No se afirma separación universal tumor/hígado ni rama=órgano.
 Evidencias por unidad:
 baseline.txt, continuous-zones.txt, local-transfer.txt, inline-editor.txt,
 medical-ui-cleanup.txt, reference-slice.txt, reproduction.txt,
-geometric-hierarchy.txt.
+geometric-hierarchy.txt, hierarchy-workflow.txt, intuitive-local-tf.txt.
 Guía del cambio entregado: use-local-transfers.txt.
 
 Próximo trabajo matemático: P5 y P6 antes de cualquier afirmación de reproducción

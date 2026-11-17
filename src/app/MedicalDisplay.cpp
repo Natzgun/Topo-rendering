@@ -23,8 +23,6 @@ void MedicalView::analysisControls() {
     ImGui::SameLine();
     if (ImGui::SmallButton("Explore...")) openExploration_ = true;
   }
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Validation tools...")) showStudy_ = !showStudy_;
   if (openExploration_) {
     ImGui::OpenPopup("Explore topological regions");
     openExploration_ = false;
@@ -152,13 +150,8 @@ void MedicalView::displayControls(float range) {
     ImGui::SliderFloat("Liver extinction (1/mm)", &liverContextExtinction_, 0, .05f, "%.3f");
     ImGui::TextDisabled("Tumor: orange | Graph and picking: tumor only");
   }
-  if (ImGui::Button("Transfer function..."))
+  if (ImGui::Button("Global TF..."))
     ImGui::OpenPopup("DVR transfer function");
-  if (branches_) {
-    sameLineIfFits("Branches...");
-    if (ImGui::Button("Branches..."))
-      showBranches_ = !showBranches_;
-  }
   transferEditor(heightDisplay, displayCenter, displayWidth);
   sameLineIfFits("Hybrid...");
   if (ImGui::Button("Hybrid...")) ImGui::OpenPopup("Hybrid surfaces and volume");
@@ -189,7 +182,7 @@ void MedicalView::displayControls(float range) {
     if (!labelLinkStatus_.empty()) ImGui::TextWrapped("%s", labelLinkStatus_.c_str());
     ImGui::TextWrapped("Shift + left-drag on CT slice: mark nodes and branches containing native samples in the rectangle. Blue nodes/lines mark matches; other branches stay visible.");
     ImGui::TextWrapped("Grouped branches mark their visible ancestor. This is sample intersection, not an anatomical segmentation or continuous overlap test.");
-    ImGui::TextWrapped("Use ANALYSIS > Explore... to select linked elements and navigate their connections in any graph mode.");
+    ImGui::TextWrapped("Use TOPOLOGY > Explore... to select linked elements and navigate their connections in any graph mode.");
     if (sliceRegion_) {
       ImGui::Text("Slice k=%d | %u visible %s", sliceRegion_->low.z, regionMatched_, branches_ ? "branches" : "nodes");
       if (!regionMatched_) ImGui::TextWrapped("No visible match. Check drawing filters or show all branches.");
@@ -216,6 +209,13 @@ void MedicalView::displayControls(float range) {
     ImGui::TextWrapped("%s", methods[mode_]);
     ImGui::Spacing();
     ImGui::TextWrapped("Research prototype. Not validated for diagnosis or surgical planning.");
+    ImGui::Spacing();
+    if (ImGui::Button("Open validation tools")) {
+      showStudy_ = true;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::TextWrapped("Optional legacy pilot comparators. Annotation scores "
+        "do not validate contour membership or local TF independence.");
     ImGui::PopTextWrapPos();
     ImGui::EndPopup();
   }

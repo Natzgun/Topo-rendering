@@ -79,6 +79,7 @@ private:
   void branchEditor();
   void trilinearBranchEditor();
   void localTrilinearTransferEditor(unsigned branch);
+  void localTrilinearTransferPreview(unsigned branch);
   void anatomicalAppearance();
   void studyEditor();
   void studyCaseEditor();
@@ -127,6 +128,7 @@ private:
   std::vector<unsigned> visibleNodes_, visibleBranches_;
   int selectedBranch_ = -1;
   int editingTransferBranch_ = -1; // Original ID; independent of the selection union.
+  bool listGroupedBranches_ = false;
   float persistence_ = 0, topologyCenter_ = 0, topologyWidth_ = 1;
   bool topologyRendering_ = true, showBranches_ = false;
   VolumeRenderer volumeRenderer_;

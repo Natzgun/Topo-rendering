@@ -1,0 +1,50 @@
+P4 / VI: distinguir apariencia, selección y agrupación en el visualizador.
+
+Uso:
+1. Seleccionar una rama en el árbol o pulsar Local TF en un candidato del CT.
+   Edit branch TFs abre el mismo editor; seleccionar no desplaza el corte CT.
+2. Leer Editing (rama original), Selection highlight, Displayed group y
+   Rendered TF (fuente efectiva). Una TF guardada en una rama agrupada NO se
+   aplica hasta Restore original detail; no se descarta al agrupar.
+3. Create local TF, elegir Uniform color o Make transparent / Make visible.
+   Estas acciones afectan todos los HU de esa TF y admiten Undo last local TF
+   edit. Un descendiente sin override puede heredar; no se promete una rama=órgano.
+4. Edit HU curve permite ajustar curvas no uniformes y el dominio HU local.
+   TF preview / tree HU axis compara la curva efectiva y la guardada, con el
+   mismo rango HU que el árbol al hacer pan/zoom. No usa ranks como HU.
+
+En el árbol: color interior = RGB de la TF efectiva evaluada a lo largo del eje
+HU; contorno = selección o vínculo CT. Trazos discontinuos = extinción cero.
+Una rama transparente permanece navegable. El color no prueba conectividad.
+El gráfico es una previsualización analítica; el DVR conserva su LUT512 y la
+composición física existente. La clasificación/TF/material siguen siendo las
+autoridades originales, sin almacenamiento paralelo ni cambios en HU.
+
+Controles técnicos:
+- Agrupación, reconstrucción y métricas quedan separados mediante desplegables.
+- Build hierarchy (advanced) requiere confirmar el descarte de estilos/historial.
+  Keep current hierarchy no inicia trabajo ni borra ediciones.
+- Se retiró el acceso duplicado Branches. Global TF identifica el editor global;
+  el piloto queda bajo Method > Open validation tools. Se conservan otros métodos.
+- No hay una cancelación ficticia: la interfaz declara pendientes los tubos.
+
+Verificación:
+cmake --build build -j 3
+prime-run ctest --test-dir build --output-on-failure
+47/47, 167.25 s. trilinear_viewer_smoke 10.54 s; reproducción 10.75 s.
+
+Pruebas nuevas: colores/dashes/contornos en framebuffer real; transparencia de
+B sin alterar material de A a 75 HU; undo; expansión desde el botón real;
+selección desde árbol sin mover CT; confirmación/cancelación de reconstrucción;
+editor propio/agrupado sin overflow horizontal a 340 px en ventanas de
+1000x760 y 1440x960. Capturas inspeccionadas: árbol rojo/azul y dos curvas
+efectiva/guardada, incluida herencia azul frente a TF local roja.
+
+Rollback: callback opcional de material en Renderer y su conexión médica,
+editor/resumen/preview y pruebas asociadas. No requiere revertir lookup,
+jerarquías geométricas, dominios independientes ni restaurar graph3D.
+Unidad integrada: 508 líneas de código/tests cambiadas antes de documentación;
+no se ha abierto PR. El cambio no se comprimió para ocultar tamaño de revisión.
+
+Pendiente: persistencia completa de escena, evaluación humana/clínica, P5/P6 y
+rendimiento a escala de trabajo. No es una entrega completa de Weber.
