@@ -1,0 +1,44 @@
+Uso de las TF locales trilineales (entrega parcial)
+
+1. Cargar CT, elegir caja rectangular y Compute tree. Las etiquetas no recortan
+   el tejido interior ni deciden pertenencia.
+2. En el corte CT, hacer clic para enlazar candidatos. En Regions together,
+   usar Local TF al lado de una rama original. No es necesario activar la
+   casilla de selección ni Use linked regions para editar su apariencia.
+3. Create local TF copia la apariencia efectiva y fija su dominio HU.
+   Local TF level/window solo mueve esa curva. Color/extinción son locales.
+4. Elegir otra candidata y crear su TF. Asignar, por ejemplo, rojo/extinción
+   positiva a A, azul/extinción cero a B. Para comprobar separación, desactivar
+   selección, banda HU, guías y atenuación; el resaltado dorado no es evidencia.
+5. Inherit TF elimina el override; Reset local TF restaura el preset local
+   conservando su dominio. Undo last local TF edit recupera la edición local
+   anterior, incluso si era de otra rama (historial cronológico, 128 entradas).
+   El historial de TF no es el historial de selección.
+6. One element incluye el mismo editor en la ventana habitual de exploración.
+   La ventana Branches conserva sus medidas y controles de agrupación.
+
+El editor muestra:
+- Editing original branch: identidad que conserva la TF guardada.
+- Effective TF supplied by branch: fuente real de apariencia (o global).
+- Grouped under branch: el grupo visible aporta la TF mientras dure el colapso;
+  expandir recupera las ediciones locales que no se han borrado.
+
+Window/Level de DISPLAY sigue siendo el eje compartido para curvas globales
+o no fijadas; las curvas locales fijadas ya no se desplazan con ese control.
+El corte CT conserva sus HU originales. Ocultar por extinción no cancela
+un par crítico ni transforma el campo.
+
+Para el diagnóstico CPU exacto fuera de la UI:
+build/trilinear_production --ct-dir RUTA --probe X Y Z --probe X2 Y2 Z2
+Este comando usa el dominio CT completo: índices originales=locales.
+No pasar coordenadas locales de una caja recortada como si fueran originales.
+Reporta HU racional, arco/nodo, rama, representante, TF y coordenada paciente;
+no finge una consulta GPU. Las pruebas GPU usan classifyGpu/materialGpu.
+
+Límites que siguen vigentes:
+- Detail criterion agrupa una jerarquía construida por persistencia; elegir
+  hypervolume aquí NO reconstruye la descomposición por hipervolumen.
+- No hay cancelación de campo por tubos ni scale-bias reversible.
+- No hay guardado/restauración completo de escena. El export de métricas
+  no guarda TF, cámara y cancelaciones.
+- Falta recorrido humano y reproducción del caso clínico del usuario.

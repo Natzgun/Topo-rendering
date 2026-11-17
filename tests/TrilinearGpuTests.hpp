@@ -280,6 +280,43 @@ inline void nativeTrilinearGpuTests(VolumeRenderer &renderer) {
   renderer.branchTransfer(plateauExploration, colored);
   require(pixel().g > .5f, "Native branch did not restore its inherited global TF");
 
+  for (bool interiorSaddles : {false, true}) {
+    MedicalVolume criticalCell;
+    criticalCell.dimensions = {2, 2, 2};
+    for (int z = 0; z < 2; ++z) for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
+      const glm::dvec3 p = glm::dvec3(x, y, z) - .5;
+      criticalCell.density.push_back(float(interiorSaddles
+          ? p.x*p.y*p.z - (p.x + p.y + p.z)/8 : p.x*p.y + double(z)/16));
+    }
+    const auto criticalTree = trilinearProductionTree(criticalCell);
+    const TrilinearExploration criticalExploration(criticalTree, criticalCell);
+    BranchTransfer criticalTransfer(criticalExploration.hierarchy);
+    renderer.upload(nativeDisplay(criticalCell));
+    renderer.topology(criticalTree, criticalExploration, criticalTransfer);
+    const auto cpu = trilinearProductionSample(criticalTree, {.5, .5, .5});
+    const auto gpu = renderer.classifyGpu(glm::vec3(.5f));
+    std::cout << (interiorSaddles ? "Interior" : "Face") << " saddle continuous probe: GPU "
+              << gpu.x << ", HU " << gpu.y << "; CPU "
+              << criticalExploration.hierarchy.owner(cpu.region) << ", HU " << cpu.value << std::endl;
+    require(gpu.x >= 0 && gpu.x == float(criticalExploration.hierarchy.owner(cpu.region)) &&
+                gpu.y == cpu.value.convert_to<float>(),
+            "Explicit face/interior saddle fixture lost continuous GPU ownership");
+    if (!interiorSaddles) {
+      require(cpu.region.kind == ContourRegion::Kind::Arc && cpu.value == TrilinearRational(1, 32),
+              "Vertex-free GPU zone fixture changed");
+      for (const auto &native : criticalTree.vertexRegions)
+        require(native.kind != cpu.region.kind || native.index != cpu.region.index,
+                "Continuous GPU fixture no longer tests a vertex-free zone");
+      for (float y : {.5f - std::ldexp(1.f, -20), .5f + std::ldexp(1.f, -20)}) {
+        const glm::vec3 nearConstant(.5f, y, .5f);
+        const auto exact = trilinearProductionSample(criticalTree, glm::dvec3(nearConstant));
+        const auto nearby = renderer.classifyGpu(nearConstant);
+        require(nearby.x == float(criticalExploration.hierarchy.owner(exact.region)),
+                "Near-constant dyadic axis predicate lost certified contour ownership");
+      }
+    }
+    renderer.upload(display); // Release borrowed fixture before its destruction.
+  }
   MedicalVolume degenerate;
   degenerate.dimensions = {2, 2, 2};
   degenerate.density = {0, 1, 1, 0, 1, 0, 0, 1};

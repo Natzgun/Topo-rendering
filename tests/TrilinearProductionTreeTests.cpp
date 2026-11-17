@@ -94,6 +94,41 @@ int main() {
     }
     MedicalVolume constant; constant.dimensions = {3, 3, 3}; constant.density.assign(27, -1024);
     check(constant);
+    // Explicit discriminants in addition to the binary/random corpus.
+    // f=(x-.5)(y-.5)+z/16 has two face-saddle values, 0 and 1/16.
+    // Its central open zone contains no native corner, yet contains p=(.5,.5,.5).
+    MedicalVolume face;
+    face.dimensions = {2, 2, 2};
+    MedicalVolume body = face;
+    for (int z = 0; z < 2; ++z) for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
+      const glm::dvec3 p = glm::dvec3(x, y, z) - .5;
+      face.density.push_back(float(p.x*p.y + double(z)/16));
+      // Interior saddles at p=(+/-sqrt(1/8),+/-sqrt(1/8),+/-sqrt(1/8)).
+      body.density.push_back(float(p.x*p.y*p.z - (p.x + p.y + p.z)/8));
+    }
+    check(face, true);
+    check(body, true);
+    const auto faceTree = trilinearProductionTree(face);
+    const auto noCorner = trilinearProductionSample(faceTree, {.5, .5, .5});
+    require(noCorner.value == TrilinearRational(1, 32) &&
+                noCorner.region.kind == ContourRegion::Kind::Arc,
+            "Face-saddle continuous zone lost its exact scalar/arc");
+    for (const auto &native : faceTree.vertexRegions)
+      require(native.kind != noCorner.region.kind || native.index != noCorner.region.index,
+              "Vertex-free fixture no longer discriminates nearest-voxel ownership");
+    for (const auto &source : {face, body}) {
+      const auto tree = trilinearProductionTree(source);
+      for (double level : {-.125, -.03125, .03125, .125}) {
+        const TrilinearCriticalValue value{TrilinearRational(level), 0, 0};
+        unsigned crossings = 0;
+        for (const auto &arc : tree.arcs)
+          crossings += compareTrilinearCriticalValues(tree.nodes[arc.from].value, value) < 0 &&
+                       compareTrilinearCriticalValues(value, tree.nodes[arc.to].value) < 0;
+        const auto independent = trilinearLevelConnectivity(TrilinearField(source).cell({0, 0, 0}), level);
+        require(crossings == independent.count,
+                "Production face/body saddle tree disagrees with independent level connectivity");
+      }
+    }
     MedicalVolume fractional;
     fractional.dimensions = {3, 2, 2};
     fractional.density = {-.375f, .125f, .875f, .625f, -.625f, .25f,

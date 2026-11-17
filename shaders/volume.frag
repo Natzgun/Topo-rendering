@@ -256,6 +256,16 @@ int order64(dvec2 a, dvec2 b) {
   if (a.x > b.y) return 1;
   return a.x == a.y && a == b ? 0 : 2;
 }
+dvec2 nativeDifference64(float a, float b) {
+  // Binary32 operands have <=24 significand bits. With exponent gap <=28,
+  // their difference needs <=53 bits (including a possible carry) and is exact
+  // in binary64. Zero operands are exact too. No epsilon/equality guess.
+  int ea = int((floatBitsToUint(a) >> 23) & 255u);
+  int eb = int((floatBitsToUint(b) >> 23) & 255u);
+  double d = double(b) - double(a);
+  if (a == 0.0 || b == 0.0 || abs(ea - eb) <= 28) return dvec2(d);
+  return dvec2(down64(d), up64(d));
+}
 #endif
 int nativeAxisOrder(float v[8], int axis, vec3 p) {
   vec3 other = p;
@@ -288,28 +298,34 @@ int nativeAxisOrder(float v[8], int axis, vec3 p) {
   order = intervalOrder(vec2(0), derivative);
 #ifdef GL_ARB_gpu_shader_fp64
   if (order == 2) {
-    // On a restricted face the derivative is linear. With singleton integer
-    // differences bounded by 2^24, (b-a)*t has at most 49 significant bits
-    // (t is binary32), so this double product is exact. Equality to -a proves
-    // a genuine zero, unlike merely observing overlapping rounded intervals.
+    dvec2 refined[4];
+    for (int i = 0; i < 4; ++i) {
+      int corner = ((i & 1) << first) | ((i >> 1) << second);
+      refined[i] = nativeDifference64(v[corner], v[corner | (1 << axis)]);
+    }
+    // A restricted face or a derivative independent of one coordinate is
+    // linear. Certify dyadic cancellation, not just integer HU cancellation.
     int edge = -1, stride = 0;
     double t = 0.0LF;
     if (p[first] == 0.0 || p[first] == 1.0) {
       edge = int(p[first]); stride = 2; t = double(p[second]);
     } else if (p[second] == 0.0 || p[second] == 1.0) {
       edge = 2*int(p[second]); stride = 1; t = double(p[first]);
+    } else if (refined[0] == refined[2] && refined[1] == refined[3]) {
+      edge = 0; stride = 1; t = double(p[first]);
+    } else if (refined[0] == refined[1] && refined[2] == refined[3]) {
+      edge = 0; stride = 2; t = double(p[second]);
     }
     if (edge >= 0) {
-      vec2 a = delta[edge], b = delta[edge + stride];
-      if (a.x == a.y && b.x == b.y && abs(a.x) <= 16777216.0 && abs(b.x) <= 16777216.0 &&
-          a.x == trunc(a.x) && b.x == trunc(b.x) &&
-          (double(b.x) - double(a.x))*t == -double(a.x)) return 0;
-    }
-    dvec2 refined[4];
-    for (int i = 0; i < 4; ++i) {
-      int corner = ((i & 1) << first) | ((i >> 1) << second);
-      double a = double(v[corner]), b = double(v[corner | (1 << axis)]);
-      refined[i] = a == b ? dvec2(0) : dvec2(down64(b - a), up64(b - a));
+      dvec2 a = refined[edge], b = refined[edge + stride];
+      if (a.x == a.y && b.x == b.y &&
+          double(float(a.x)) == a.x && double(float(b.x)) == b.x) {
+        dvec2 difference = nativeDifference64(float(a.x), float(b.x));
+        // If the coefficient is binary32 too, coefficient*t has <=48 bits:
+        // the product and comparison below are exact, even for fractional HU.
+        if (difference.x == difference.y && double(float(difference.x)) == difference.x &&
+            difference.x*t == -a.x) return 0;
+      }
     }
     dvec2 d = lerp64(lerp64(refined[0], refined[1], double(p[first])),
                      lerp64(refined[2], refined[3], double(p[first])), double(p[second]));

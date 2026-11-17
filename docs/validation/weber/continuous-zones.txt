@@ -1,0 +1,50 @@
+P1 / Weber V, algorithm 1 — continuous zones without native vertices
+
+Existing production/reference tests already compare 256 binary cells,
+multi-cell seeded fields, exact band components, native/continuous partitions,
+boundaries and constant plateaus. Reused rather than replaced these oracles.
+Added explicit analytical discriminants:
+  face: f=(x-.5)(y-.5)+z/16 on [0,1]^3;
+  body: f=XYZ-(X+Y+Z)/8, X=x-.5, etc.
+Face saddles: 0, 1/16. Body saddles: X=Y=Z=+/-sqrt(1/8).
+For each fixture, production tree vs reference partition and independent
+single-cell level-connectivity solver at four rational regular levels.
+
+The face fixture's point (.5,.5,.5) lies at HU=1/32 on an open arc
+with no native corner assigned to it. All eight native values lie outside
+the interval (0,1/16). The test asserts this property explicitly; nearest
+voxel or a native-support-only method cannot pass the same-region contract.
+
+New GPU test reproduced an actual uncertainty: raw classifyGpu returned -2
+at this regular point while exact CPU returned branch 2, HU=1/32. This was
+not treated as proof of wrong tree membership. Root cause: constant-axis
+certification handled integer edge differences on restricted faces, but not
+dyadic fractional HU or a bilinear derivative independent of one coordinate.
+
+Correction:
+- Certify subtraction of binary32 inputs in binary64 when exponent gap <=28
+  (<=53 significant bits including carry), or one operand is zero.
+- Retain outward intervals otherwise.
+- Reduce a derivative independent of one coordinate to a linear predicate.
+- Prove cancellation only for singleton operands and a binary32 coefficient
+  multiplied by a binary32 coordinate (<=48 bits, exact in binary64).
+- No epsilon, no nearest-voxel fallback, no arbitrary ancestor assignment.
+This requires the existing GL_ARB_gpu_shader_fp64 refinement path; uncertainty
+is still explicit for cases not certified by these proofs.
+
+Raw GPU classification now agrees at face/body central probes, including
+the native-free open arc. Nearby nonconstant axis probes are checked against
+the exact CPU query. Existing deliberate degenerate uncertainty remains -2.
+
+Commands:
+cmake --build build -j 3 --target trilinear_production_tree_tests
+ctest --test-dir build --output-on-failure -R '^trilinear_production_tree$'
+Result: 1/1 pass, 6.87 s.
+cmake --build build -j 3 --target transfer_rendering_tests
+prime-run ctest --test-dir build --output-on-failure -R '^transfer_rendering$'
+Result after predicate correction and nearby probes: 1/1 pass, 2.76 s.
+
+Rollback boundary: dyadic GPU predicate refinement and explicit face/body tests.
+Original tree, scalar values, zones and CPU production predicates unchanged.
+Limits: no proof of zero uncertainty over all DVR pixels or clinical volumes;
+no claim that this completes simplification or branch measure construction.
