@@ -1,0 +1,58 @@
+P6 / VII.B — evaluate supplied cancellation tables in the existing volume shader.
+
+VolumeRenderer::cancellation takes a snapshot of canonical CPU state. Texture
+buffer records hold branch scale/bias, per-zone candidate headers and variable
+scalar-indexed pt/rt/ft tables. Original IDs use discrete offsets/texelFetch;
+only scalar-dependent geometric/material data interpolate.
+
+Same evaluation as CPU: scale first; interpolate the table at the scaled value;
+compute influence in patient-space millimeters; apply the strongest single tube.
+Nested scalings are already composed in the uploaded keys/replacement values.
+Original classifyGpu still reports original branch/HU. cancellationGpu separately
+reports display value, blend, tube and original branch; uncertain branch=-2
+remains explicit. CPU fallback picking/rays use the same uploaded snapshot.
+
+nativeUniformMaterial is disabled while a cancellation snapshot is active:
+equal TFs do not permit skipping zone lookup when scalar transforms differ.
+Material, primary rays, focus/secondary rays and scalar-band evaluation use the
+shared path. Original CT slice remains grayscale and untransformed.
+
+Uploads reject nonfinite/subnormal/unrepresentable floats, collapsed scalar
+keys, affine range overflow, inexact ID indexing and texture-buffer capacity
+overflow. Failed uploads retain the previous snapshot/buffer. Replacing a
+volume/topology releases active cancellation state. Null explicitly restores
+the original field.
+
+Actual NVIDIA tests in transfer_rendering:
+- 210 CPU/GPU agreements on display scalar, blend, applicable tube, original
+  owner and RGB/extinction across positive/negative fields, two nested
+  operations, canonical undo and noninvertible flattening.
+- Image readbacks verify original CT slices are identical, while the actual DVR
+  changes with transformations even when all branches share the same global TF.
+- Empty restored state reproduces the unchanged DVR.
+- A key interval that collapses in FP32 is rejected without corrupting state.
+- Original source density remains unchanged; no GL errors.
+
+Commands:
+cmake --build build -j 3
+prime-run ctest --test-dir build --output-on-failure
+Final result: 47/47 passed, 165.60 s; transfer_rendering 0.93 s,
+trilinear_viewer_smoke 8.99 s, weber_material_reproduction 9.20 s.
+No graphical tests were passed by treating missing context as success.
+
+Not completed:
+- IV geometric construction: steepest child/parent paths, obstacle-limited radii,
+  scaling/truncation choices and general 3D connectivity oracles.
+- Precomputed per-voxel applicable-tube acceleration. This implementation
+  evaluates all candidates in the ORIGINAL CONTINUOUS zone at each sample,
+  avoiding a nearest-voxel tube ID being carried across zone boundaries.
+  CPU/GPU agree, but cost on clinical volumes remains unmeasured.
+- Lighting normals still use the existing original-field gradient; no claim
+  of correctly transformed normals for simplified fields under optional shading.
+- No application cancel button or full scene persistence was added. The supplied
+  tables are exposed through the renderer/reference APIs and verification tests,
+  not as a complete user-facing simplification operation.
+
+Rollback boundary: renderer cancellation upload/query members, shader optional
+  table evaluator/material connection and associated GPU tests. The CPU
+  numerical reference remains independently usable.

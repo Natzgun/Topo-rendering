@@ -32,7 +32,13 @@ P4 — Editor único integrado en Regions together y One element; target origina
      PENDIENTES estado completo de escena, recorrido humano y verificación
      clínica de selección/diagnósticos; no se declara completa toda P4.
 P5 — PENDIENTES construcción CPU de tubos y obstáculos de cancelación (IV).
-P6 — PENDIENTES tablas/tubo aplicable/scale-bias/composición GPU y undo (VII.B).
+P6 — Implementado núcleo numérico CPU/GPU para tablas suministradas: pt/rt/ft,
+     mezcla con sigma > 1, mayor influencia por zona, scale-bias antes de mezcla,
+     composición anidada y undo canónico incluso tras aplanamiento no invertible.
+     Integrado en material/rayos CPU y shader principal, con 210 acuerdos GPU
+     y CT original preservado. Suite integrada final 47/47, 165.60 s.
+     PENDIENTES generación geométrica P5, aceleración por vóxel, integración de
+     operaciones completas en UI y coste clínico. No se declara completa P6.
      No se ha añadido un botón que simule tener estas operaciones.
 P7 — Retirados 3D graph y DVR quality/opciones lentas del flujo médico.
      Acceso principal a ramas/TF locales; comparadores del piloto permanecen
@@ -51,7 +57,8 @@ No se afirma separación universal tumor/hígado ni rama=órgano.
 Evidencias por unidad:
 baseline.txt, continuous-zones.txt, local-transfer.txt, inline-editor.txt,
 medical-ui-cleanup.txt, reference-slice.txt, reproduction.txt,
-geometric-hierarchy.txt, hierarchy-workflow.txt, intuitive-local-tf.txt.
+geometric-hierarchy.txt, hierarchy-workflow.txt, intuitive-local-tf.txt,
+cancellation-reference.txt, cancellation-gpu.txt.
 Guía del cambio entregado: use-local-transfers.txt.
 
 Próximo trabajo matemático: P5 y P6 antes de cualquier afirmación de reproducción

@@ -561,6 +561,7 @@ int main(int argc, char **argv) {
   qualityTests(renderer);
   visibilityTests(renderer, argc == 2 ? argv[1] : "");
   topology::tests::nativeTrilinearGpuTests(renderer);
+  topology::tests::cancellationGpuTests(renderer);
   topology::tests::nativeBranchLookupTests(renderer);
   topology::tests::nativeRestrictedFaceTests(renderer);
   topology::tests::nativeSaddlePrecisionTests(renderer);

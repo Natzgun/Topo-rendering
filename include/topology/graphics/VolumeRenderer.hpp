@@ -42,6 +42,11 @@ public:
   void topology(const TrilinearContourTree &tree, const TrilinearExploration &exploration,
                 const BranchTransfer &transfer);
   void branchTransfer(const TrilinearExploration &exploration, const BranchTransfer &transfer);
+  // Explicit snapshot upload; null restores the original scalar field.
+  void cancellation(const TrilinearCancellation *state);
+  // x display value, y blend, z tube ID (-1 absent), w original branch.
+  // Branch -2 remains an explicit uncertified classification.
+  glm::vec4 cancellationGpu(glm::vec3 indexPosition);
   void topologyEnabled(bool enabled) {
     topologyEnabled_ = enabled && branchCount_ > 0;
   }
@@ -94,6 +99,8 @@ private:
   const BranchTransfer *trilinearTransfer_ = nullptr;
   TransferFunction globalTransfer_;
   bool nativeUniformMaterial_ = false;
+  GLuint cancellationTexture_ = 0, cancellationBuffer_ = 0;
+  std::unique_ptr<TrilinearCancellation> cancellation_;
   GLuint branchSelectionTexture_ = 0, branchSelectionBuffer_ = 0;
   bool branchSelectionActive_ = false;
   std::vector<uint8_t> branchSelection_;

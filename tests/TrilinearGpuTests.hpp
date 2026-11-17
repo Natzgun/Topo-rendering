@@ -114,6 +114,103 @@ inline void nativeRestrictedFaceTests(VolumeRenderer &renderer) {
   }
   std::cout << "Native restricted faces: " << checked << " certified exact agreements\n";
 }
+inline void cancellationGpuTests(VolumeRenderer &renderer) {
+  const auto require = [](bool condition, const char *message) {
+    if (!condition) throw std::runtime_error(message);
+  };
+  unsigned checked = 0;
+  for (int sign : {-1, 1}) {
+    MedicalVolume source;
+    source.dimensions = {7, 3, 3};
+    source.voxelToPatient[0] = {2, 0, 0, 0};
+    source.voxelToPatient[1] = {1, 3, 0, 0};
+    const float peaks[]{0, 8, 2, 6, 4, 5, 0};
+    for (int z = 0; z < 3; ++z) for (int y = 0; y < 3; ++y) for (int x = 0; x < 7; ++x)
+      source.density.push_back(sign*(peaks[x] - 10*(std::abs(y - 1) + std::abs(z - 1))));
+    const auto original = source.density;
+    const auto tree = trilinearProductionTree(source);
+    const TrilinearExploration exploration(tree, source);
+    const auto &h = exploration.hierarchy;
+    const unsigned child = h.owner(trilinearProductionSample(tree, {5, 1, 1}).region);
+    const int parent = h.branches[child].parent;
+    require(parent >= 0 && h.branches[parent].parent >= 0, "GPU nested cancellation fixture lost its hierarchy");
+    BranchTransfer transfer(h);
+    TransferFunction ramp;
+    for (unsigned i = 0; i < ramp.points.size(); ++i) {
+      const float v = float(i)/(ramp.points.size() - 1);
+      ramp.points[i] = {v, v*.5f, 1 - v, v};
+    }
+    renderer.upload(nativeDisplay(source));
+    renderer.transferFunction(ramp);
+    renderer.topology(tree, exploration, transfer);
+    TrilinearCancellation state(h);
+    const auto patient = glm::dvec3(glm::dmat4(source.voxelToPatient)*glm::dvec4(4.75, 1, 1, 1));
+    TrilinearCancellationTube a{child, 2, {{-100, patient, 1, -12}, {100, patient, 2, 12}}};
+    auto b = a; b.zone = unsigned(parent);
+    state.append({child, {.5, 1}, {a, b}});
+    const auto verify = [&] {
+      renderer.cancellation(&state);
+      for (float x : {0.f, .75f, 2.25f, 3.5f, 4.75f, 5.f, 5.5f})
+        for (float y : {1.f, 1.125f, 1.5f}) {
+          const glm::vec3 p(x, y, 1);
+          const auto cpu = trilinearMaterialSample(tree, exploration, transfer, ramp, glm::dvec3(p), 0, 40, &state);
+          const auto gpu = renderer.cancellationGpu(p);
+          require(gpu.w == cpu.branch, "Cancellation changed GPU ownership or hid uncertainty");
+          require(std::abs(gpu.x - cpu.displayValue) < 2e-5 &&
+                      std::abs(gpu.y - cpu.cancellationBlend) < 2e-5 &&
+                      gpu.z == cpu.cancellationTube,
+                  "GPU tube scalar/blend/applicability differs from CPU reference");
+          require(glm::length(renderer.materialGpu(p, 0, 40) - cpu.optical) < 2e-5,
+                  "GPU cancellation material differs from CPU reference");
+          ++checked;
+        }
+      // The original CT slice must not acquire transformed HU or TF color.
+      Camera camera;
+      renderer.draw({0, 0, 64, 64}, camera, 0, 40, 1, 0, 0, false, 1);
+      std::vector<unsigned char> changed(64*64*3), unchanged(changed.size());
+      glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, changed.data());
+      renderer.cancellation(nullptr);
+      renderer.draw({0, 0, 64, 64}, camera, 0, 40, 1, 0, 0, false, 1);
+      glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, unchanged.data());
+      require(changed == unchanged, "Cancellation overwrote the original grayscale CT slice");
+      const VolumeRenderSettings plain{false, false, false, .5f};
+      renderer.draw({0, 0, 64, 64}, camera, 0, 40, 1, 0, 0, false, -1, false, plain);
+      glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, unchanged.data());
+      renderer.cancellation(&state);
+      renderer.draw({0, 0, 64, 64}, camera, 0, 40, 1, 0, 0, false, -1, false, plain);
+      glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, changed.data());
+      if (!state.operations().empty())
+        require(changed != unchanged,
+                "DVR ignored cancellation (possibly uniform-material classification shortcut)");
+      else require(changed == unchanged, "Empty cancellation state changed original DVR");
+    };
+    verify();
+    // Failed GPU upload must not discard the previously active snapshot.
+    const glm::vec3 probe(4.75f, 1, 1);
+    const auto snapshot = renderer.cancellationGpu(probe);
+    TrilinearCancellation unsupported(h);
+    auto tinyKeys = a;
+    tinyKeys.points[0].value = 100;
+    tinyKeys.points[1].value = 100 + 1e-10;
+    unsupported.append({child, {}, {tinyKeys}});
+    bool rejected = false;
+    try { renderer.cancellation(&unsupported); }
+    catch (const std::invalid_argument &) { rejected = true; }
+    require(rejected && renderer.cancellationGpu(probe) == snapshot,
+            "Unrepresentable GPU keys were accepted or corrupted the active snapshot");
+    state.append({unsigned(parent), {.25, -2}, {}});
+    verify();
+    require(state.undo(), "Nested cancellation undo failed");
+    verify();
+    state.append({unsigned(parent), {0, 7}, {}});
+    verify();
+    require(state.undo() && state.undo(), "Canonical cancellation undo failed");
+    verify();
+    require(source.density == original && glGetError() == GL_NO_ERROR, "Cancellation mutated HU or caused GL errors");
+    renderer.upload(nativeDisplay(source));
+  }
+  std::cout << "Cancellation CPU/GPU: " << checked << " transformed scalar/material agreements, nested/flatten/undo, original CT preserved\n";
+}
 inline void nativeTrilinearGpuTests(VolumeRenderer &renderer) {
   const auto require = [](bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);

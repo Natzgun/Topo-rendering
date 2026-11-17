@@ -29,10 +29,13 @@ VolumeRenderer::VolumeRenderer()
   glGenBuffers(2, topologyBuffers_);
   glGenTextures(1, &branchSelectionTexture_);
   glGenBuffers(1, &branchSelectionBuffer_);
+  cancellation(nullptr);
   selectBranches({});
   transferFunction(TransferFunction{});
 }
 VolumeRenderer::~VolumeRenderer() {
+  glDeleteTextures(1, &cancellationTexture_);
+  glDeleteBuffers(1, &cancellationBuffer_);
   glDeleteTextures(1, &branchSelectionTexture_);
   glDeleteBuffers(1, &branchSelectionBuffer_);
   glDeleteTextures(3, textures_);
@@ -58,6 +61,7 @@ void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
   glActiveTexture(GL_TEXTURE0);
 }
 void VolumeRenderer::upload(const OrganVolume &volume) {
+  if (cancellation_) cancellation(nullptr);
   surfaceLabels_.clear();
   surfacesUploaded_ = false;
   hasSegmentation_ = false;
@@ -269,7 +273,8 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   program.set("anatomicalContextAvailable", hasAnatomicalContext_);
   program.set("anatomicalContextExtinction", std::clamp(contextExtinction_, 0.f, .1f));
   program.set("trilinearMode", trilinearTree_ != nullptr);
-  program.set("nativeUniformMaterial", nativeUniformMaterial_);
+  program.set("nativeUniformMaterial", nativeUniformMaterial_ && !cancellation_);
+  program.set("cancellationEnabled", cancellation_ != nullptr);
   program.set("branchCount", branchCount_);
   program.set("selectedBranch", selectedBranch_);
   program.set("branchSelectionActive", branchSelectionActive_);
@@ -336,6 +341,7 @@ void VolumeRenderer::configureRendering(const Shader &program, const VolumeRende
 }
 
 void VolumeRenderer::bindTextures(const Shader &program) {
+  bindTexture(program, "cancellationRecords", 6, GL_TEXTURE_BUFFER, cancellationTexture_);
   bindTexture(program, "branchSelection", 10, GL_TEXTURE_BUFFER, branchSelectionTexture_);
   bindTexture(program, "segmentationTexture", 13, GL_TEXTURE_3D, segmentationTexture_);
   bindTexture(program, "anatomicalContextTexture", 12, GL_TEXTURE_3D, anatomicalContextTexture_);

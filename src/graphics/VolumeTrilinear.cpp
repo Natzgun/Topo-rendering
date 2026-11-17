@@ -41,6 +41,7 @@ glm::vec2 enclosure(const TrilinearCriticalValue &value, float low, float high) 
 } // namespace
 void VolumeRenderer::topology(const TrilinearContourTree &tree,
     const TrilinearExploration &exploration, const BranchTransfer &transfer) {
+  if (cancellation_) cancellation(nullptr);
   branchSelectionActive_ = false;
   branchSelection_.clear();
   if (!tree.nativeSource || tree.complex.dimensions != dimensions_ || tree.nodes.empty() ||
@@ -111,7 +112,7 @@ int VolumeRenderer::cpuTrilinearPick(glm::vec2 uv, Viewport viewport, const Came
     p += .5f;
     const glm::dvec3 position(p.x*dimensions_.x - .5, p.y*dimensions_.y - .5, slice);
     const auto material = trilinearMaterialSample(*trilinearTree_, *trilinearExploration_,
-        *trilinearTransfer_, globalTransfer_, position, center, width);
+        *trilinearTransfer_, globalTransfer_, position, center, width, cancellation_.get());
     return material.representative;
   }
   return cpuTrilinearRay(uv, viewport, camera, center, width, opacity, settings).firstBranch;
@@ -132,11 +133,84 @@ TrilinearRayResult VolumeRenderer::cpuTrilinearRay(glm::vec2 uv, Viewport viewpo
   ray.revealFocus = settings.revealFocus;
   ray.focusTransmittance = std::clamp(settings.focusTransmittance, .05f, .95f);
   ray.band = queryBand_; ray.bandCenterHu = queryThreshold_; ray.bandWidthHu = queryBandWidth_;
+  ray.cancellation = cancellation_.get();
   if (settings.jitter) {
     const auto fract = [](float v) { return v - std::floor(v); };
     ray.phase = fract(52.9829189f*fract(glm::dot(pickPixel_, glm::vec2(.06711056f, .00583715f))));
   }
   return trilinearRay(*trilinearTree_, *trilinearExploration_, *trilinearTransfer_,
       globalTransfer_, a, b - a, ray);
+}
+void VolumeRenderer::cancellation(const TrilinearCancellation *state) {
+  if (state && (!trilinearExploration_ || &state->hierarchy() != &trilinearExploration_->hierarchy))
+    throw std::invalid_argument("Cancellation upload requires the current trilinear hierarchy");
+  auto snapshot = state ? std::make_unique<TrilinearCancellation>(*state) : nullptr;
+  std::vector<glm::vec4> data;
+  const auto scalar = [](double v) {
+    const float f = float(v);
+    if (!std::isfinite(f) || (v != 0 && std::abs(f) < std::numeric_limits<float>::min()))
+      throw std::invalid_argument("Cancellation value is not representable on GPU");
+    return f;
+  };
+  if (state) {
+    const auto &transforms = state->transforms();
+    const auto &tubes = state->tubes();
+    const auto &density = trilinearTree_->nativeSource->density;
+    const auto range = std::minmax_element(density.begin(), density.end());
+    for (const auto &t : transforms)
+      for (float hu : {*range.first, *range.second}) {
+        const float product = scalar(t.scale)*hu;
+        if (!std::isfinite(product) || !std::isfinite(product + scalar(t.bias)))
+          throw std::invalid_argument("Cancellation scalar range overflows GPU arithmetic");
+      }
+    // Branch records, contiguous per-zone tube headers, then variable-size
+    // scalar-indexed point tables. No identifier is linearly interpolated.
+    data.resize(transforms.size() + tubes.size());
+    std::vector<std::vector<unsigned>> zoneTubes(transforms.size());
+    for (unsigned id = 0; id < tubes.size(); ++id) zoneTubes[tubes[id].zone].push_back(id);
+    std::size_t header = transforms.size();
+    for (unsigned zone = 0; zone < transforms.size(); ++zone) {
+      const auto first = header;
+      for (unsigned id : zoneTubes[zone]) {
+        const auto &tube = tubes[id];
+        data[header++] = {float(data.size()), float(tube.points.size()), scalar(tube.sigma), float(id)};
+        float previous = -std::numeric_limits<float>::infinity();
+        for (const auto &p : tube.points) {
+          const float key = scalar(p.value);
+          if (key <= previous || (std::isfinite(previous) && !std::isfinite(key - previous)))
+            throw std::invalid_argument("Cancellation scalar keys collapse on GPU");
+          previous = key;
+          data.push_back({scalar(p.positionMm.x), scalar(p.positionMm.y), scalar(p.positionMm.z), scalar(p.radiusMm)});
+          data.push_back({key, scalar(p.replacement), 0, 0});
+        }
+      }
+      data[zone] = {scalar(transforms[zone].scale), scalar(transforms[zone].bias),
+                    float(first), float(header - first)};
+    }
+  } else data.emplace_back(0);
+  GLint limit = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &limit);
+  if (data.size() >= (1u << 24) || data.size() > std::size_t(limit))
+    throw std::length_error("Cancellation tables exceed exact GPU indexing or buffer capacity");
+  GLuint buffer = 0, texture = 0;
+  glGenBuffers(1, &buffer); glGenTextures(1, &texture);
+  glBindBuffer(GL_TEXTURE_BUFFER, buffer);
+  glBufferData(GL_TEXTURE_BUFFER, data.size()*sizeof(glm::vec4), data.data(), GL_DYNAMIC_DRAW);
+  glActiveTexture(GL_TEXTURE6);
+  glBindTexture(GL_TEXTURE_BUFFER, texture);
+  glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, buffer);
+  glActiveTexture(GL_TEXTURE0);
+  if (glGetError() != GL_NO_ERROR) {
+    glDeleteBuffers(1, &buffer); glDeleteTextures(1, &texture);
+    throw std::runtime_error("Cannot upload cancellation tables");
+  }
+  glDeleteBuffers(1, &cancellationBuffer_); glDeleteTextures(1, &cancellationTexture_);
+  cancellationBuffer_ = buffer; cancellationTexture_ = texture;
+  cancellation_ = std::move(snapshot);
+}
+glm::vec4 VolumeRenderer::cancellationGpu(glm::vec3 position) {
+  queryMode_ = 5;
+  queryPosition_ = position;
+  return query(Camera{}, 0, 1, 1, -1, {}, {0, 0, 1, 1});
 }
 } // namespace topology

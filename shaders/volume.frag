@@ -29,6 +29,8 @@ uniform usamplerBuffer branchSelection;
 uniform bool branchSelectionActive;
 uniform bool trilinearMode;
 uniform bool nativeUniformMaterial;
+uniform bool cancellationEnabled;
+uniform samplerBuffer cancellationRecords;
 uniform vec3 queryPosition, pickUv, pickPixel;
 uniform bool revealFocus, shadows;
 uniform bool desaturateContext;
@@ -373,6 +375,37 @@ vec2 contourSample(vec3 p) {
   vec3 gradient;
   return contourSample(p, gradient);
 }
+// VII.B: scale first, then blend exactly one most-influential tube. All table
+// keys and replacement values have already received nested ancestor scalings.
+vec3 cancellationValue(vec3 indexPosition, float hu, int branch) {
+  if (!cancellationEnabled || branch < 0) return vec3(hu, 0, -1);
+  vec4 zone = texelFetch(cancellationRecords, branch);
+  float vin = zone.x*hu + zone.y;
+  vec3 result = vec3(vin, 0, -1);
+  vec3 patient = (voxelToPatient*vec4(indexPosition, 1)).xyz;
+  for (int t = 0; t < int(zone.w); ++t) {
+    vec4 header = texelFetch(cancellationRecords, int(zone.z) + t);
+    int start = int(header.x), last = int(header.y) - 1;
+    int lo = 0, hi = last;
+    // Find bracketing scalar keys. IDs/offsets use discrete texelFetch.
+    while (hi - lo > 1) {
+      int mid = (lo + hi)/2;
+      if (vin < texelFetch(cancellationRecords, start + 2*mid + 1).x) hi = mid;
+      else lo = mid;
+    }
+    vec4 a = texelFetch(cancellationRecords, start + 2*lo);
+    vec4 av = texelFetch(cancellationRecords, start + 2*lo + 1);
+    vec4 b = texelFetch(cancellationRecords, start + 2*hi);
+    vec4 bv = texelFetch(cancellationRecords, start + 2*hi + 1);
+    float u = clamp((vin - av.x)/(bv.x - av.x), 0.0, 1.0);
+    vec4 point = mix(a, b, u);
+    if (point.w <= 0.0) continue;
+    float weight = clamp(header.z*(1.0 - length(patient - point.xyz)/point.w), 0.0, 1.0);
+    if (weight > result.y)
+      result = vec3(mix(vin, mix(av.y, bv.y, u), weight), weight, header.w);
+  }
+  return result;
+}
 vec4 optical(float value, int branch) {
   float normalized = clamp((value - windowCenter) / max(windowWidth, 1.0) + 0.5, 0.0, 1.0);
   int offset = branch < 0 ? -1 : int(texelFetch(branchRecords, 2 * branch + 1).x);
@@ -447,7 +480,10 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   }
   if (weight <= 0.0 || (sublevelOnly && (mask < 0.5 || texture(scalarTexture, p).r > threshold)))
     return vec4(0);
-  vec4 m = optical(topologyEnabled ? scalarSample.x : texture(densityTexture, p).r, branch == -3 ? 0 : branch);
+  float displayValue = topologyEnabled
+      ? cancellationValue(p*dimensions - 0.5, scalarSample.x, branch).x
+      : texture(densityTexture, p).r;
+  vec4 m = optical(displayValue, branch == -3 ? 0 : branch);
   if (anatomicalContextAvailable) {
     m.rgb = tumorColor;
     m.a = max(m.a, 0.12);
@@ -459,7 +495,7 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
     if (mask > 1.5) { m.rgb = gold; m.a = max(m.a, 0.25); }
   }
   if (showBand && mask > 0.5 &&
-      abs((topologyEnabled ? scalarSample.x : texture(scalarTexture, p).r) - threshold) <= bandWidth) {
+      abs((topologyEnabled ? displayValue : texture(scalarTexture, p).r) - threshold) <= bandWidth) {
     m.rgb = gold; m.a = max(m.a, 0.25);
   }
   // Apply last: a scalar-band overlay must not resurrect isolated context.
@@ -572,6 +608,11 @@ void main() {
   if (queryMode == 2) {
     vec2 scalarSample = contourSample(queryPosition);
     color = vec4(scalarSample.y + 1.0, scalarSample.x, 0, 1);
+    return;
+  }
+  if (queryMode == 5) {
+    vec2 s = contourSample(queryPosition);
+    color = vec4(cancellationValue(queryPosition, s.x, int(s.y)), s.y);
     return;
   }
   if (queryMode == 4) {
