@@ -252,6 +252,11 @@ inline void nativeTrilinearGpuTests(VolumeRenderer &renderer) {
           "Constant plateau must classify exactly without perturbation or uncertainty");
   Camera camera; camera.yaw = camera.pitch = 0;
   VolumeRenderSettings plain{false, false, false, .5f};
+  renderer.draw({0, 0, 64, 64}, camera, 40, 400, 1, 0, 0, false, 1, false, plain);
+  glm::vec3 referenceGray;
+  glReadPixels(32, 32, 1, 1, GL_RGB, GL_FLOAT, &referenceGray.x);
+  require(glm::length(referenceGray - glm::vec3(.5f)) < .005f,
+          "Native reference CT was colored by topology domain or local transfer material");
   const auto pixel = [&] {
     renderer.draw({0, 0, 64, 64}, camera, 40, 400, 1, 0, 0, false, -1, false, plain);
     glm::vec3 rgb;

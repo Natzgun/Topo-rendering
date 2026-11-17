@@ -1,0 +1,29 @@
+P4 / reference CT, independent of material appearance
+
+Visual review of the real MedicalView capture revealed a pre-existing fixed
+teal tint over the entire native analysis domain even with selection/guides off.
+The slice shader treated the full rectangular mask as a segmentation overlay.
+It also turned reference CT pixels magenta for uncertain ownership, although
+reference grayscale does not require a topological classification.
+
+Corrected only the native trilinear slice path: no fixed domain tint and no
+ownership-error material in the reference grayscale. Explicit selection/band/
+annotation overlays remain opt-in. DVR and raw GPU queries continue to report
+uncertainty; the deliberate degenerate classifier still returns -2.
+Other modes' existing slice behavior is preserved.
+
+New GPU assertion: constant native CT at HU=40, center/window=40/400, local red
+TF active but no selection -> reference pixel gray (.5,.5,.5), within framebuffer
+quantization .005. Local TF must not tint or replace the reference scalar.
+
+Command: prime-run build/transfer_rendering_tests
+Result: PASS. Face/interior continuous probes GPU/CPU 2/2 and 6/6;
+288 certified regular samples (0 unresolved), 128 certified two-peak samples;
+multi-saddle corpus 687 agreements, 63 explicit uncertainties;
+240 restricted-face agreements and 4 saddle-refinement agreements.
+These counts are query samples, not a census of every DVR pixel.
+
+Visual evidence: a-red-b-transparent.png and a-transparent-b-blue.png,
+produced by the real medical UI fixture with identical CT and no selection,
+guides or HU band; CT remains grayscale in both.
+Rollback boundary: native slice color handling and corresponding GPU assertion.

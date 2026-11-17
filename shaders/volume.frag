@@ -662,10 +662,6 @@ void main() {
     }
     float mask = round(texture(maskTexture, t).r * 255.0);
     vec3 c = vec3(intensity(t));
-    if (topologyEnabled && trilinearMode && contourSample(t*dimensions - 0.5).y == -2.0) {
-      color = vec4(1, 0, 1, 1);
-      return;
-    }
     bool included = !sublevelOnly || texture(scalarTexture, t).r <= threshold;
     if (sublevelOnly && mask < 0.5)
       c = background;
@@ -673,7 +669,10 @@ void main() {
       c *= 0.22;
     if (anatomicalContextEnabled && texture(anatomicalContextTexture, t).r > 0.5)
       c = mix(c, liverContextColor, 0.65);
-    if (mask > 0.5 && included)
+    // Native rectangular topology is not a segmentation overlay. Its reference
+    // CT remains grayscale even when ownership of a continuous point is
+    // uncertified; DVR/material queries still report that uncertainty.
+    if (mask > 0.5 && included && !trilinearMode)
       c = mix(c, anatomicalContextAvailable ? tumorColor : vec3(0.2, 0.8, 0.75),
               anatomicalContextAvailable ? 0.85 : sublevelOnly ? 0.7 : 0.22);
     if (mask > 1.5 && included)
