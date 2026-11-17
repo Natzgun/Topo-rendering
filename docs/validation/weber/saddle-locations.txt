@@ -1,0 +1,32 @@
+P5 prerequisite: physical production-event correspondence.
+
+trilinearNodeLocations resolves a batch of production nodes without interpreting
+extra graph anchor IDs as voxel coordinates. Native anchors decode directly;
+canonical face origins use the corresponding bilinear saddle. Local quotient
+widgets resolve to body saddles only when the exact critical value identifies
+one local component and the analytic numerical solver resolves isolated points.
+Ambiguous/degenerate/unknown events retain explicit unresolved reasons.
+
+An optional serialized event observer provides provenance during graph assembly.
+No change to graph edges, event ordering, source HU or cache payload/version.
+Extra-event requests replay the bounded cell graph once per batch; native-only
+requests do not. The source still must be unchanged and outlive the tree.
+Coordinates approximate associated exact events; they do not certify isolation
+of an entire globally contracted plateau.
+
+Verification:
+cmake --build build -j 3 --target trilinear_node_location_tests
+ctest --test-dir build --output-on-failure -R '^trilinear_node_locations$'
+Result: 1/1, 0.02 s.
+
+Coverage: all native and extra events of analytical isolated body/shared-face
+fixtures, original HU at resolved coordinates, all three face orientations,
+production-node replay with differing worker settings, non-isolated stationary
+lines, unknown anchors, cancellation and reference-tree refusal.
+
+Runtime boundary: exercised actual production graph/tree construction and
+unchanged source data. No new UI boundary exists in this prerequisite.
+Clinical-scale replay cost is not yet measured.
+Rollback: remove TrilinearNodeLocation.hpp/.cpp, its test and CMake registrations,
+and the optional event-observer argument/calls in TrilinearImplicitGraph.*.
+Existing tree/lookup/cache/TF/rendering algorithms remain independent.

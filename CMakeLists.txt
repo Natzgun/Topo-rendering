@@ -43,6 +43,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearNativeMeasures.cpp
     src/medical/TrilinearRay.cpp
     src/medical/TrilinearCancellation.cpp
+    src/medical/TrilinearNodeLocation.cpp
     src/graphics/VolumeLighting.cpp src/medical/LabelSurface.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads OpenSSL::Crypto)
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
@@ -85,6 +86,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(trilinear_node_location_tests tests/TrilinearNodeLocationTests.cpp)
+    target_link_libraries(trilinear_node_location_tests PRIVATE topology_core)
+    add_test(NAME trilinear_node_locations COMMAND trilinear_node_location_tests)
     add_executable(trilinear_cancellation_tests tests/TrilinearCancellationTests.cpp)
     target_link_libraries(trilinear_cancellation_tests PRIVATE topology_core)
     add_test(NAME trilinear_cancellation_reference COMMAND trilinear_cancellation_tests)

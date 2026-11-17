@@ -29,7 +29,7 @@ int TrilinearImplicitGraph::compare(Id a, Id b) const {
   return compareTrilinearCriticalValues(value(a), value(b));
 }
 TrilinearImplicitGraph trilinearImplicitGraph(const MedicalVolume &source,
-    const TrilinearBuildOptions &options) {
+    const TrilinearBuildOptions &options, const TrilinearEventObserver &observer) {
   using Id = TrilinearImplicitGraph::Id;
   constexpr auto absent = TrilinearImplicitGraph::absent;
   options.checkpoint(TrilinearBuildStage::Cells, 0, 0);
@@ -61,7 +61,8 @@ TrilinearImplicitGraph trilinearImplicitGraph(const MedicalVolume &source,
   };
   reserve(result.heads, source.density.size());
   result.heads.assign(source.density.size(), absent);
-  const auto event = [&](const TrilinearCriticalValue &value) {
+  const auto event = [&](const TrilinearCriticalValue &value, glm::ivec3 cell,
+                         int face, const TrilinearCellKernel *kernel = nullptr) {
     if (result.size() >= absent) throw std::length_error("Trilinear graph node IDs exhausted");
     reserve(result.heads, result.size() + 1);
     reserve(result.eventRefs, result.eventRefs.size() + 1);
@@ -76,6 +77,7 @@ TrilinearImplicitGraph trilinearImplicitGraph(const MedicalVolume &source,
     result.eventRefs.push_back(Id(index) | (rational ? 0 : TrilinearImplicitGraph::radicalTag));
     if (rational) result.rationals.push_back(value.a);
     else result.radicals.push_back(value);
+    if (observer) observer(id, value, cell, face, kernel);
     return id;
   };
   const auto connect = [&](Id a, Id b) {
@@ -210,9 +212,9 @@ TrilinearImplicitGraph trilinearImplicitGraph(const MedicalVolume &source,
               faceIds[face] = *frontiers[axis];
             } else if (cellKernel) {
               if (cellKernel->faces[face] >= 0)
-                faceIds[face] = event(cellKernel->values[cellKernel->faces[face]]);
+                faceIds[face] = event(cellKernel->values[cellKernel->faces[face]], low, face);
             } else if (const auto scalar = trilinearCellFaceValue(values, face)) {
-              faceIds[face] = event(*scalar);
+              faceIds[face] = event(*scalar, low, face);
             }
             if (side) *frontiers[axis] = faceIds[face];
           }
@@ -235,7 +237,7 @@ TrilinearImplicitGraph trilinearImplicitGraph(const MedicalVolume &source,
           portal(kernel.faces[face], faceIds[face]);
         }
         for (unsigned i = 0; i < ids.size(); ++i)
-          if (ids[i] == absent) ids[i] = event(kernel.values[i]);
+          if (ids[i] == absent) ids[i] = event(kernel.values[i], low, -1, &kernel);
         for (const auto &edge : kernel.edges) connect(ids[edge[0]], ids[edge[1]]);
       }
     }

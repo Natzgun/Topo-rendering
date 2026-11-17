@@ -6,6 +6,7 @@
 #include <limits>
 
 namespace topology::detail {
+struct TrilinearCellKernel;
 // Borrows the unchanged native CT. Native six-neighbor edges are implicit;
 // only additional certified local connections allocate adjacency entries.
 struct TrilinearImplicitGraph {
@@ -40,6 +41,10 @@ struct TrilinearImplicitGraph {
     for (Id link = heads[id]; link != absent; link = links[link].next) visit(links[link].target);
   }
 };
+// Serialized coordinator callback; kernel is borrowed only during the call.
+// face=-1 denotes a local quotient widget, not necessarily a physical saddle.
+using TrilinearEventObserver = std::function<void(TrilinearImplicitGraph::Id,
+    const TrilinearCriticalValue &, glm::ivec3, int, const TrilinearCellKernel *)>;
 TrilinearImplicitGraph trilinearImplicitGraph(const MedicalVolume &source,
-    const TrilinearBuildOptions &options = {});
+    const TrilinearBuildOptions &options = {}, const TrilinearEventObserver &observer = {});
 } // namespace topology::detail
