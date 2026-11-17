@@ -15,7 +15,8 @@ bool finite(glm::dvec3 v) {
 } // namespace
 TrilinearMaterialSample trilinearMaterialSample(const TrilinearContourTree &tree,
     const TrilinearExploration &exploration, const BranchTransfer &transfer,
-    const TransferFunction &global, glm::dvec3 position, double center, double width) {
+    const TransferFunction &global, glm::dvec3 position, double center, double width,
+    const TrilinearCancellation *cancellation) {
   window(center, width);
   if (exploration.hierarchy.nodeBranch.size() != tree.nodes.size() ||
       exploration.hierarchy.arcBranch.size() != tree.arcs.size())
@@ -24,13 +25,23 @@ TrilinearMaterialSample trilinearMaterialSample(const TrilinearContourTree &tree
   TrilinearMaterialSample result;
   result.region = sample.region;
   result.hu = sample.value;
+  result.displayValue = sample.value.convert_to<double>();
   if (sample.region.kind == ContourRegion::Kind::Outside) return result;
   result.branch = exploration.hierarchy.owner(sample.region);
   result.representative = transfer.representative.at(result.branch);
   result.transferSource = transfer.source(result.branch, exploration.hierarchy);
   const auto &tf = result.transferSource < 0 ? global : *transfer.overrides.at(result.transferSource);
   const long double hu = sample.value.convert_to<long double>();
-  result.optical = tf.sampleScalar(hu, float(center), float(width));
+  if (cancellation) {
+    if (&cancellation->hierarchy() != &exploration.hierarchy || !tree.nativeSource)
+      throw std::invalid_argument("Cancellation state belongs to a different hierarchy");
+    const auto patient = glm::dmat4(tree.nativeSource->voxelToPatient)*glm::dvec4(position, 1);
+    const auto transformed = cancellation->sample(result.branch, glm::dvec3(patient), result.displayValue);
+    result.displayValue = transformed.value;
+    result.cancellationBlend = transformed.blend;
+    result.cancellationTube = transformed.tube;
+  }
+  result.optical = tf.sampleScalar(cancellation ? result.displayValue : hu, float(center), float(width));
   for (int i = 0; i < 4; ++i) if (!std::isfinite(result.optical[i]) || result.optical[i] < 0)
     throw std::invalid_argument("Trilinear TF requires finite nonnegative RGB and extinction");
   return result;
@@ -87,9 +98,11 @@ TrilinearRayResult trilinearRay(const TrilinearContourTree &tree,
     const double start = i*s.stepMm;
     const double ds = std::min(s.stepMm, result.distanceMm - start);
     const auto p = glm::clamp(origin + direction*(entry + (start + s.phase*ds)/mmPerIndex), glm::dvec3(0), high);
-    auto material = trilinearMaterialSample(tree, exploration, transfer, global, p, s.centerHu, s.widthHu);
+    auto material = trilinearMaterialSample(tree, exploration, transfer, global, p,
+        s.centerHu, s.widthHu, s.cancellation);
     const bool focus = focused(material);
-    if (s.band && std::abs(material.hu.convert_to<long double>() - s.bandCenterHu) <= s.bandWidthHu)
+    if (s.band && std::abs((s.cancellation ? material.displayValue :
+            material.hu.convert_to<long double>()) - s.bandCenterHu) <= s.bandWidthHu)
       material.optical.a = std::max(material.optical.a, .25f);
     if (selection && !focus) material.optical.a *= float(s.contextOpacity);
     return material;

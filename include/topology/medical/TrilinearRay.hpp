@@ -1,11 +1,14 @@
 #pragma once
 #include "topology/medical/TrilinearExploration.hpp"
 #include "topology/graphics/BranchTransfer.hpp"
+#include "topology/medical/TrilinearCancellation.hpp"
 
 namespace topology {
 struct TrilinearMaterialSample {
   ContourRegion region;
   TrilinearRational hu = 0;
+  double displayValue = 0, cancellationBlend = 0;
+  int cancellationTube = -1;
   int branch = -1, representative = -1, transferSource = -1;
   glm::vec4 optical{0}; // RGB and extinction in mm^-1, not per-step alpha.
 };
@@ -13,7 +16,8 @@ struct TrilinearMaterialSample {
 // The source, hierarchy and transfer objects are borrowed and never modified.
 TrilinearMaterialSample trilinearMaterialSample(const TrilinearContourTree &tree,
     const TrilinearExploration &exploration, const BranchTransfer &transfer,
-    const TransferFunction &global, glm::dvec3 indexPosition, double centerHu, double widthHu);
+    const TransferFunction &global, glm::dvec3 indexPosition, double centerHu, double widthHu,
+    const TrilinearCancellation *cancellation = nullptr);
 struct TrilinearRaySettings {
   double centerHu = 40, widthHu = 400, stepMm = 1, opacityScale = 1;
   double pickAlpha = .01;
@@ -25,6 +29,7 @@ struct TrilinearRaySettings {
   bool revealFocus = false, band = false;
   double bandCenterHu = 0, bandWidthHu = 0;
   std::size_t maxSamples = 100000;
+  const TrilinearCancellation *cancellation = nullptr;
 };
 struct TrilinearRayResult {
   glm::dvec4 premultiplied{0};
