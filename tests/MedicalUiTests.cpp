@@ -8,9 +8,40 @@
 #include <iostream>
 #include <string>
 #include <stdexcept>
+#include <cstdlib>
+#include <fstream>
 
 namespace topology {
 struct MedicalExplorationChecks {
+  using AppearanceSnapshot = std::pair<BranchTransfer, VolumeRenderSettings>;
+  static AppearanceSnapshot separationEvidence(MedicalView &view, unsigned a, unsigned b, bool reverse) {
+    AppearanceSnapshot saved{*view.branchTransfer_, view.renderSettings_};
+    view.select(-1);
+    view.sliceRegion_.reset();
+    view.labelSlice_.reset();
+    view.regionOwners_.clear();
+    view.updateRegionHighlights();
+    view.band_ = false;
+    view.segmentationGuide_.enabled = false;
+    view.topologyRendering_ = true;
+    view.renderSettings_.adaptiveQuality = false; // Fixed P0 step, not a transient interaction frame.
+    view.branchTransfer_->representative = view.branches_->representatives(0);
+    for (auto &tf : view.branchTransfer_->overrides) {
+      tf = TransferFunction{};
+      for (auto &point : tf->points) point = glm::vec4(0);
+    }
+    for (auto &point : view.branchTransfer_->overrides[a]->points)
+      point = {1, 0, 0, reverse ? 0.f : .5f};
+    for (auto &point : view.branchTransfer_->overrides[b]->points)
+      point = {0, 0, 1, reverse ? .5f : 0.f};
+    view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
+    return saved;
+  }
+  static void restoreTransfers(MedicalView &view, const AppearanceSnapshot &saved) {
+    *view.branchTransfer_ = saved.first;
+    view.renderSettings_ = saved.second;
+    view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
+  }
   static unsigned prepareLocalTransfer(MedicalView &view, glm::ivec2 seed) {
     view.showBranches_ = false;
     view.regionalWorkflow_ = true;
@@ -372,7 +403,8 @@ int main(int argc, char **argv) {
     allBranchGeometryTest(leaves);
     sliceRegionTests();
     topology::MedicalView view(argv[1], 1, 0, 5, -1, false, 20, true, true);
-    const auto frame = [&](bool openDomain = false, bool openGuides = false, bool openHybrid = false) {
+    const auto frame = [&](bool openDomain = false, bool openGuides = false, bool openHybrid = false,
+                           const char *capture = nullptr) {
       glfwPollEvents();
       gui.beginFrame();
       if (openDomain) {
@@ -396,6 +428,19 @@ int main(int argc, char **argv) {
       glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
       view.frame(width, height);
       gui.render();
+      if (capture) {
+        std::vector<unsigned char> pixels(std::size_t(width)*height*3);
+        GLint alignment = 0;
+        glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+        glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+        std::ofstream image(capture, std::ios::binary);
+        image << "P6\n" << width << ' ' << height << "\n255\n";
+        for (int y = height - 1; y >= 0; --y)
+          image.write(reinterpret_cast<const char *>(pixels.data() + std::size_t(y)*width*3), width*3);
+        require(bool(image), "Could not preserve Weber UI capture");
+      }
       glfwSwapBuffers(window.handle());
     };
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
@@ -444,6 +489,18 @@ int main(int argc, char **argv) {
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frame();
     }
     std::cout << "PASS inline CT candidate local TF creation, inherit, undo and detail recovery\n";
+    if (const char *directory = std::getenv("TOPOLOGY_WEBER_CAPTURE_DIR")) {
+      const std::filesystem::path output(directory);
+      std::filesystem::create_directories(output);
+      const auto saved = topology::MedicalExplorationChecks::separationEvidence(view, localA, localB, false);
+      frame(); frame();
+      frame(false, false, false, (output / "a-red-b-transparent.ppm").string().c_str());
+      topology::MedicalExplorationChecks::separationEvidence(view, localA, localB, true);
+      frame(); frame();
+      frame(false, false, false, (output / "a-transparent-b-blue.ppm").string().c_str());
+      topology::MedicalExplorationChecks::restoreTransfers(view, saved);
+      std::cout << "Weber unselected material captures: " << output << '\n';
+    }
     topology::MedicalExplorationChecks::legacy(view);
     for (const auto size : {ImVec2(1000, 760), ImVec2(1440, 960)}) {
       glfwSetWindowSize(window.handle(), int(size.x), int(size.y));

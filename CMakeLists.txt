@@ -248,6 +248,10 @@ if(BUILD_TESTING)
             add_test(NAME trilinear_viewer_smoke COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/TrilinearViewerSmoke.py $<TARGET_FILE:topology_lab>
                 $<TARGET_FILE:medical_ui_tests>)
+            add_test(NAME weber_material_reproduction COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/WeberCapture.py
+                --build ${CMAKE_CURRENT_BINARY_DIR}
+                --output ${CMAKE_CURRENT_BINARY_DIR}/weber-evidence)
         endif()
     endif()
 endif()

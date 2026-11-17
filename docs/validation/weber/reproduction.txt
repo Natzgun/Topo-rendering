@@ -1,0 +1,49 @@
+P8 (synthetic separation evidence only) / Weber III, VI, VII.A
+
+Run on a graphics context:
+prime-run python3 tools/WeberCapture.py --build build --output out/weber
+or:
+prime-run ctest --test-dir build --output-on-failure -R '^weber_material_reproduction$'
+
+The CTest test is registered only with GPU testing and Python enabled.
+It reuses TrilinearViewerSmoke.py's NIfTI fixture/loader and MedicalUiTests'
+real MedicalView/ImGui path, not a demonstration renderer. With the optional
+TOPOLOGY_WEBER_CAPTURE_DIR environment variable, that fixture saves two frames:
+  a-red-b-transparent.png
+  a-transparent-b-blue.png
+No gold selection, isolation, guide, HU band or context attenuation is needed.
+Both retain the same original grayscale CT and ordinary 2D tree.
+
+Fixture: connected 5x3x3 box; two native maxima=100, other samples=0.
+Native-array SHA256 (45 little-endian float32, x-fastest):
+56bb6ed4029d7fdee3509ac30fdcecdfb4fac616c74a388acff3a1212f9db61c
+A=(.75,1,1), B=(3.25,1,1), both HU=75. UI seeds are peak centers (1,1,1)
+and (3,1,1). Plane x=2 has value zero and independently separates positive
+contours. The organ name/labels in the loader UI do not restrict the domain.
+
+The automated reproduction additionally checks the captured DVR rectangle
+contains the expected red/blue material without the other visible color, and
+that the reference CT slice is byte-identical across both local TF changes.
+This does NOT require all final DVR pixels to be independent of occlusion.
+
+Output includes PNG hashes, scalar-array hash, source commit/dirty state,
+coordinates, box, appearance profile, GPU inventory and command in manifest.json;
+run.log contains the real UI regression output. Fresh temporary capture paths
+prevent silently reusing old images. Python stdlib writes PNG; no image model,
+image editing, downloaded dataset or unit-test network dependency is involved.
+The capture fixes the P0 step at .5 by disabling adaptive interaction sampling
+for those frames only, then restores the settings.
+
+Full validation after these changes:
+cmake -S . -B build -DBUILD_TESTING=ON -DTOPOLOGY_TEST_GPU=ON
+cmake --build build -j 3
+prime-run ctest --test-dir build --output-on-failure
+Result: 47/47 pass, 171.51 s. GPU RTX 4060 Laptop, driver 615.71.09.
+Earlier 120 s process timeout was rerun without a process timeout; the
+exhaustive production-cell-kernel test itself needs about 88 s.
+
+These are synthetic material/UI results, not Weber-complete acceptance:
+no original fuel/nucleon/chest dataset reproduction, no clinical-scale
+performance claim, no tubes and no completed human manual walkthrough.
+Rollback boundary: optional UI fixture capture, stdlib PNG/manifest runner,
+CTest reproduction registration and generated small evidence artifacts.

@@ -1,0 +1,45 @@
+Estado de entrega: PARCIAL. El plan original NO se ha modificado.
+Markdown y PDF excluidos de todos los commits.
+
+P0 — Referencia inicial, hardware/compilador/perfil y diagnóstico CPU por punto;
+     falta reproducir el volumen/caja/semilla de la selección 325774 del usuario.
+P1 — Reutilizado corpus existente; añadidos casos analíticos de saddles de cara
+     e interiores, zona sin vértices, controles de conectividad independientes;
+     corregida certificación GPU de líneas constantes con HU fraccionario.
+     No se afirma incertidumbre cero en todos los píxeles/casos clínicos.
+P2 — PENDIENTE construir descomposición con prioridad volumen/hipervolumen.
+     Los filtros actuales siguen actuando sobre una jerarquía por persistencia.
+     Se consultó la fuente primaria Carr et al. 2004 ([34]) para no inventar
+     equivalencia con las medidas de subárbol actuales.
+P3 — Corregido acoplamiento HU de TF locales; dominios fijados, fuente efectiva,
+     herencia, reset/undo y pruebas CPU/GPU de independencia A/B sin selección.
+     GPU sigue aproximando la curva con la LUT512 existente (error comprobado).
+P4 — Editor único integrado en Regions together y One element; target original
+     separado de unión/selección; prueba ImGui crea A/B, hereda/deshace y agrupa/
+     expande sin perder TF. Corte CT trilineal de referencia ahora gris original.
+     PENDIENTES estado completo de escena, eje vertical TF enlazado con árbol,
+     recorrido humano y verificación clínica de selección/diagnósticos.
+P5 — PENDIENTES construcción CPU de tubos y obstáculos de cancelación (IV).
+P6 — PENDIENTES tablas/tubo aplicable/scale-bias/composición GPU y undo (VII.B).
+     No se ha añadido un botón que simule tener estas operaciones.
+P7 — Retirados 3D graph y DVR quality/opciones lentas del flujo médico.
+     Conservados 2D, DVR, calidad base, otros modos y muestreo de referencia.
+     PENDIENTE medir rendimiento/memoria a escala de trabajo y comparar presupuesto.
+P8 — Capturas sintéticas reproducibles en la aplicación principal y manifiesto
+     con hashes/posiciones/perfil. PENDIENTES datasets originales, CT real,
+     capturas de simplificación y rendimiento.
+
+No confundir las pruebas de TF independientes con aceptación de IV/VII.B.
+No se sobrescribieron HU, ni se utilizaron labels/máscaras para separar A/B.
+No se afirma separación universal tumor/hígado ni rama=órgano.
+
+Evidencias por unidad:
+baseline.txt, continuous-zones.txt, local-transfer.txt, inline-editor.txt,
+medical-ui-cleanup.txt, reference-slice.txt, reproduction.txt.
+Guía del cambio entregado: use-local-transfers.txt.
+
+Próximo trabajo matemático: P2 según Carr et al. 2004 secciones 3.3 y 4:
+costes direccionales up/down; reducir nodos monótonos antes de podar;
+Combine/Update/Remove/Invert de regiones upstart/downstart. Su implementación
+por conteo/sumas de Riemann es una aproximación, no integración continua exacta.
+Después: P5 y P6 antes de cualquier afirmación de reproducción completa.
