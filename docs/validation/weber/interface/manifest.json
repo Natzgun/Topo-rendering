@@ -1,0 +1,126 @@
+{
+  "status": "synthetic UI/material evidence, not complete Weber acceptance",
+  "commit": "8e1f181c25b00f0e8c0e9811c0f27bf2f21d7285",
+  "working_tree": "?? WeberDillardCarrPascucciHamann2006RevisionFinal07142006.pdf\n?? docs/weber-implementation-plan.md",
+  "command": [
+    "/usr/bin/python3",
+    "/home/natzgun/DEV/projects/personal/reeb-contour-trees/tests/TrilinearViewerSmoke.py",
+    "/home/natzgun/DEV/projects/personal/reeb-contour-trees/build/topology_lab",
+    "/home/natzgun/DEV/projects/personal/reeb-contour-trees/build/medical_ui_tests"
+  ],
+  "gpu_inventory": "name, driver_version, memory.total [MiB]\nNVIDIA GeForce RTX 4060 Laptop GPU, 615.71.09, 8188 MiB",
+  "field": {
+    "dimensions": [
+      5,
+      3,
+      3
+    ],
+    "box": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        4,
+        2,
+        2
+      ]
+    ],
+    "index_offset": [
+      0,
+      0,
+      0
+    ],
+    "interpolant": "trilinear",
+    "encoding": "native scalar array, x fastest, little-endian float32",
+    "sha256": "56bb6ed4029d7fdee3509ac30fdcecdfb4fac616c74a388acff3a1212f9db61c"
+  },
+  "probes": {
+    "A": [
+      0.75,
+      1,
+      1
+    ],
+    "B": [
+      3.25,
+      1,
+      1
+    ],
+    "HU": 75,
+    "ui_seeds": [
+      [
+        1,
+        1,
+        1
+      ],
+      [
+        3,
+        1,
+        1
+      ]
+    ]
+  },
+  "appearance": {
+    "selection": false,
+    "guides": false,
+    "band": false,
+    "applies_to": [
+      "a-red-b-transparent.png",
+      "a-transparent-b-blue.png"
+    ],
+    "hierarchy": "persistence, ungrouped",
+    "step_voxels": 0.5,
+    "profile": "anatomical, adaptive quality disabled for capture",
+    "extinction_per_mm": 0.5,
+    "other_branch_extinction": 0
+  },
+  "captures": [
+    {
+      "file": "a-red-b-transparent.png",
+      "size": [
+        1440,
+        960
+      ],
+      "red_dvr_pixels": 15152,
+      "blue_dvr_pixels": 0,
+      "sha256": "2ba6afcf3aa0d2fb03090bf4da0464aa6f62f75097d0d3748d64661dae7f5e5c"
+    },
+    {
+      "file": "a-transparent-b-blue.png",
+      "size": [
+        1440,
+        960
+      ],
+      "red_dvr_pixels": 0,
+      "blue_dvr_pixels": 16040,
+      "sha256": "58fac695912c9a829dde91f15518a230b92bad0c5b7e95823c082d59afc23f02"
+    },
+    {
+      "file": "local-tf-editor.png",
+      "size": [
+        1440,
+        960
+      ],
+      "purpose": "rendered versus saved local TF and tree-linked HU preview",
+      "hierarchy": "persistence, ungrouped",
+      "sha256": "d4c17b611c637d097db30d8f42793e09e8a3d597418ae114b068d583197b0f4b"
+    },
+    {
+      "file": "grouped-local-tf.png",
+      "size": [
+        1440,
+        960
+      ],
+      "purpose": "rendered versus saved local TF and tree-linked HU preview",
+      "hierarchy": "persistence, grouped",
+      "sha256": "e6d85ad68acc48b927b017ad674ca90a4507812631754959f6699ae2c9441908"
+    }
+  ],
+  "limits": [
+    "synthetic fixture only",
+    "no cancellation tubes",
+    "no manual human walkthrough",
+    "not a performance benchmark"
+  ]
+}

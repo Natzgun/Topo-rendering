@@ -1,0 +1,20 @@
+Fuente: commit 8e1f181, código/tests sin modificaciones locales.
+Reproducción:
+prime-run python3 tools/WeberCapture.py --build build --output out/weber-interface
+Resultado: PASS, cuatro capturas reales con hashes en manifest.json.
+
+a-red-b-transparent.png / a-transparent-b-blue.png:
+  TF locales independientes en DVR y colores correspondientes en árbol.
+  Trazo de color discontinuo para la rama de extinción cero.
+  El CT de referencia es idéntico entre las dos capturas.
+local-tf-editor.png:
+  Rama original con TF propia; curvas efectiva y guardada coinciden.
+grouped-local-tf.png:
+  Mismo target original agrupado: efectiva azul heredada de rama 1 y TF local
+  roja guardada de rama 0. Restore original detail recupera su aplicación.
+
+run.txt incluye los resultados de framebuffer, independencia/undo de TF,
+estados agrupados, editor compacto y reconstrucción con confirmación.
+Las capturas de editor pueden usar el perfil interactivo adaptativo; el
+manifiesto distingue estos estados de las dos capturas de material con paso fijo.
+No constituyen validación humana, clínica, de tubos ni de rendimiento.
