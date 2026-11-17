@@ -116,7 +116,13 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         )
         if result.returncode or expected not in result.stdout:
             raise AssertionError(f"ROI viewer failed for {extra}: {result.stdout}\n{result.stderr}")
-    other_modes = ("mapper", "merge", "split", "reeb-preview", "contour")
+    removed = subprocess.run(
+        [sys.argv[1], "--ct", "--medical-mode", "contour"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if removed.returncode == 0 or "Expected --medical-mode" not in removed.stderr:
+        raise AssertionError("Removed PL medical mode was not rejected")
+    other_modes = ("mapper", "merge", "split", "reeb-preview")
     for mode in other_modes:
         for extra, voxels in [
             (["--roi-margin-mm", "0"], 8),
@@ -189,4 +195,4 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     print("PASS organ-box selection, full CT override and LiST liver/tumor union")
     print("PASS rectangular HU/height/full-CT domains across all medical modes")
     print("PASS persistent tree cache reused across independent viewer processes")
-    print("PASS persistent Mapper/merge/split/band/PL caches for HU, height and full CT")
+    print("PASS persistent Mapper/merge/split/band caches for HU, height and full CT")

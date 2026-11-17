@@ -23,6 +23,8 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
       includeRelatedLabels_(includeRelatedLabels), autoContinuousMeasures_(autoContinuousMeasures),
       label_(organ), field_(field),
       mode_(mode), initialSelection_(selected) {
+  if (mode < 0 || mode > 5 || mode == 4)
+    throw std::invalid_argument("Unsupported medical topology mode");
   caseNumber_ = caseNumber;
   caseInput_ = caseNumber >= 0 ? caseNumber : 8;
   camera_.distance = 5.0f;
@@ -76,10 +78,7 @@ void MedicalView::linkSliceRegion() {
         [&](glm::ivec3 p) -> std::optional<unsigned> {
           if (labelSlice_ && !labelSlice_->contains(p)) return std::nullopt;
           const auto id = organ_.index(p);
-          if (exploration_) return exploration_->nativeBranch.at(id);
-          const auto region = segmentation_->voxelRegions.at(id);
-          if (region.kind != ContourRegion::Kind::Outside) return branches_->owner(region);
-          return std::nullopt;
+          return exploration_->nativeBranch.at(id);
         });
   } else {
     for (unsigned n = 0; n < graph_.nodes.size(); ++n)
@@ -229,11 +228,15 @@ bool MedicalView::frame(int fw, int fh) {
       request();
   }
   ImGui::SetNextItemWidth(270);
+  // Keep existing mode IDs; the retired mode's slot is not a selectable option.
+  int graphMode = mode_ == 5 ? 4 : mode_;
   if (ImGui::Combo(
-          "Graph", &mode_,
+          "Graph", &graphMode,
           "Mapper\0Merge tree (sublevels)\0Split tree (superlevels)\0Reeb "
-           "preview (band adjacency)\0Contour tree (PL)\0Contour tree (trilinear)\0"))
+           "preview (band adjacency)\0Contour tree (trilinear)\0")) {
+    mode_ = graphMode == 4 ? 5 : graphMode;
     request();
+  }
   if (mode_ == 0 || mode_ == 3) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(72);
@@ -376,7 +379,7 @@ bool MedicalView::frame(int fw, int fh) {
     return ImGui::GetTime() < volumeInteractionUntil_
                ? renderSettings_.forInteraction() : renderSettings_;
   };
-  volumeRenderer_.topologyEnabled((segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_);
+  volumeRenderer_.topologyEnabled(trilinear_ && topologyRendering_ && !studyBaselineActive_);
   volumeRenderer_.anatomicalContext(showLiverContext_, liverContextExtinction_);
   const float sliceAspect = glm::length(glm::vec3(organ_.voxelToPatient[0])) * organ_.dimensions.x /
       (glm::length(glm::vec3(organ_.voxelToPatient[1])) * organ_.dimensions.y);
@@ -425,7 +428,7 @@ bool MedicalView::frame(int fw, int fh) {
       if (inSlice && !branches_) {
         if (const auto p = sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection))
           linkSlicePoint(*p);
-      } else if ((segmentation_ || trilinear_) && topologyRendering_ &&
+      } else if (trilinear_ && topologyRendering_ &&
                  (inSlice || inside(volumePos, volumeSize))) {
         const auto pos = inSlice ? slicePos : volumePos;
         const auto sz = inSlice ? sliceSize : volumeSize;
@@ -550,8 +553,8 @@ bool MedicalView::frame(int fw, int fh) {
   try {
   volumeRenderer_.draw(
       vp(volumePos, volumeSize), camera_,
-       (segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_ ? topologyCenter_ : center_,
-       (segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_ ? topologyWidth_ : width_, opacity_,
+       trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyCenter_ : center_,
+       trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyWidth_ : width_, opacity_,
       threshold, bandWidth, band_, -1, false, displaySettings());
   } catch (const std::exception &error) {
     if (!hybridSettings_.enabled) throw;
@@ -559,8 +562,8 @@ bool MedicalView::frame(int fw, int fh) {
     hybridSettings_.enabled = false;
     volumeRenderer_.hybridSettings(hybridSettings_);
     volumeRenderer_.draw(vp(volumePos, volumeSize), camera_,
-        (segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_ ? topologyCenter_ : center_,
-        (segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_ ? topologyWidth_ : width_, opacity_,
+         trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyCenter_ : center_,
+         trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyWidth_ : width_, opacity_,
         threshold, bandWidth, band_, -1, false, displaySettings());
   }
   volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, center_, width_,
@@ -674,8 +677,7 @@ bool MedicalView::frame(int fw, int fh) {
                          : mode_ == 1 ? "Merge tree"
                          : mode_ == 2 ? "Split tree"
                          : mode_ == 3 ? "Reeb preview / approximate"
-                         : mode_ == 5 ? "Contour tree / trilinear"
-                                      : "Contour tree / PL");
+                                      : "Contour tree / trilinear");
   char bounds[120];
   std::snprintf(bounds, sizeof(bounds), "%.1f .. %.1f %s | %u components",
                 organ_.minimum, organ_.maximum, field_ == 0 ? "HU" : "mm",

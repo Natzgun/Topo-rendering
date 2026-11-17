@@ -116,26 +116,6 @@ int main() try {
     close(image(renderer, hybrid, camera, {0, 0, size, size}, 1, 2),
           image(renderer, off, camera, {0, 0, size, size}, 1, 2), "Hybrid changed CT slices");
 
-    const auto segmentation = volumeContourSegmentation(volume, ScalarField::Hounsfield, true);
-    const ContourBranches branches(segmentation.graph);
-    BranchTransfer local(branches);
-    renderer.topology(segmentation, branches);
-    const auto owner = renderer.classify({2, 2, 2});
-    const auto before = image(renderer, hybrid, camera);
-    for (auto &point : transfer.points) point = {1, 1, 0, .2f};
-    for (auto &override : local.overrides) override = transfer;
-    renderer.branchTransfer(segmentation, branches, local);
-    require(glm::length(image(renderer, hybrid, camera)-before) > .01f,
-            "Local branch transfer did not affect hybrid DVR");
-    require(renderer.classify({2, 2, 2}) == owner, "Hybrid changed topological ownership");
-    const auto picked = renderer.pick({.5f, .5f}, {0, 0, size, size}, camera, 40, 400, 1, -1,
-                                     VolumeRenderSettings{false, false, false, .5f});
-    renderer.hybridSettings(off);
-    require(renderer.pick({.5f, .5f}, {0, 0, size, size}, camera, 40, 400, 1, -1,
-                          VolumeRenderSettings{false, false, false, .5f}) == picked,
-            "Hybrid meshes changed volume-only picking");
-    renderer.topologyEnabled(false);
-
     MedicalVolume native;
     native.dimensions = volume.dimensions; native.density = volume.density;
     const auto nativeTree = trilinearProductionTree(native);
@@ -151,6 +131,12 @@ int main() try {
             "Native trilinear local TF did not affect hybrid DVR");
     require(renderer.classify({2, 2, 2}) == nativeOwner,
             "Hybrid changed native trilinear ownership");
+    const auto picked = renderer.pick({.5f, .5f}, {0, 0, size, size}, camera, 40, 400, 1, -1,
+                                     VolumeRenderSettings{false, false, false, .5f});
+    renderer.hybridSettings(off);
+    require(renderer.pick({.5f, .5f}, {0, 0, size, size}, camera, 40, 400, 1, -1,
+                          VolumeRenderSettings{false, false, false, .5f}) == picked,
+            "Hybrid meshes changed volume-only picking");
     renderer.upload(volume); // Release borrowed tree pointers before fixture exit.
 
     // Mesh contributions in front of/behind CT and rays missing its bounds.

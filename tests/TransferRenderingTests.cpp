@@ -1,6 +1,6 @@
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/graphics/Window.hpp"
-#include "VolumeAppearanceTests.hpp"
+#include "VolumePerformance.hpp"
 #include "TrilinearGpuTests.hpp"
 #include <cmath>
 #include <fstream>
@@ -49,10 +49,13 @@ void segmentationGuideTests(VolumeRenderer &renderer) {
   v.mask.assign(125, 1);
   v.count = 125;
   v.setField(ScalarField::Hounsfield);
-  const auto s = volumeContourSegmentation(v, ScalarField::Hounsfield, true);
-  const ContourBranches branches(s.graph);
+  MedicalVolume source;
+  source.dimensions = v.dimensions; source.density = v.density;
+  const auto tree = trilinearProductionTree(source);
+  const TrilinearExploration exploration(tree, source);
+  const BranchTransfer transfer(exploration.hierarchy);
   renderer.upload(v);
-  renderer.topology(s, branches);
+  renderer.topology(tree, exploration, transfer);
   renderer.transferFunction(TransferFunction::softTissue());
   const auto owner = renderer.classify({2, 2, 2});
   Camera camera;
@@ -152,15 +155,18 @@ void anatomicalContextTests(VolumeRenderer &renderer) {
   const auto tumorOnly = image(renderer, camera, plain, -1, 1);
   require(difference(together, tumorOnly) > .01f,
           "Anatomical context toggle did not affect volume rendering");
-  const auto s = volumeContourSegmentation(v, ScalarField::Hounsfield, true);
-  const ContourBranches branches(s.graph);
-  renderer.topology(s, branches);
+  MedicalVolume source;
+  source.dimensions = v.dimensions; source.density = v.density;
+  const auto tree = trilinearProductionTree(source);
+  const TrilinearExploration exploration(tree, source);
+  const BranchTransfer transfer(exploration.hierarchy);
+  renderer.topology(tree, exploration, transfer);
   const auto tumorOwner = renderer.classify({8, 8, 8});
   const auto liverOwner = renderer.classify({1, 1, 1});
   renderer.anatomicalContext(true, .05f);
   require(renderer.classify({8, 8, 8}) == tumorOwner && tumorOwner.x >= 0 &&
-              renderer.classify({1, 1, 1}) == liverOwner && liverOwner.x == -1,
-          "Liver context must not change tumor PL ownership");
+              renderer.classify({1, 1, 1}) == liverOwner && liverOwner.x >= 0,
+          "Anatomical context must not change rectangular trilinear ownership");
   require(difference(image(renderer, camera, plain, -1, 1), tumorOnly) > .01f,
           "Liver context disappeared in contour-tree rendering");
   require(v.mask[0] == 0 && v.contextMask[0] == 1,
@@ -323,168 +329,41 @@ void qualityTests(VolumeRenderer &renderer) {
   require(volume.mask == originalMask && volume.density == originalDensity,
           "Quality rendering must not mutate native data");
 }
-void branchTests(VolumeRenderer &renderer) {
-  OrganVolume v;
-  v.dimensions = {5, 2, 4};
-  v.mask.resize(40);
-  v.density.resize(40);
-  v.sourceIds.resize(40);
-  std::iota(v.sourceIds.begin(), v.sourceIds.end(), 0);
-  for (unsigned i = 0; i < 40; ++i) {
-    const auto p = v.coordinates(i);
-    v.mask[i] = p.z == 0 || p.x == 0 || p.x == 4;
-    v.density[i] = 40 + 50 * p.z;
-    v.count += v.mask[i];
-  }
-  v.setField(ScalarField::Hounsfield);
-  const auto s = volumeContourSegmentation(v, ScalarField::Hounsfield, true);
-  const ContourBranches branches(s.graph);
-  require(branches.branches.size() > 1, "GPU fixture needs distinct branches");
-  renderer.upload(v);
-  renderer.topology(s, branches);
-  for (unsigned i = 0; i < 40; ++i)
-    for (glm::vec3 offset :
-         {glm::vec3(0), glm::vec3(.17f, -.23f, .31f), glm::vec3(.5f)}) {
-      const auto p = glm::vec3(v.coordinates(i)) + offset;
-      const auto cpu = s.sample(p);
-      const auto gpu = renderer.classify(p);
-      const int expected = cpu.region.kind == ContourRegion::Kind::Outside
-                               ? -1
-                               : int(branches.owner(cpu.region));
-      require(int(gpu.x) == expected,
-              "GPU branch classification differs from CPU path reference");
-      if (expected >= 0)
-        require(std::abs(cpu.value - gpu.y) < 0.0001f,
-                "GPU interpolant differs from PL reference");
-    }
-  BranchTransfer tf(branches);
-  TransferFunction red, blue;
-  for (auto &p : red.points)
-    p = {1, 0, 0, 0.4f};
-  for (auto &p : blue.points)
-    p = {0, 0, 1, 0.4f};
-  const unsigned left = branches.owner(s.sample({0, 0, 2}).region);
-  const unsigned right = branches.owner(s.sample({4, 0, 2}).region);
-  require(left != right, "Same-HU GPU fixture merged distinct zones");
-  tf.overrides[left] = red;
-  tf.overrides[right] = blue;
-  renderer.branchTransfer(s, branches, tf);
-  Camera camera;
-  VolumeRenderSettings plain{false, false, false, 0.5f};
-  const auto split = image(renderer, camera, plain);
-  tf.overrides[right] = red;
-  renderer.branchTransfer(s, branches, tf);
-  require(difference(split, image(renderer, camera, plain)) > 0.001f,
-          "Independent local TF failed to recolor one equal-HU region");
-  // Slice queries do not depend on opacity and must agree with native
-  // ownership.
-  const Viewport vp{0, 0, 250, 100}; // native 5:2 aspect
-  require(renderer.pick({.1f, .25f}, vp, camera, 40, 400, 0, 2, plain) ==
-              int(left),
-          "Slice picking disagrees with topological branch");
-  tf.representative = branches.representatives(10000);
-  renderer.branchTransfer(s, branches, tf);
-  require(renderer.pick({.1f, .25f}, vp, camera, 40, 400, 0, 2, plain) ==
-              int(tf.representative[left]),
-          "Picking must return the displayed ancestor");
-  renderer.upload(v);
-  // Non-monotone, multi-saddle PL fields exercise traversal across zones with
-  // no native center, not just the two-arm fixture above.
-  v.dimensions = {3, 3, 3};
-  v.mask.assign(27, 1);
-  v.density.resize(27);
-  v.sourceIds.resize(27);
-  v.count = 27;
-  std::iota(v.sourceIds.begin(), v.sourceIds.end(), 0);
-  unsigned random = 17;
-  const auto next = [&] {
-    random = random * 1664525u + 1013904223u;
-    return random;
-  };
-  for (int trial = 0; trial < 12; ++trial) {
-    for (auto &value : v.density)
-      value = float(next() % 11);
-    v.setField(ScalarField::Hounsfield);
-    const auto field =
-        volumeContourSegmentation(v, ScalarField::Hounsfield, true);
-    const ContourBranches hierarchy(field.graph);
-    renderer.upload(v);
-    renderer.topology(field, hierarchy);
-    for (int i = 0; i < 40; ++i) {
-      glm::vec3 p;
-      for (int a = 0; a < 3; ++a)
-        p[a] = float(next() % 2900) / 1000.f - .45f;
-      const auto cpu = field.sample(p);
-      const auto gpu = renderer.classify(p);
-      require(int(gpu.x) == int(hierarchy.owner(cpu.region)),
-              "Random-field GPU branch differs from CPU reference");
-      require(std::abs(gpu.y - cpu.value) < .00001f,
-              "Random-field GPU PL scalar differs from CPU reference");
-    }
-  }
-  renderer.upload(v);
-  v.density.assign(27, 40);
-  v.setField(ScalarField::Hounsfield);
-  const auto constant =
-      volumeContourSegmentation(v, ScalarField::Hounsfield, true);
-  const ContourBranches constantBranches(constant.graph);
-  renderer.upload(v);
-  renderer.topology(constant, constantBranches);
-  BranchTransfer constantTf(constantBranches);
-  constantTf.overrides[0] = red;
-  renderer.branchTransfer(constant, constantBranches, constantTf);
-  require(renderer.pick({.5f, .5f}, {0, 0, 256, 256}, camera, 40, 400, 1, -1,
-                        plain) == 0,
-          "DVR must pick the first optically visible branch");
-  require(renderer.pick({.5f, .5f}, {0, 0, 256, 256}, camera, 40, 400, 1, -1,
-                        plain.forInteraction()) == 0,
-          "Interactive picking must use the same PL branch classifier");
-  for (auto &point : constantTf.overrides[0]->points)
-    point.a = 0;
-  renderer.branchTransfer(constant, constantBranches, constantTf);
-  renderer.selectBranch(0);
-  require(renderer.pick({.5f, .5f}, {0, 0, 256, 256}, camera, 40, 400, 1, -1,
-                        plain) == -1,
-          "DVR must not pick a transparent branch, even when selected");
-  require(renderer.pick({.5f, .5f}, {13, 17, 256, 256}, camera, 40, 400, 1,
-                        -1, plain, 40, 1, true) == 0,
-          "Band-aware ray picking must reveal the transparent branch");
-  require(renderer.visibility({.5f, .5f}, {13, 17, 256, 256}, camera, 40, 400,
-                              1, plain).w == 0,
-          "Visibility queries must not inherit a preceding pick's scalar band");
-  renderer.upload(v);
-}
 void visibilityTests(VolumeRenderer &renderer, const std::string &prefix) {
   OrganVolume v;
   v.dimensions = {5, 9, 5};
   v.mask.resize(225);
-  v.density.assign(225, 40);
+  v.density.resize(225);
   v.sourceIds.resize(225);
   std::iota(v.sourceIds.begin(), v.sourceIds.end(), 0);
   for (unsigned i = 0; i < v.mask.size(); ++i) {
     const int y = v.coordinates(i).y;
-    v.mask[i] = y < 3 || y > 5;
+    v.mask[i] = 1;
+    v.density[i] = y < 3 || y > 5 ? 40.f : -1000.f;
     v.count += v.mask[i];
   }
   v.setField(ScalarField::Hounsfield);
   const auto nativeMask = v.mask;
   const auto nativeHU = v.density;
-  const auto s = volumeContourSegmentation(v, ScalarField::Hounsfield, true);
-  const ContourBranches b(s.graph);
-  require(b.branches.size() == 2,
-          "Visibility fixture must have two constant components");
-  const unsigned rear = b.owner(s.sample({2, 7, 2}).region);
+  MedicalVolume source;
+  source.dimensions = v.dimensions; source.density = v.density;
+  const auto tree = trilinearProductionTree(source);
+  const TrilinearExploration exploration(tree, source);
+  const auto &b = exploration.hierarchy;
+  const unsigned rear = b.owner(trilinearProductionSample(tree, {2, 7, 2}).region);
+  const unsigned frontOwner = b.owner(trilinearProductionSample(tree, {2, 1, 2}).region);
+  require(rear != frontOwner, "Visibility fixture needs distinct front/rear branches");
   renderer.upload(v);
-  renderer.topology(s, b);
   TransferFunction tf;
   for (auto &p : tf.points)
     p = {.8f, .7f, .6f, .8f};
+  tf.points.front().a = 0; // Transparent valley, without masking the native box.
   renderer.transferFunction(tf);
   BranchTransfer colored(b);
   colored.overrides[rear] = tf;
   for (auto &p : colored.overrides[rear]->points)
     p = {.9f, .15f, .1f, .8f};
-  renderer.branchTransfer(s, b, colored);
+  renderer.topology(tree, exploration, colored);
   renderer.selectBranch(rear);
   Camera camera;
   camera.yaw = camera.pitch = 0;
@@ -504,17 +383,17 @@ void visibilityTests(VolumeRenderer &renderer, const std::string &prefix) {
   image(renderer, camera, anatomical);
   require(
       renderer.classify({2, 7, 2}) == classification,
-      "Anatomical appearance must not change PL scalar or branch ownership");
+      "Anatomical appearance must not change trilinear scalar or branch ownership");
   const auto appearanceVisibility =
       renderer.visibility({.5f, .5f}, vp, camera, 40, 400, 1, anatomical);
   require(std::abs(appearanceVisibility.x - blocked.x) < .0001f,
           "Shading and linear color must not change visibility transmittance");
   auto lighting = settings;
   lighting.shading = true;
-  const auto plLit = image(renderer, camera, lighting);
+  const auto lit = image(renderer, camera, lighting);
   lighting.shadows = true;
-  require(difference(plLit, image(renderer, camera, lighting)) > .0001f,
-          "Secondary light rays must use the PL classified material");
+  require(difference(lit, image(renderer, camera, lighting)) > .0001f,
+          "Secondary light rays must use the trilinear classified material");
   require(blocked.w == 1 && blocked.x < .2f,
           "Foreground must occlude rear focus");
   settings.revealFocus = true;
@@ -547,7 +426,7 @@ void visibilityTests(VolumeRenderer &renderer, const std::string &prefix) {
   require(renderer.pick({.5f, .5f}, vp, camera, 40, 400, 0, -1, settings) == -1,
           "Opacity zero must not pick a branch");
   // The front component has no foreground: preserve its original extinction.
-  renderer.selectBranch(b.owner(s.sample({2, 1, 2}).region));
+  renderer.selectBranch(frontOwner);
   const auto front =
       renderer.visibility({.5f, .5f}, vp, camera, 40, 400, 1, settings);
   require(front.x == 1 && front.z == 1,
@@ -556,7 +435,7 @@ void visibilityTests(VolumeRenderer &renderer, const std::string &prefix) {
   transparent.overrides[rear] = tf;
   for (auto &p : transparent.overrides[rear]->points)
     p.a = 0;
-  renderer.branchTransfer(s, b, transparent);
+  renderer.branchTransfer(exploration, transparent);
   renderer.selectBranch(rear);
   const auto absent =
       renderer.visibility({.5f, .5f}, vp, camera, 40, 400, 1, settings);
@@ -675,12 +554,10 @@ int main(int argc, char **argv) {
     topology::tests::benchmarkVolume(renderer, argv[2], std::stoi(argv[3]));
     return 0;
   }
-  branchTests(renderer);
   segmentationGuideTests(renderer);
   anatomicalContextTests(renderer);
   selectionTests(renderer);
   transferTests(renderer);
-  topology::tests::boundaryTests(renderer);
   qualityTests(renderer);
   visibilityTests(renderer, argc == 2 ? argv[1] : "");
   topology::tests::nativeTrilinearGpuTests(renderer);
@@ -690,8 +567,5 @@ int main(int argc, char **argv) {
   // Optional same-data comparison, without graph computation or UI changes.
   if (argc == 3)
     appearanceComparison(renderer, argv[1], argv[2]);
-  if (argc == 4)
-    topology::tests::compareAppearance(renderer, argv[1], argv[2],
-                                        std::stoi(argv[3]));
   std::cout << "GPU transfer rendering invariants passed\n";
 }

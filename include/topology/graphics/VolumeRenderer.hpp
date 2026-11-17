@@ -32,11 +32,6 @@ public:
     contextExtinction_ = extinction;
   }
   void select(const OrganVolume &volume, const std::vector<unsigned> *members);
-  void topology(const ContourSegmentation &segmentation,
-                const ContourBranches &branches);
-  void branchTransfer(const ContourSegmentation &segmentation,
-                      const ContourBranches &branches,
-                      const BranchTransfer &transfer);
   void selectBranch(int branch) {
     selectedBranch_ = branch;
     branchSelectionActive_ = false;
@@ -93,7 +88,7 @@ private:
   glm::ivec3 dimensions_{};
   float sliceAspect_ = 1, minimumSpacing_ = 1;
   bool selected_ = false;
-  GLuint topologyTextures_[4]{}, topologyBuffers_[2]{};
+  GLuint topologyTextures_[3]{}, topologyBuffers_[2]{};
   const TrilinearContourTree *trilinearTree_ = nullptr;
   const TrilinearExploration *trilinearExploration_ = nullptr;
   const BranchTransfer *trilinearTransfer_ = nullptr;

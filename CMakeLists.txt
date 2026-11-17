@@ -18,7 +18,7 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 # The mathematical code has no windowing or OpenGL dependency.
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/topology/Mapper.cpp src/topology/LevelSet.cpp src/topology/GraphLayout.cpp
-    src/medical/Volume.cpp src/medical/VolumeRoi.cpp src/medical/VolumeTopology.cpp src/medical/ContourTree.cpp
+    src/medical/Volume.cpp src/medical/VolumeRoi.cpp src/medical/VolumeTopology.cpp
     src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp src/medical/MedicalTopologyCache.cpp
     src/medical/MedicalStudy.cpp
     src/medical/TrilinearField.cpp
@@ -123,9 +123,6 @@ if(BUILD_TESTING)
     target_link_libraries(volume_roi_tests PRIVATE topology_core)
     add_test(NAME volume_roi_invariants COMMAND volume_roi_tests)
     add_test(NAME topology_audit_example COMMAND topology_audit)
-    add_executable(contour_tests tests/ContourTests.cpp)
-    target_link_libraries(contour_tests PRIVATE topology_core)
-    add_test(NAME contour_invariants COMMAND contour_tests)
     add_executable(trilinear_field_tests tests/TrilinearFieldTests.cpp)
     target_link_libraries(trilinear_field_tests PRIVATE topology_core)
     add_test(NAME trilinear_field_invariants COMMAND trilinear_field_tests)
@@ -225,7 +222,6 @@ if(BUILD_TESTING)
         add_test(NAME hybrid_rendering COMMAND hybrid_rendering_tests)
         set_tests_properties(hybrid_rendering PROPERTIES SKIP_RETURN_CODE 77)
         add_executable(transfer_rendering_tests tests/TransferRenderingTests.cpp
-            tests/VolumeAppearanceTests.cpp
             tests/VolumePerformance.cpp
             src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
             src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/graphics/VolumeTrilinear.cpp

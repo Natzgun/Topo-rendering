@@ -51,7 +51,7 @@ Digest keyFor(const OrganVolume &v, ScalarField field, MedicalTopologyMode mode,
   // rather than interpreting incompatible raw scalar/vector encodings.
   h.scalar(std::uint32_t(1));
   for (auto size : {sizeof(int), sizeof(unsigned), sizeof(float), sizeof(glm::vec2),
-                    sizeof(ScalarField), sizeof(MedicalTopologyMode), sizeof(ContourRegion::Kind)})
+                    sizeof(ScalarField), sizeof(MedicalTopologyMode)})
     h.scalar(std::uint64_t(size));
   h.scalar(field); h.scalar(mode);
   if (mode == MedicalTopologyMode::Mapper || mode == MedicalTopologyMode::BandPreview)
@@ -180,37 +180,10 @@ template<class IO> void graph(IO &io, Graph &g) {
     pod(s, e.from); pod(s, e.to); vector(s, e.path);
   });
 }
-template<class IO> void regions(IO &io, std::vector<ContourRegion> &v) {
-  list(io, v, sizeof(ContourRegion::Kind) + sizeof(unsigned), [](auto &s, auto &r) {
-    pod(s, r.kind); pod(s, r.index);
-  });
-}
-template<class IO> void nested(IO &io, std::vector<std::vector<unsigned>> &v) {
-  list(io, v, 8, [](auto &s, auto &ids) { vector(s, ids); });
-}
-template<class IO> void payload(IO &io, CachedMedicalTopology &result, bool pl) {
-  graph(io, result.graph);
-  if (!pl) return;
-  if constexpr (std::is_same_v<IO, Reader>) {
-    result.segmentation = std::make_shared<ContourSegmentation>();
-    result.branches = std::make_shared<ContourBranches>(Graph{});
-  }
-  auto &s = *result.segmentation;
-  pod(io, s.field);
-  for (int a = 0; a < 3; ++a) pod(io, s.dimensions[a]);
-  regions(io, s.voxelRegions); nested(io, s.nodeVoxels); nested(io, s.arcVoxels);
-  vector(io, s.corners); vector(io, s.centers); vector(io, s.values); regions(io, s.vertexRegions);
-  auto &b = *result.branches;
-  list(io, b.branches, 28, [](auto &out, auto &v) {
-    pod(out, v.parent); pod(out, v.depth); pod(out, v.extremum);
-    pod(out, v.saddle); pod(out, v.persistence); vector(out, v.arcs);
-  });
-  vector(io, b.arcBranch); vector(io, b.nodeBranch);
-}
 void require(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
 }
-void validate(const CachedMedicalTopology &r, const OrganVolume &v, ScalarField field, bool pl) {
+void validate(const CachedMedicalTopology &r, const OrganVolume &v) {
   const auto &g = r.graph;
   for (const auto &n : g.nodes) {
     require(std::isfinite(n.position.x) && std::isfinite(n.position.y) &&
@@ -223,42 +196,9 @@ void validate(const CachedMedicalTopology &r, const OrganVolume &v, ScalarField 
     for (auto p : e.path)
       require(std::isfinite(p.x) && std::isfinite(p.y), "Invalid cached graph path");
   }
-  if (!pl) return;
-  const auto &s = *r.segmentation;
-  const auto &b = *r.branches;
-  require(s.field == field && s.dimensions == v.dimensions &&
-      s.voxelRegions.size() == v.mask.size() && s.centers.size() == v.mask.size() &&
-      s.nodeVoxels.size() == g.nodes.size() && s.arcVoxels.size() == g.edges.size() &&
-      s.values.size() == s.vertexRegions.size() &&
-      b.nodeBranch.size() == g.nodes.size() && b.arcBranch.size() == g.edges.size(),
-      "Invalid cached PL metadata");
-  const auto corners = std::size_t(v.dimensions.x + 1)*(v.dimensions.y + 1)*(v.dimensions.z + 1);
-  require(s.corners.size() == corners, "Invalid cached PL corner grid");
-  for (const auto *ids : {&s.corners, &s.centers})
-    for (int id : *ids)
-      require(id == -1 || (id >= 0 && std::size_t(id) < s.values.size()), "Invalid cached PL vertex");
-  for (auto value : s.values) require(std::isfinite(value), "Invalid cached PL value");
-  for (const auto *rs : {&s.voxelRegions, &s.vertexRegions})
-    for (auto region : *rs)
-      require(region.kind == ContourRegion::Kind::Outside ||
-          (region.kind == ContourRegion::Kind::Node && region.index < g.nodes.size()) ||
-          (region.kind == ContourRegion::Kind::Arc && region.index < g.edges.size()), "Invalid cached owner");
-  for (const auto *groups : {&s.nodeVoxels, &s.arcVoxels})
-    for (const auto &ids : *groups)
-      for (auto id : ids) require(id < v.mask.size() && v.mask[id], "Invalid cached PL member");
-  for (const auto *ids : {&b.nodeBranch, &b.arcBranch})
-    for (auto id : *ids) require(id < b.branches.size(), "Invalid cached branch owner");
-  for (std::size_t i = 0; i < b.branches.size(); ++i) {
-    const auto &branch = b.branches[i];
-    require(branch.parent == -1 || (branch.parent > int(i) &&
-        std::size_t(branch.parent) < b.branches.size()), "Invalid cached branch parent");
-    require(branch.extremum < g.nodes.size() && branch.saddle < g.nodes.size() &&
-        std::isfinite(branch.persistence) && branch.persistence >= 0, "Invalid cached branch");
-    for (auto arc : branch.arcs) require(arc < g.edges.size(), "Invalid cached branch arc");
-  }
 }
 CachedMedicalTopology read(const std::filesystem::path &path, const Digest &key,
-                          const OrganVolume &v, ScalarField field, bool pl) {
+                          const OrganVolume &v) {
   const auto size = std::filesystem::file_size(path);
   require(size >= sizeof(schema) + 2*Digest{}.size() && size <= maxFileBytes, "Invalid topology cache size");
   Reader io(path, size);
@@ -280,10 +220,9 @@ CachedMedicalTopology read(const std::filesystem::path &path, const Digest &key,
   Digest actual{}; io.data(actual.data(), actual.size());
   require(actual == key, "Topology cache source mismatch");
   CachedMedicalTopology result;
-  payload(io, result, pl);
+  graph(io, result.graph);
   require(io.remaining == 0, "Trailing topology cache payload");
-  validate(result, v, field, pl);
-  if (pl) result.segmentation->graph = result.graph;
+  validate(result, v);
   result.hit = true; result.status = "Analysis cache: hit";
   return result;
 }
@@ -292,7 +231,7 @@ CachedMedicalTopology read(const std::filesystem::path &path, const Digest &key,
 CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField field,
     MedicalTopologyMode mode, int intervals, float overlap,
     const std::filesystem::path &directory, bool rebuild) {
-  require(mode >= MedicalTopologyMode::Mapper && mode <= MedicalTopologyMode::ContourPL,
+  require(mode >= MedicalTopologyMode::Mapper && mode <= MedicalTopologyMode::BandPreview,
           "Unsupported medical cache mode");
   require(field == ScalarField::Hounsfield || field == ScalarField::SuperiorHeight, "Invalid scalar field");
   std::uint64_t count = 1;
@@ -313,12 +252,11 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
   CachedMedicalTopology result;
   Digest key{};
   std::filesystem::path path;
-  const bool pl = mode == MedicalTopologyMode::ContourPL;
   try {
     if (!directory.empty()) {
       key = keyFor(v, field, mode, intervals, overlap);
       path = directory / (hex(key) + ".topology");
-      if (!rebuild && std::filesystem::exists(path)) return read(path, key, v, field, pl);
+      if (!rebuild && std::filesystem::exists(path)) return read(path, key, v);
     }
   } catch (const std::exception &e) { result.status = std::string("Analysis cache rejected: ") + e.what(); }
 
@@ -327,11 +265,6 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
   case MedicalTopologyMode::Merge: result.graph = volumeMergeTree(v, false); break;
   case MedicalTopologyMode::Split: result.graph = volumeMergeTree(v, true); break;
   case MedicalTopologyMode::BandPreview: result.graph = volumeBandGraph(v, intervals); break;
-  case MedicalTopologyMode::ContourPL:
-    result.segmentation = std::make_shared<ContourSegmentation>(volumeContourSegmentation(v, field, true));
-    result.branches = std::make_shared<ContourBranches>(result.segmentation->graph);
-    result.graph = result.segmentation->graph;
-    break;
   }
   if (path.empty()) {
     if (result.status.empty()) result.status = "Analysis cache: disabled";
@@ -342,7 +275,7 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
     auto version = std::array<char, sizeof(schema)>{};
     std::memcpy(version.data(), schema, sizeof(schema));
     out.data(version.data(), version.size()); out.data(key.data(), key.size());
-    payload(out, result, pl); out.commit(path);
+    graph(out, result.graph); out.commit(path);
     result.status = result.status.empty() ? "Analysis cache: built and saved"
                                         : result.status + "; rebuilt and saved";
   } catch (const std::exception &e) { result.status = std::string("Analysis cache write failed: ") + e.what(); }

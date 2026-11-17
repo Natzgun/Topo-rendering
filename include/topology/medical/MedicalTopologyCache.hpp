@@ -1,17 +1,15 @@
 #pragma once
-#include "topology/medical/ContourBranches.hpp"
+#include "topology/medical/Volume.hpp"
+#include "topology/topology/Graph.hpp"
 #include <filesystem>
-#include <memory>
 
 namespace topology {
-// Matches the five discrete/PL medical viewer modes. Trilinear uses its own
+// Matches the four discrete medical viewer modes. Trilinear uses its own
 // exact-value cache; do not substitute one interpolant for another.
-enum class MedicalTopologyMode { Mapper, Merge, Split, BandPreview, ContourPL };
+enum class MedicalTopologyMode { Mapper, Merge, Split, BandPreview };
 
 struct CachedMedicalTopology {
   Graph graph;
-  std::shared_ptr<ContourSegmentation> segmentation;
-  std::shared_ptr<ContourBranches> branches;
   bool hit = false;
   std::string status;
 };

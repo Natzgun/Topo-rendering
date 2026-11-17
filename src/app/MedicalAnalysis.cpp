@@ -68,8 +68,6 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
           static_cast<MedicalTopologyMode>(mode), intervals, overlap,
           std::filesystem::path(directory) / ".cache" / "medical-v1", rebuildTree);
       result.graph = std::move(cached.graph);
-      result.segmentation = std::move(cached.segmentation);
-      result.branches = std::move(cached.branches);
       result.treeCacheHit = cached.hit;
       result.treeCacheStatus = std::move(cached.status);
       std::cout << result.treeCacheStatus << '\n';
@@ -77,11 +75,6 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       result.error = error.what();
       return result;
     }
-    if (mode == 4)
-      for (const auto &node : result.graph.nodes) {
-        result.organ.minimum = std::min(result.organ.minimum, node.position.y);
-        result.organ.maximum = std::max(result.organ.maximum, node.position.y);
-      }
     const auto positions = graphLayout2D(result.graph, mode == 2);
     for (unsigned i = 0; i < positions.size(); ++i)
       result.graph.nodes[i].position = positions[i];
@@ -193,7 +186,6 @@ void MedicalView::receiveResult() {
     regionOwners_.clear();
     regionMatches_.clear();
     openExploration_ = false;
-    segmentation_ = std::move(result.segmentation);
     branches_ = std::move(result.branches);
     trilinear_ = std::move(result.trilinear);
     exploration_ = std::move(result.exploration);
@@ -226,10 +218,6 @@ void MedicalView::receiveResult() {
       }
       branchTransfer_->representative =
           branches_->representatives(persistence_);
-      if (segmentation_) {
-        volumeRenderer_.topology(*segmentation_, *branches_);
-        volumeRenderer_.branchTransfer(*segmentation_, *branches_, *branchTransfer_);
-      }
       if (trilinear_) {
         volumeRenderer_.topology(*trilinear_, *exploration_, *branchTransfer_);
         trilinearConstruction_ = static_cast<int>(exploration_->constructionCriterion);

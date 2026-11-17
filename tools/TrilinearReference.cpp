@@ -61,7 +61,7 @@ int main(int argc, char **argv) {
         : trilinearContinuousRepresentatives(exploration, measures,
             criterion == "volume" ? TrilinearContinuousCriterion::Volume : TrilinearContinuousCriterion::Hypervolume,
             threshold);
-    std::cout << "CPU reference only; existing viewer remains PL.\n"
+    std::cout << "Bounded CPU reference; use trilinear_production for native construction.\n"
               << "Grid: " << source.dimensions.x << 'x' << source.dimensions.y << 'x' << source.dimensions.z
               << "; contour nodes: " << tree.nodes.size() << "; arcs: " << tree.arcs.size()
               << "; branches: " << exploration.hierarchy.branches.size() << '\n'

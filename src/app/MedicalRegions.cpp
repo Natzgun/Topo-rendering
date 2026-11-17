@@ -36,13 +36,7 @@ void MedicalView::applyRegionSelection() {
     volumeRenderer_.select(organ_, nullptr);
     volumeRenderer_.selectBranches(regionSelection_.mask);
     for (unsigned i = 0; i < organ_.mask.size(); ++i) {
-      if (exploration_) {
-        selectedRegionSamples_ += regionSelection_.mask.at(exploration_->nativeBranch.at(i)) != 0;
-      } else {
-        const auto r = segmentation_->voxelRegions.at(i);
-        if (r.kind != ContourRegion::Kind::Outside)
-          selectedRegionSamples_ += regionSelection_.mask.at(branches_->owner(r)) != 0;
-      }
+      selectedRegionSamples_ += regionSelection_.mask.at(exploration_->nativeBranch.at(i)) != 0;
     }
   } else {
     // Deduplicate overlapping Mapper memberships (and terminal plateaus).

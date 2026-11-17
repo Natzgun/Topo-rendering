@@ -1,4 +1,4 @@
-#include "VolumeAppearanceTests.hpp"
+#include "VolumePerformance.hpp"
 #include "topology/graphics/VolumeRenderer.hpp"
 #include <algorithm>
 #include <array>
@@ -12,19 +12,23 @@ void benchmarkVolume(VolumeRenderer &renderer, const std::string &directory,
                      int label) {
   const auto source = loadMedicalVolume(directory);
   const auto volume = cropOrgan(source, label, ScalarField::Hounsfield);
-  const auto segmentation =
-      volumeContourSegmentation(volume, ScalarField::Hounsfield, true);
-  const ContourBranches branches(segmentation.graph);
+  MedicalVolume native;
+  native.dimensions = volume.dimensions;
+  native.density = volume.density;
+  native.voxelToPatient = volume.voxelToPatient;
+  const auto tree = trilinearProductionTree(native);
+  const TrilinearExploration exploration(tree, native);
+  const BranchTransfer transfer(exploration.hierarchy);
   const auto uploadStart = std::chrono::steady_clock::now();
   renderer.upload(volume);
-  renderer.topology(segmentation, branches);
+  renderer.topology(tree, exploration, transfer);
   renderer.transferFunction(TransferFunction::softTissue());
   glFinish();
   const auto uploadMs = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - uploadStart).count();
   std::cout << "GPU: " << glGetString(GL_RENDERER) << "\nCT " << organName(label)
             << " / " << volume.dimensions.x << 'x' << volume.dimensions.y << 'x'
-            << volume.dimensions.z << " / " << branches.branches.size()
+            << volume.dimensions.z << " / " << exploration.hierarchy.branches.size()
             << " branches / upload " << uploadMs << " ms\n"
             << "730x327 viewport; rotating camera; 3 warm-up + 7 timed frames; "
                "draw+glFinish only (not complete viewer FPS)\n";
@@ -57,16 +61,16 @@ void benchmarkVolume(VolumeRenderer &renderer, const std::string &directory,
               << samples.back() << " ms max\n";
   };
   measure("Global/local lighting, step .5", false, local);
-  measure("PL/local lighting, step .5", true, local);
+  measure("Trilinear/local lighting, step .5", true, local);
   auto detailed = local;
   detailed.stepVoxels = .25f;
   detailed.shadows = true;
-  measure("PL/shadows, step .25", true, detailed);
+  measure("Trilinear/shadows, step .25", true, detailed);
   detailed.shadows = false;
   detailed.ambientOcclusion = true;
-  measure("PL/AO, step .25", true, detailed);
+  measure("Trilinear/AO, step .25", true, detailed);
   detailed.shadows = true;
-  measure("PL/shadows+AO, step .25", true, detailed);
-  measure("PL/interactive preview, step 1", true, detailed.forInteraction());
+  measure("Trilinear/shadows+AO, step .25", true, detailed);
+  measure("Trilinear/interactive preview, step 1", true, detailed.forInteraction());
 }
 } // namespace topology::tests

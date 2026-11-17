@@ -46,35 +46,8 @@ void equal(const Graph &a, const Graph &b) {
     require(x.from == y.from && x.to == y.to && x.path == y.path, "Changed graph edge");
   }
 }
-void regionsEqual(const std::vector<ContourRegion> &a, const std::vector<ContourRegion> &b) {
-  require(a.size() == b.size(), "Changed owner count");
-  for (std::size_t i = 0; i < a.size(); ++i)
-    require(a[i].kind == b[i].kind && a[i].index == b[i].index, "Changed owner");
-}
 void equal(const CachedMedicalTopology &a, const CachedMedicalTopology &b) {
   equal(a.graph, b.graph);
-  require(bool(a.segmentation) == bool(b.segmentation) &&
-      bool(a.branches) == bool(b.branches), "Changed PL availability");
-  if (!a.segmentation) return;
-  const auto &x = *a.segmentation, &y = *b.segmentation;
-  equal(x.graph, y.graph);
-  require(x.field == y.field && x.dimensions == y.dimensions && x.corners == y.corners &&
-      x.centers == y.centers && x.values == y.values && x.nodeVoxels == y.nodeVoxels &&
-      x.arcVoxels == y.arcVoxels, "Changed retained PL data");
-  regionsEqual(x.voxelRegions, y.voxelRegions); regionsEqual(x.vertexRegions, y.vertexRegions);
-  for (auto p : {glm::vec3(0), glm::vec3(.25f, .5f, .75f), glm::vec3(2, 1, 1)}) {
-    const auto m = x.sample(p), n = y.sample(p);
-    require(m.value == n.value && m.region.kind == n.region.kind &&
-        m.region.index == n.region.index, "Changed continuous PL lookup");
-  }
-  const auto &u = *a.branches, &v = *b.branches;
-  require(u.arcBranch == v.arcBranch && u.nodeBranch == v.nodeBranch &&
-      u.branches.size() == v.branches.size(), "Changed branch owners");
-  for (std::size_t i = 0; i < u.branches.size(); ++i) {
-    const auto &m = u.branches[i], &n = v.branches[i];
-    require(m.parent == n.parent && m.depth == n.depth && m.extremum == n.extremum &&
-        m.saddle == n.saddle && m.persistence == n.persistence && m.arcs == n.arcs, "Changed branch");
-  }
 }
 std::vector<unsigned char> bytes(const std::filesystem::path &path) {
   std::ifstream in(path, std::ios::binary);
@@ -98,7 +71,7 @@ int main() {
     const auto v = volume();
     for (auto field : {ScalarField::Hounsfield, ScalarField::SuperiorHeight}) {
       auto input = v; input.setField(field);
-      for (int mode = 0; mode < 5; ++mode) {
+      for (int mode = 0; mode < 4; ++mode) {
         const auto algorithm = static_cast<MedicalTopologyMode>(mode);
         const auto directory = root.path / (std::to_string(int(field)) + "-" + std::to_string(mode));
         const auto cold = cachedMedicalTopology(input, field, algorithm, 8, .35f, directory);
@@ -113,6 +86,12 @@ int main() {
         equal(cold, disabled);
       }
     }
+    bool removedModeRejected = false;
+    try {
+      cachedMedicalTopology(v, ScalarField::Hounsfield,
+          static_cast<MedicalTopologyMode>(4), 8, .35f);
+    } catch (const std::runtime_error &) { removedModeRejected = true; }
+    require(removedModeRejected, "Removed PL cache mode was accepted");
     const auto mapper = MedicalTopologyMode::Mapper;
     const auto dir = root.path / "identity";
     cachedMedicalTopology(v, ScalarField::Hounsfield, mapper, 8, .35f, dir);

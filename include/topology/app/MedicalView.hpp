@@ -40,7 +40,6 @@ private:
     glm::ivec3 roiOffset{};
     OrganVolume organ;
     Graph graph;
-    std::shared_ptr<ContourSegmentation> segmentation;
     std::shared_ptr<ContourBranches> branches;
     std::shared_ptr<TrilinearContourTree> trilinear;
     std::shared_ptr<TrilinearExploration> exploration;
@@ -112,7 +111,6 @@ private:
   std::shared_ptr<BuildState> buildState_;
   OrganVolume organ_;
   Graph graph_, visible_;
-  std::shared_ptr<ContourSegmentation> segmentation_;
   std::shared_ptr<ContourBranches> branches_;
   std::shared_ptr<TrilinearContourTree> trilinear_;
   std::shared_ptr<TrilinearExploration> exploration_;

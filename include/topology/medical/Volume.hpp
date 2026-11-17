@@ -60,7 +60,7 @@ struct VolumeBox { glm::ivec3 low{}, high{}; };
 VolumeBox organVolumeBox(const MedicalVolume &volume, int label, float marginMm,
                          bool includeRelatedLabels = true);
 MedicalVolume cropMedicalVolume(const MedicalVolume &volume, const VolumeBox &box);
-// Filled rectangular domain for discrete and PL algorithms. sourceIds refer to
+// Filled rectangular domain for discrete algorithms. sourceIds refer to
 // the original CT; segmentation labels do not exclude any sample in the box.
 OrganVolume cropRectangularVolume(const MedicalVolume &volume, const VolumeBox &box,
                                   ScalarField field);

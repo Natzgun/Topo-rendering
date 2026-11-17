@@ -1,5 +1,6 @@
 #pragma once
-#include "topology/medical/ContourSegmentation.hpp"
+#include "topology/medical/ContourRegion.hpp"
+#include "topology/topology/Graph.hpp"
 #include <functional>
 
 namespace topology {
@@ -32,8 +33,6 @@ struct ContourBranches {
       const std::function<void()> &checkpoint = {},
       const std::vector<ContourPruningCost> &costs = {});
   unsigned owner(ContourRegion region) const;
-  unsigned locate(unsigned low, unsigned high, float value,
-                  const Graph &graph) const;
   // Coarse display only: merge insignificant subtrees into visible ancestors.
   std::vector<unsigned> representatives(float minimumPersistence) const;
   Graph display(const Graph &graph, const std::vector<unsigned> &representative,

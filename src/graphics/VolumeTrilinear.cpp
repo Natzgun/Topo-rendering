@@ -88,8 +88,7 @@ void VolumeRenderer::branchTransfer(const TrilinearExploration &exploration, con
     const float normal = std::numeric_limits<float>::min();
     if (bounds.x != 0 && std::abs(bounds.x) < normal) bounds.x = bounds.x > 0 ? 0 : -normal;
     if (bounds.y != 0 && std::abs(bounds.y) < normal) bounds.y = bounds.y > 0 ? normal : 0;
-    // Native lookup does not use the PL saddle-height slot. Store a certified
-    // residual floor above the coarse lower bound there for FP64 refinement,
+    // Store a certified residual floor above the coarse lower bound for FP64 refinement,
     // without adding GPU records or changing the exact tree/cache.
     float residual = 0;
     if (bounds.x != bounds.y) {

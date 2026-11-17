@@ -176,21 +176,6 @@ unsigned ContourBranches::owner(ContourRegion region) const {
   return region.kind == ContourRegion::Kind::Node ? nodeBranch.at(region.index)
                                                   : arcBranch.at(region.index);
 }
-unsigned ContourBranches::locate(unsigned low, unsigned high, float value,
-                                 const Graph &g) const {
-  while (low != high) {
-    const bool ascendLow = branches.at(low).depth >= branches.at(high).depth;
-    unsigned &current = ascendLow ? low : high;
-    const auto &b = branches[current];
-    const float saddle = g.nodes[b.saddle].position.y;
-    if ((ascendLow && value < saddle) || (!ascendLow && value > saddle))
-      return current;
-    if (b.parent < 0)
-      throw std::logic_error("Sample path crosses disconnected components");
-    current = static_cast<unsigned>(b.parent);
-  }
-  return low;
-}
 std::vector<unsigned> ContourBranches::representatives(float threshold) const {
   std::vector<unsigned> result(branches.size());
   for (size_t i = branches.size(); i-- > 0;) {

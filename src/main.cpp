@@ -71,14 +71,12 @@ int main(int argc, char **argv) {
           options.medicalMode = 2;
         else if (mode == "reeb-preview")
           options.medicalMode = 3;
-        else if (mode == "contour")
-          options.medicalMode = 4;
         else if (mode == "trilinear")
           options.medicalMode = 5;
         else
           throw std::invalid_argument(
               "Expected --medical-mode "
-               "mapper|merge|split|reeb-preview|contour|trilinear");
+               "mapper|merge|split|reeb-preview|trilinear");
       } else if (argument == "--frames") {
         options.frames = std::stoi(value());
         if (options.frames < 1)
@@ -115,7 +113,7 @@ int main(int argc, char **argv) {
                "  --hu-example [--hu-threshold 19..90]  Synthetic intensity "
                "lesson\n"
                "  --field hu|height --medical-mode "
-                "mapper|merge|split|reeb-preview|contour|trilinear\n"
+                "mapper|merge|split|reeb-preview|trilinear\n"
                 "  --select-node N           Select a visible CT graph node\n"
                 "  --ct-case N               Load a specific case (auto prefers 8, then first available)\n"
                "  --roi-margin-mm 0..100    Organ box margin for every medical mode (default 20 mm)\n"

@@ -248,7 +248,6 @@ struct MedicalExplorationChecks {
       view.branchTransfer_->representative = view.branches_->representatives(1e20f);
       if (view.trilinear_)
         view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
-      else view.volumeRenderer_.branchTransfer(*view.segmentation_, *view.branches_, *view.branchTransfer_);
       view.filterGraph();
       if (view.regionSelection_.mask != saved || !view.regionSelectionActive_)
         throw std::runtime_error("Grouping changed original-ID selection");
@@ -263,7 +262,6 @@ struct MedicalExplorationChecks {
       view.branchTransfer_->representative = representatives;
       if (view.trilinear_)
         view.volumeRenderer_.branchTransfer(*view.exploration_, *view.branchTransfer_);
-      else view.volumeRenderer_.branchTransfer(*view.segmentation_, *view.branches_, *view.branchTransfer_);
       view.filterGraph();
     } else {
       const auto minimum = view.minimumSize_;
@@ -929,7 +927,7 @@ int main(int argc, char **argv) {
       require(glGetError() == GL_NO_ERROR, "Rebuilt hierarchy failed to upload to the main renderer");
     }
     std::cout << "PASS real UI geometric hierarchy construction, informed TF reset and preserved CT\n";
-    for (int mode = 0; mode < 5; ++mode) {
+    for (int mode = 0; mode < 4; ++mode) {
       topology::MedicalView other(argv[1], 1, 0, mode, -1);
       const auto otherFrame = [&](bool openGuides = false) {
         glfwPollEvents(); gui.beginFrame();
@@ -945,7 +943,7 @@ int main(int argc, char **argv) {
       while (!other.ready() && std::chrono::steady_clock::now() < until) {
         otherFrame(); require(other.error().empty(), other.error().c_str());
       }
-      require(other.ready(), "Discrete/PL viewer did not become ready");
+      require(other.ready(), "Discrete viewer did not become ready");
       topology::MedicalExplorationChecks::legacy(other);
       topology::MedicalExplorationChecks::showAll(other);
       io.AddMousePosEvent(center.x, center.y); otherFrame(); otherFrame();
@@ -953,16 +951,16 @@ int main(int argc, char **argv) {
       io.AddMousePosEvent(center.x + 10, center.y + 5); otherFrame();
       io.AddMouseButtonEvent(0, false); otherFrame();
       io.AddKeyEvent(ImGuiMod_Shift, false); otherFrame();
-      require(other.linkedSliceMatches() > 0, "CT rectangle did not link discrete/PL node membership");
+      require(other.linkedSliceMatches() > 0, "CT rectangle did not link discrete node membership");
       enableGuides([&](bool open) { otherFrame(open); });
       guidedClick([&] { otherFrame(); }, {3,1});
       require(other.linkedSliceLabel() == 2 && other.linkedSliceSamples() == 1,
-              "Guided tumor component failed in a discrete/PL viewer");
+              "Guided tumor component failed in a discrete viewer");
       topology::MedicalExplorationChecks::verifyMatches(other);
       checkExplorer(other, [&] { otherFrame(); });
       // Same real mouse gesture in the four non-contour modes, with no guide
       // dependency. It must expose all native memberships, not a fake owner.
-      if (mode < 4) {
+      {
         io.AddMousePosEvent(center.x, center.y); otherFrame(); otherFrame();
         const int referenceSlice = other.currentSlice();
         io.AddMouseButtonEvent(1, true); otherFrame();
@@ -987,13 +985,13 @@ int main(int argc, char **argv) {
           io.AddKeyEvent(ImGuiKey_Escape, false); otherFrame();
         }
       }
-      require(glGetError() == GL_NO_ERROR, "Discrete/PL linked rendering caused an OpenGL error");
+      require(glGetError() == GL_NO_ERROR, "Discrete linked rendering caused an OpenGL error");
       checkRegionUI(other, [&] { otherFrame(); });
       checkStudyUI(other, [&] { otherFrame(); });
       if (mode == 0) topology::MedicalExplorationChecks::mapperOverlap(other);
     }
-    std::cout << "PASS CT rectangle linking across Mapper, merge, split, Reeb preview and PL\n";
-    std::cout << "PASS six-mode linked selection, discrete CT picking, native membership and unchanged field/graph\n";
+    std::cout << "PASS CT rectangle linking across Mapper, merge, split and Reeb preview\n";
+    std::cout << "PASS five-mode linked selection, discrete CT picking, native membership and unchanged field/graph\n";
     std::cout << "PASS region-first unions, original-ID selection, descendants, subtraction, undo and stable CT across all modes\n";
     const auto savedRows = topology::MedicalExplorationChecks::switchStudyCase(view);
     const auto caseDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);

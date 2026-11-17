@@ -25,7 +25,7 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(1, &lightingFieldTexture_);
   glGenTextures(1, &anatomicalContextTexture_);
   glGenTextures(1, &segmentationTexture_);
-  glGenTextures(4, topologyTextures_);
+  glGenTextures(3, topologyTextures_);
   glGenBuffers(2, topologyBuffers_);
   glGenTextures(1, &branchSelectionTexture_);
   glGenBuffers(1, &branchSelectionBuffer_);
@@ -41,7 +41,7 @@ VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(1, &lightingFieldTexture_);
   glDeleteTextures(1, &anatomicalContextTexture_);
   glDeleteTextures(1, &segmentationTexture_);
-  glDeleteTextures(4, topologyTextures_);
+  glDeleteTextures(3, topologyTextures_);
   glDeleteBuffers(2, topologyBuffers_);
   glDeleteVertexArrays(1, &vao_);
 }
@@ -148,7 +148,7 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
                  dimensions_.z, 0, GL_RED, GL_UNSIGNED_BYTE, context.data());
   }
   // A normalized, organ-weighted Gaussian field is used for shading only.
-  // The PL interpolant, thresholds and native source arrays remain unchanged.
+  // The trilinear interpolant, thresholds and native source arrays remain unchanged.
   const auto lighting = volumeLightingField(volume);
   glActiveTexture(GL_TEXTURE9);
   glBindTexture(GL_TEXTURE_3D, lightingFieldTexture_);
@@ -345,58 +345,12 @@ void VolumeRenderer::bindTextures(const Shader &program) {
   bindTexture(program, "transferTexture", 3, GL_TEXTURE_1D, transferTexture_);
   bindTexture(program, "coverageTexture", 4, GL_TEXTURE_3D, coverageTexture_);
   bindTexture(program, "centerVertices", 5, GL_TEXTURE_3D, topologyTextures_[0]);
-  bindTexture(program, "cornerVertices", 6, GL_TEXTURE_3D, topologyTextures_[1]);
-  bindTexture(program, "branchRecords", 7, GL_TEXTURE_BUFFER, topologyTextures_[2]);
-  bindTexture(program, "branchTables", 8, GL_TEXTURE_BUFFER, topologyTextures_[3]);
+  bindTexture(program, "branchRecords", 7, GL_TEXTURE_BUFFER, topologyTextures_[1]);
+  bindTexture(program, "branchTables", 8, GL_TEXTURE_BUFFER, topologyTextures_[2]);
   bindTexture(program, "lightingFieldTexture", 9, GL_TEXTURE_3D,
               lightingFieldTexture_);
 }
 
-void VolumeRenderer::topology(const ContourSegmentation &s,
-                              const ContourBranches &b) {
-  branchSelectionActive_ = false;
-  branchSelection_.clear();
-  trilinearTree_ = nullptr;
-  trilinearExploration_ = nullptr;
-  trilinearTransfer_ = nullptr;
-  if (s.dimensions != dimensions_ || s.centers.empty())
-    throw std::invalid_argument(
-        "Retained contour domain does not match volume");
-  GLint limit = 0;
-  glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &limit);
-  for (int a = 0; a < 3; ++a)
-    if (dimensions_[a] + 1 > limit)
-      throw std::runtime_error("Contour corners exceed GPU texture size");
-  if (b.branches.size() >= (1u << 24))
-    throw std::runtime_error(
-        "Contour branch IDs exceed exact float representation");
-  for (int i = 0; i < 2; ++i) {
-    const auto &ids = i == 0 ? s.centers : s.corners;
-    std::vector<glm::vec2> data(ids.size(), glm::vec2(0, -1));
-    for (size_t j = 0; j < ids.size(); ++j)
-      if (ids[j] >= 0)
-        data[j] = {s.values[ids[j]], float(b.owner(s.vertexRegions[ids[j]]))};
-    const auto dims = dimensions_ + i;
-    glActiveTexture(GL_TEXTURE5 + i);
-    glBindTexture(GL_TEXTURE_3D, topologyTextures_[i]);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexImage3D(GL_TEXTURE_3D, 0, GL_RG32F, dims.x, dims.y, dims.z, 0, GL_RG,
-                 GL_FLOAT, data.data());
-  }
-  branchCount_ = static_cast<int>(b.branches.size());
-  branchTransfer(s, b, BranchTransfer(b));
-  topologyEnabled_ = true;
-  selectedBranch_ = -1;
-  if (glGetError() != GL_NO_ERROR)
-    throw std::runtime_error("Cannot allocate contour GPU data");
-}
-
-void VolumeRenderer::branchTransfer(const ContourSegmentation &s,
-                                    const ContourBranches &b,
-                                    const BranchTransfer &tf) {
-  uploadBranchTransfer(b, tf, [&](unsigned node) { return glm::vec3(s.graph.nodes[node].position.y); });
-}
 void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const BranchTransfer &tf,
     const std::function<glm::vec3(unsigned)> &heightBounds) {
   std::vector<int> rows(b.branches.size(), -1);
@@ -439,7 +393,7 @@ void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const Branch
     glBufferData(GL_TEXTURE_BUFFER, data.size() * sizeof(glm::vec4),
                  data.data(), GL_STATIC_DRAW);
     glActiveTexture(GL_TEXTURE7 + i);
-    glBindTexture(GL_TEXTURE_BUFFER, topologyTextures_[i + 2]);
+    glBindTexture(GL_TEXTURE_BUFFER, topologyTextures_[i + 1]);
     glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, topologyBuffers_[i]);
   }
   glActiveTexture(GL_TEXTURE0);

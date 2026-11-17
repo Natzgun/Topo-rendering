@@ -1,7 +1,7 @@
 #pragma once
 #include "topology/medical/TrilinearEventSchedule.hpp"
 #include "topology/medical/TrilinearLevelComponents.hpp"
-#include "topology/medical/ContourSegmentation.hpp"
+#include "topology/medical/ContourRegion.hpp"
 #include "topology/medical/TrilinearBuild.hpp"
 
 namespace topology {

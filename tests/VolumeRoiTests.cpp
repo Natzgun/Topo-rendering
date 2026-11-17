@@ -44,7 +44,7 @@ int main() {
                 rectangular.scalar == rectangular.density && rectangular.offset == box.low &&
                 rectangular.contextMask.empty() &&
                 std::all_of(rectangular.mask.begin(), rectangular.mask.end(), [](auto m) { return m == 1; }),
-            "Discrete/PL rectangular domain still masks surrounding tissue");
+            "Discrete rectangular domain still masks surrounding tissue");
     for (int z = 0; z < 3; ++z) for (int y = 0; y < 3; ++y) for (int x = 0; x < 5; ++x) {
       const auto local = (z * 3 + y) * 5 + x;
       require(cropped.density[local] == v.density[id(x + 2, y + 2, z + 1)] &&
@@ -70,11 +70,6 @@ int main() {
       require(std::all_of(covered.begin(), covered.end(), [](bool value) { return value; }),
               "A discrete algorithm excluded unlabeled voxels inside the box");
     }
-    const auto pl = volumeContourSegmentation(rectangular, ScalarField::Hounsfield, true);
-    require(pl.voxelRegions.size() == rectangular.count &&
-                std::all_of(pl.voxelRegions.begin(), pl.voxelRegions.end(), [](auto region) {
-                  return region.kind != ContourRegion::Kind::Outside;
-                }), "PL contour tree excluded tissue inside rectangular box");
     const auto tree = trilinearProductionTree(cropped);
     require(tree.nativeSource == &cropped && tree.vertexRegions.size() == 45 &&
                 tree.arcs.size() + 1 == tree.nodes.size(),

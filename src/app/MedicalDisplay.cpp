@@ -78,7 +78,7 @@ void MedicalView::analysisControls() {
   }
   const float threshold = glm::mix(organ_.minimum, organ_.maximum, sweep_);
   ImGui::Text("f = %.2f %s | %s", threshold, field_ == 0 ? "HU" : "mm",
-              mode_ == 5 ? "native trilinear" : mode_ == 4 ? "tetrahedral PL" : "6-neighbor");
+              mode_ == 5 ? "native trilinear" : "6-neighbor");
   if (!branches_ && mode_ != 5) {
     ImGui::SetNextItemWidth(110);
     if (ImGui::SliderInt("Display min. voxels", &minimumSize_, 0, 512)) filterGraph();
@@ -126,10 +126,10 @@ void MedicalView::displayControls(float range) {
     }
   }
   ImGui::SetNextItemWidth(125);
-  const bool plDisplay = (segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_;
-  float &displayWidth = plDisplay ? topologyWidth_ : width_;
-  float &displayCenter = plDisplay ? topologyCenter_ : center_;
-  const bool heightDisplay = plDisplay && field_ == 1;
+  const bool topologyDisplay = trilinear_ && topologyRendering_ && !studyBaselineActive_;
+  float &displayWidth = topologyDisplay ? topologyWidth_ : width_;
+  float &displayCenter = topologyDisplay ? topologyCenter_ : center_;
+  const bool heightDisplay = topologyDisplay && field_ == 1;
   ImGui::SliderFloat("Window", &displayWidth, 1, heightDisplay ? range : 2500,
                      heightDisplay ? "%.1f mm" : "%.0f HU");
   ImGui::SameLine();
@@ -204,9 +204,8 @@ void MedicalView::displayControls(float range) {
         "Merge tree tracks sublevel components using 6-neighbor connectivity.",
         "Split tree tracks superlevel components using 6-neighbor connectivity.",
         "Reeb preview uses finite-band adjacency; it is not an exact Reeb graph.",
-        "PL contour tree uses a tetrahedral interpolant. Branch selection is topological, not an anatomical label.",
         "Trilinear contour tree uses the native cell interpolant. Branch selection is topological, not an anatomical label."};
-    ImGui::TextWrapped("%s", methods[mode_]);
+    ImGui::TextWrapped("%s", methods[mode_ == 5 ? 4 : mode_]);
     ImGui::Spacing();
     ImGui::TextWrapped("Research prototype. Not validated for diagnosis or surgical planning.");
     ImGui::Spacing();

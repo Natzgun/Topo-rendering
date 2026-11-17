@@ -22,7 +22,7 @@ uniform int slice;
 uniform bool shading, jitter, smoothMask;
 uniform float sampleStepMm;
 uniform bool topologyEnabled;
-uniform sampler3D centerVertices, cornerVertices;
+uniform sampler3D centerVertices;
 uniform samplerBuffer branchRecords, branchTables;
 uniform int branchCount, selectedBranch, queryMode;
 uniform usamplerBuffer branchSelection;
@@ -129,64 +129,6 @@ vec4 surfaceOnly() {
   return finishedComposite(result);
 }
 
-// The contour forest and this interpolant share the same twelve tetrahedra.
-// Labels are fetched at vertices, never interpolated or rounded at samples.
-vec2 plContourSample(vec3 p, out vec3 gradient) {
-  gradient = vec3(0);
-  if (any(lessThan(p, vec3(-0.5))) || any(greaterThan(p, dimensions - 0.5)))
-    return vec2(0, -1);
-  ivec3 lowCell = ivec3(ceil(p - 0.5)), highCell = ivec3(floor(p + 0.5));
-  ivec3 cell = ivec3(-1);
-  for (int z = lowCell.z; z <= highCell.z && cell.x < 0; ++z)
-    for (int y = lowCell.y; y <= highCell.y && cell.x < 0; ++y)
-      for (int x = lowCell.x; x <= highCell.x; ++x) {
-        ivec3 q = ivec3(x, y, z);
-        if (all(greaterThanEqual(q, ivec3(0))) && all(lessThan(q, ivec3(dimensions))) &&
-            texelFetch(centerVertices, q, 0).y >= 0.0) { cell = q; break; }
-      }
-  if (cell.x < 0) return vec2(0, -1);
-  vec3 local = p - vec3(cell);
-  int axis = 0;
-  for (int a = 1; a < 3; ++a)
-    if (abs(local[a]) > abs(local[axis])) axis = a;
-  int b = (axis + 1) % 3, c = (axis + 2) % 3;
-  ivec3 q = cell;
-  q[axis] += local[axis] >= 0.0 ? 1 : 0;
-  ivec3 middle = q, end = q;
-  middle[local[b] >= local[c] ? b : c] += 1;
-  end[b] += 1; end[c] += 1;
-  vec2 vertices[4];
-  vertices[0] = texelFetch(centerVertices, cell, 0).xy;
-  vertices[1] = texelFetch(cornerVertices, q, 0).xy;
-  vertices[2] = texelFetch(cornerVertices, middle, 0).xy;
-  vertices[3] = texelFetch(cornerVertices, end, 0).xy;
-  mat3 inverseBasis = inverse(mat3(vec3(q - cell) - 0.5, vec3(middle - cell) - 0.5,
-                                   vec3(end - cell) - 0.5));
-  vec3 w = inverseBasis * local;
-  gradient = transpose(inverseBasis) * (vec3(vertices[1].x, vertices[2].x, vertices[3].x) - vertices[0].x);
-  float value = dot(vec4(1.0 - w.x - w.y - w.z, w),
-                   vec4(vertices[0].x, vertices[1].x, vertices[2].x, vertices[3].x));
-  int lo = 0, hi = 0;
-  for (int i = 1; i < 4; ++i) {
-    if (vertices[i].x < vertices[lo].x) lo = i;
-    if (vertices[i].x > vertices[hi].x) hi = i;
-  }
-  int l = int(vertices[lo].y), h = int(vertices[hi].y);
-  if (value == vertices[lo].x) return vec2(value, l);
-  if (value == vertices[hi].x) return vec2(value, h);
-  for (int step = 0; step < branchCount && l != h; ++step) {
-    vec4 a = texelFetch(branchRecords, 2 * l), d = texelFetch(branchRecords, 2 * h);
-    if (a.y >= d.y) {
-      if (value < a.z) return vec2(value, l);
-      l = int(a.x);
-    } else {
-      if (value > d.z) return vec2(value, h);
-      h = int(d.x);
-    }
-    if (l < 0 || h < 0) return vec2(value, -1);
-  }
-  return vec2(value, l);
-}
 // Outward-rounded binary32 enclosures. A doubtful predicate returns -2 rather
 // than guessing a contour branch. Exact CPU queries can resolve that result.
 float up(float x) {
@@ -425,7 +367,7 @@ vec2 nativeContourSample(vec3 p, out vec3 gradient) {
   return vec2(hu, -2);
 }
 vec2 contourSample(vec3 p, out vec3 gradient) {
-  return trilinearMode ? nativeContourSample(p, gradient) : plContourSample(p, gradient);
+  return nativeContourSample(p, gradient);
 }
 vec2 contourSample(vec3 p) {
   vec3 gradient;
@@ -459,11 +401,7 @@ float coverage(vec3 p) {
 float domainCoverage(vec3 p, int branch) {
   if (!topologyEnabled) return coverage(p);
   if (branch < 0) return 0.0;
-  if (trilinearMode) return 1.0;
-  // Fade extinction only inside the retained PL domain. The half-coverage
-  // boundary reaches zero rather than terminating at nonzero opacity.
-  // Classification and branch IDs remain exact; no outside samples are added.
-  return smoothMask ? smoothstep(0.5, 1.0, texture(coverageTexture, p).r) : 1.0;
+  return 1.0;
 }
 float lightingCoverage(vec3 p) {
   return any(lessThan(p, vec3(0))) || any(greaterThan(p, vec3(1)))
@@ -702,7 +640,7 @@ void main() {
     color = hybridEnabled ? surfaceOnly() : empty;
     return;
   }
-  // Native trilinear rays stop at native sample bounds, not the padded PL box.
+  // Topological rays stop at native sample bounds; ordinary DVR covers voxels.
   vec3 boxLow = trilinearMode && topologyEnabled ? vec3(0) : vec3(-0.5);
   vec3 boxHigh = trilinearMode && topologyEnabled ? dimensions - 1.0 : dimensions - 0.5;
   // Slab intersection handles rays parallel to a box face explicitly.

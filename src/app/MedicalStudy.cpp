@@ -52,13 +52,7 @@ std::vector<uint8_t> MedicalView::studySelectionMask() const {
     if (!regionSelectionActive_ && selectedBranch_ < 0)
       throw std::invalid_argument("Select contour regions or an individual branch first");
     for (unsigned i = 0; i < mask.size(); ++i) {
-      unsigned owner;
-      if (exploration_) owner = exploration_->nativeBranch.at(i);
-      else {
-        const auto r = segmentation_->voxelRegions.at(i);
-        if (r.kind == ContourRegion::Kind::Outside) continue;
-        owner = branches_->owner(r);
-      }
+      const unsigned owner = exploration_->nativeBranch.at(i);
       mask[i] = regionSelectionActive_ ? regionSelection_.mask.at(owner) != 0
           : branchTransfer_->representative.at(owner) == unsigned(selectedBranch_);
     }
@@ -82,14 +76,15 @@ void MedicalView::captureStudyRow() {
   if (!studyReference_ || !studySeed_) throw std::invalid_argument("Set a seed and build the 3D reference first");
   const auto mask = studySelectionMask();
   if (studyFingerprint_.empty()) studyFingerprint_ = medicalStudyFingerprint(*source_);
-  const char *algorithms[]{"mapper", "merge", "split", "band-preview", "contour-pl", "contour-trilinear"};
+  const char *algorithms[]{"mapper", "merge", "split", "band-preview"};
   StudyProtocol p;
   p.trial = studyTrialName_; p.notes = studyNotes_;
   p.seed = studyBaselineActive_ ? appliedStudySeed_ : *studySeed_;
   p.method = studyBaselineActive_ ? studyConnected_ ? "hu-connected-6" : "hu-interval" : "topology";
-  p.algorithm = studyBaselineActive_ ? p.method : algorithms[mode_];
+  p.algorithm = studyBaselineActive_ ? p.method :
+      mode_ == 5 ? "contour-trilinear" : algorithms[mode_];
   p.interpolant = studyBaselineActive_ ? "native-samples-6-neighbor" :
-      mode_ == 5 ? "native-trilinear" : mode_ == 4 ? "tetrahedral-pl-averaged-corners" : "native-samples-6-neighbor";
+      mode_ == 5 ? "native-trilinear" : "native-samples-6-neighbor";
   p.field = field_; p.roiMode = computedRoiMode_; p.labelAssistedRoi = computedRoiMode_ == "organ";
   p.guideVisible = segmentationGuide_.enabled && (segmentationGuide_.slice || segmentationGuide_.volume);
   p.usedReferenceForTuning = studyUsedReference_;
@@ -106,7 +101,7 @@ void MedicalView::captureStudyRow() {
     p.elapsedSeconds = ImGui::GetTime() - studyTrialStart_;
     p.selectionEdits = studyEdits_;
   }
-  const bool topologicalDisplay = (segmentation_ || trilinear_) && topologyRendering_ && !studyBaselineActive_;
+  const bool topologicalDisplay = trilinear_ && topologyRendering_ && !studyBaselineActive_;
   p.windowCenter = topologicalDisplay ? topologyCenter_ : center_;
   p.windowWidth = topologicalDisplay ? topologyWidth_ : width_;
   p.opacity = opacity_; p.contextOpacity = renderSettings_.contextOpacity;

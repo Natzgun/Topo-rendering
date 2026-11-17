@@ -75,17 +75,6 @@ int main() try {
   TransferFunction tf;
   for (auto &p : tf.points) p = {.2f, .3f, .4f, .125f};
   renderer.transferFunction(tf);
-  const auto segmentation = volumeContourSegmentation(volume, ScalarField::Hounsfield, true);
-  const ContourBranches branches(segmentation.graph);
-  BranchTransfer transfer(branches);
-  renderer.topology(segmentation, branches);
-  std::vector<unsigned> owners;
-  for (auto r : segmentation.voxelRegions) owners.push_back(branches.owner(r));
-  check(renderer, volume, branches, owners);
-  transfer.representative = branches.representatives(1000);
-  renderer.branchTransfer(segmentation, branches, transfer);
-  check(renderer, volume, branches, owners);
-  renderer.upload(volume);
   MedicalVolume native;
   native.dimensions = volume.dimensions; native.density = volume.density;
   const auto tree = trilinearProductionTree(native);
@@ -98,7 +87,7 @@ int main() try {
   check(renderer, volume, exploration.hierarchy, exploration.nativeBranch);
   renderer.upload(volume);
   require(glGetError() == GL_NO_ERROR, "Region rendering caused OpenGL error");
-  std::cout << "PASS PL/native GPU union ownership, grouped IDs and focus\n";
+  std::cout << "PASS native GPU union ownership, grouped IDs and focus\n";
   return 0;
 } catch (const std::exception &e) {
   std::cerr << e.what() << '\n';

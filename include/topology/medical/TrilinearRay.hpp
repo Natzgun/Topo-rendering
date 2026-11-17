@@ -34,7 +34,7 @@ struct TrilinearRayResult {
   std::size_t samples = 0;
 };
 // Forward ray in native index coordinates; clip to [0, dimensions-1], not the
-// half-voxel padded PL/display box. No early termination in this reference.
+// half-voxel padded display box. No early termination in this reference.
 TrilinearRayResult trilinearRay(const TrilinearContourTree &tree,
     const TrilinearExploration &exploration, const BranchTransfer &transfer,
     const TransferFunction &global, glm::dvec3 origin, glm::dvec3 direction,
