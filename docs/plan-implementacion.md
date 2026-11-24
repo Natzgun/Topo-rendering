@@ -287,6 +287,30 @@ WP0 ─▶ WP1 ─▶ WP2 ─▶ WP3 ─▶ WP4
   - Para unas 25 estructuras el costo extra es despreciable.
 - **Índice:** `s = ℓ − p` y `z = s / σ̂`, con σ̂ tomado del manifiesto del campo.
 - Reportar además `s` con el cuantil 0,25 en vez de la mediana, como sensibilidad.
+
+> **Enmienda (2026-11-23, tras el primer caso real).** El paso de "primer contacto entre
+> cualquier vóxel de los núcleos" queda dominado por lo más brillante que hay dentro de las
+> máscaras: vasos con contraste (aorta de 326 HU en una angio-TC) y hueso cortical.
+>
+> En `s1372` casi todos los pares daban `p > ℓ`, por ejemplo hígado–bazo con `s = −26`. El
+> valor negativo medía el brillo del vaso, no la barrera.
+>
+> **Definición principal (paso de mayorías):**
+> - **Coherencia:** `coh_A` es el valor del barrido en que una sola componente contiene por
+>   primera vez al menos la mitad del núcleo de A.
+> - **Paso:** `p_maj` es el valor en que una componente contiene a la vez al menos la mitad de
+>   ambos núcleos.
+> - **Índice:** `s = min(coh_A, coh_B) − p_maj`. Siempre es ≥ 0 y vale 0 cuando no hay barrera
+>   por debajo del nivel en que ambos bultos existen. Los vóxeles brillantes aislados (ruido) no
+>   lo inflan, porque la coherencia exige la mayoría conectada.
+>
+> **Definición secundaria (la original):** se conserva como `pass_first`, `s_first`, `s_q25`
+> y `z_first` en `pairs.csv`.
+>
+> **Tests:**
+> - un vaso que atraviesa dos órganos da `p_first = 150` y `s = 0`;
+> - vasos internos con una barrera de 40 HU dan `s = 20`;
+> - muestras brillantes aisladas no adelantan la coherencia.
 - **Pares candidatos:**
   - medianas a 30 HU o menos de distancia (fijo a priori);
   - superposición en proyección de al menos el 10 % en la dirección AP o en la lateral.
@@ -406,8 +430,10 @@ registrados en `run.json`.
 | Campo `f` | Campo de análisis (crudo, gaussiano o BM4D), orientado por la polaridad (`f` o `−f`) |
 | Polaridad | Signo de la mediana del núcleo menos la mediana de la capa exterior de 3 vóxeles |
 | Núcleo `Ā` | Máscara erosionada 1 vóxel con 6-conexidad |
-| Paso `p(A,B)` | Máximo, sobre caminos de `Ā` a `B̄`, del mínimo de `f` en el camino. Es el valor del barrido en que se conectan |
-| `s`, `z` | `s = min(med f(Ā), med f(B̄)) − p`; `z = s / σ̂` |
+| Coherencia `coh_A` | Valor del barrido en que una componente contiene por primera vez ≥ 50 % de `Ā` |
+| Paso `p(A,B)` (principal) | Valor del barrido en que una componente contiene ≥ 50 % de `Ā` y ≥ 50 % de `B̄` |
+| `s`, `z` (principal) | `s = min(coh_A, coh_B) − p ≥ 0`; `z = s / σ̂` (σ̂ del TC crudo, para todos los campos) |
+| `p_first`, `s_first` | Definición original: primer contacto entre núcleos (maximin entre conjuntos); `s_first = min(med f(Ā), med f(B̄)) − p_first` |
 | σ̂ | `1.4826·MAD(diferencias vecinas)/√2` en tejido blando; el menor entre los ejes medidos |
 | Bloques a nivel M | Partición del volumen: cada rama superviviente más sus descendientes podadas |
 | Techo de Dice | Máximo sobre prefijos ordenados por `tᵢ/nᵢ` de `2Σt / (|R| + Σn)` |
@@ -436,7 +462,33 @@ registrados en `run.json`.
 | El suavizado borra barreras finas | Es justo lo que mide H2b; no se esconde |
 | Volver a ampliar el alcance | Todo lo nuevo pasa a "en espera" salvo que responda P1–P3 |
 
-## 9. Referencias esenciales
+## 9. Estado de implementación (2026-11-23)
+
+| WP | Estado | Dónde |
+|---|---|---|
+| WP0 | Hecho | `MedicalModes.hpp`: lista única de modos médicos. Mapper y Reeb se retiraron del visor médico y de cuencas, con mensaje en la CLI. Por petición del usuario (2026-11-23) el selector ofrece: **Contour tree (trilinear, Weber)** (5), **Contour tree (TTK, PL)** (4, `--medical-mode contour`), Merge tree (1) y Split tree (2). El audit cubre merge, split y contour tree. Tests `medical_mode_invariants`, `medical_cli` y `medical_cache_invariants` |
+| WP1 | Hecho | `ReferenceCase.hpp` (`loadReferenceCase`, `applyAnalysisField`, `loadMedicalSource`); `topology_eval --list`; `tools/research/structures.json`; verificación del dataset en `tools/research/README.md` |
+| WP2 | Hecho (falta la tabla de tiempos) | `tools/research/denoise.py` (BM4D por bloques en z); `--analysis-field` y `--ct-file` en `topology_lab` y `trilinear_production`; la cabecera del visor muestra el campo activo. Tabla en `docs/validation/campo-analisis.md` |
+| WP3 | Hecho | `TopologyEvaluation.hpp` y `tools/TopologyEval.cpp`; tests 1–9 (el 8 en `TopologyEvalCli.py`; el 9 en `topology_evaluation_trilinear_agreement`) |
+| WP4 | Código hecho; corrida de desarrollo en curso | `make_split.py`, `run_eval.py`, `select_params.py`, `figures.py`; tests en `tools/research/tests` |
+| WP5 | Hecho | `BranchNavigation.hpp`: tronco como contexto, sugerencias, ancho log-volumen y exportación de subárbol. Visor: guarda del tronco, botón explícito, panel de sugerencias, exportación y aristas de contexto en gris. CLI: `--select-suggestion K --export-subtree`. Verificado en GPU (NVIDIA): `trilinear_viewer_smoke` y `medical_ui_tests`. Caso real CT-ORG 8: caja de 3,8 M vóxeles con gauss1, 88 722 nodos, 73 s, 4 GB; la sugerencia 1 fue grasa retroperitoneal (rama de mínimo, −91 HU de mediana) |
+| WP6 | Hecho (cortes); DVR manual | `qualitative.py` y `qualitative-cases.json`: 4 casos de desarrollo, uno de ellos de fallo. Las capturas DVR se hacen con `build/topology_lab --ct-file … --analysis-field … --select-suggestion K --frames N --screenshot` |
+
+**Notas de entorno:**
+- La aplicación y los tests con OpenGL se ejecutan con `prime-run` (NVIDIA RTX 4060), por
+  ejemplo `prime-run ctest` o `prime-run build/topology_lab …`. Mesa en la iGPU Intel agota la
+  memoria compilando el shader DVR. El arranque imprime el renderer de OpenGL para comprobarlo.
+- `weber_material_reproduction` falla desde el refactor `9a5b8cf`, que dejó de escribir sus
+  capturas. Weber está congelado por este plan.
+- **Campo que conserva bordes: TGV de segundo orden en GPU** (`tools/research/tgv.py`,
+  `denoise.py --method tgv`), que sustituye a BM4D por decisión del usuario (2026-11-23).
+  - BM4D: solo CPU, ~10 min por TC, licencia no comercial.
+  - TGV: ~1,5 min por TC en la RTX 4060, sin escalonado.
+  - BM4D queda **en espera**. Sus dos campos ya calculados se conservan, y el comando para
+    completarlo está en `tools/research/README.md`.
+- **CPU:** las corridas por lotes usan como máximo 12 de los 16 núcleos (`taskset -c 0-11`).
+
+## 10. Referencias esenciales
 
 Weber et al. 2007 (TVCG 13(2), *Topology-controlled volume rendering*); Carr, Snoeyink y Axen
 2003 (contour trees); Carr, Snoeyink y van de Panne 2004 (simplificación por medidas
