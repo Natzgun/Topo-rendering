@@ -2,12 +2,15 @@
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/medical/VolumeTopology.hpp"
 #include "topology/medical/TrilinearContinuousMeasures.hpp"
+#include "topology/medical/TrilinearExploration.hpp"
 #include "topology/medical/SliceRegion.hpp"
 #include "topology/medical/RegionSelection.hpp"
 #include "topology/medical/MedicalStudy.hpp"
 #include <atomic>
+#include <array>
 #include <future>
 #include <memory>
+#include <unordered_map>
 
 namespace topology {
 class MedicalView {
@@ -23,7 +26,6 @@ public:
   bool capturesEscape() const { return capturesEscape_; }
   unsigned linkedSliceMatches() const { return regionMatched_; }
   int selectedElement() const {
-    if (branches_) return selectedBranch_;
     return selected_ < 0 ? -1 : static_cast<int>(visibleNodes_.at(selected_));
   }
   int currentSlice() const { return slice_; }
@@ -57,13 +59,26 @@ private:
   void receiveContinuousMeasures();
   void receiveResult();
   void analysisControls();
-  void displayControls(float range);
+  void displayControls();
+  void updateNodeAppearance();
   void transferEditor(bool heightDisplay, float &center, float &width);
   void hybridEditor();
   void filterGraph();
   void linkSliceRegion();
   void linkGuidedSlice(glm::ivec2 seed);
   void linkSlicePoint(glm::ivec2 sample);
+  enum class PointScope { Local, OriginalRegion, Branch };
+  struct PointFocus {
+    glm::ivec3 seed;
+    PointScope scope = PointScope::Local;
+    std::vector<unsigned> members;
+    float huLow = 0, huHigh = 0, radiusMm = 0;
+  };
+  void focusSlicePoint(glm::ivec3 seed);
+  void applyPointFocus(PointScope scope);
+  void clearPointFocus();
+  std::optional<PointFocus> pointFocus_;
+  float pointHuTolerance_ = 50.f, pointRadiusMm_ = 20.f;
   void explorationEditor();
   void regionSelectionEditor();
   void editRegionSelection(const std::vector<unsigned> &ids, RegionEdit edit, RegionScope scope);
@@ -79,6 +94,16 @@ private:
   void trilinearBranchEditor();
   void localTrilinearTransferEditor(unsigned branch);
   void localTrilinearTransferPreview(unsigned branch);
+  struct PointInspection {
+    glm::ivec3 crop{}, original{};
+    float hu = 0;
+    ContourRegion region;
+    unsigned branch = 0, group = 0;
+    int tfSource = -1;
+  };
+  std::optional<PointInspection> inspectPoint(glm::ivec3 crop) const;
+  void captureInspectionPoint(glm::ivec3 crop);
+  void pointInspectionEditor();
   void anatomicalAppearance();
   void studyEditor();
   void studyCaseEditor();
@@ -97,7 +122,11 @@ private:
   bool fullCT_ = false;
   float roiMarginMm_ = 20.f;
   bool includeRelatedLabels_ = true, customBox_ = false;
-  VolumeBox customBounds_;
+  VolumeBox customBounds_, draftBounds_;
+  bool draftFullCT_ = true;
+  // 0 = organ ROI, 1 = full CT, 2 = manual box
+  int draftRoiMode_ = 0;
+  int draftLabel_ = 1;
   bool treeCacheHit_ = false;
   std::string treeCacheStatus_;
   std::future<Result> pending_;
@@ -120,7 +149,8 @@ private:
   std::string measuresError_;
   bool autoContinuousMeasures_ = false;
   int trilinearCriterion_ = 0;
-  int trilinearConstruction_ = 0; // New hierarchy identity; never a display filter.
+  int trilinearConstruction_ =
+      static_cast<int>(TrilinearBranchCriterion::SampleSupportHypervolume);
   float trilinearThreshold_ = 0;
   std::unique_ptr<BranchTransfer> branchTransfer_;
   std::vector<unsigned> visibleNodes_, visibleBranches_;
@@ -129,6 +159,9 @@ private:
   bool listGroupedBranches_ = false;
   float persistence_ = 0, topologyCenter_ = 0, topologyWidth_ = 1;
   bool topologyRendering_ = true, showBranches_ = false;
+  bool showPointInspection_ = false;
+  int inspectionTarget_ = -1;
+  std::array<std::optional<glm::ivec3>, 2> inspectionPoints_;
   VolumeRenderer volumeRenderer_;
   SegmentationGuide segmentationGuide_;
   HybridSettings hybridSettings_;
@@ -171,6 +204,7 @@ private:
   char studyNotes_[512] = "";
   char studyExportDirectory_[512] = "out/studies";
   TransferFunction transfer_;
+  std::unordered_map<int, TransferFunction> nodeTransfers_;
   VolumeRenderSettings renderSettings_;
   Renderer graphRenderer_;
   Camera camera_;

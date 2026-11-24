@@ -16,18 +16,25 @@ void panel(const char *name, ImVec2 position, ImVec2 size) {
 }
 } // namespace
 IntensityView::IntensityView(float threshold)
-    : volume_(makeIntensityExample()), tree_(volumeMergeTree(volume_)),
+    : volume_(makeIntensityExample()), tree_(intensityExampleTree(volume_)),
       threshold_(threshold) {
   camera_.distance = 4.7f;
   // Only the layout/annotations are prescribed; the tree is computed from
   // voxels.
   for (auto &node : tree_.nodes) {
+    if (node.interval == GraphNode::superarcRegionInterval) continue;
     const float f = node.position.y;
     node.position.x = f < 24 ? -0.65f : f < 59 ? 0.65f : 0;
     node.label = f < 24   ? "A: 20 HU"
                  : f < 59 ? "B: 25 HU"
                  : f < 89 ? "Join: 60 HU"
-                          : "Full: 90 HU";
+                          : "90 HU plateau";
+  }
+  for (const auto &edge : tree_.edges) {
+    auto &a = tree_.nodes[edge.from], &b = tree_.nodes[edge.to];
+    auto &region = a.interval == GraphNode::superarcRegionInterval ? a : b;
+    const auto &critical = a.interval == GraphNode::superarcRegionInterval ? b : a;
+    region.position.x += .5f * critical.position.x;
   }
   for (auto &edge : tree_.edges)
     edge.path = {tree_.nodes[edge.from].position,

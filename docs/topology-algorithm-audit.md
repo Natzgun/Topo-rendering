@@ -1,5 +1,11 @@
 # Which topology results are computed, and what they mean
 
+> Historical audit (2026-10-31). The viewer now computes medical merge, split
+> and Reeb with TTK instead of the algorithms described below. The current
+> `topology_audit` reports TTK graph statistics and checks sample membership
+> coverage on the rectangular ROI; it no longer checks the old six-neighbor
+> filtration. See [the current method table](../README.md#ct-organs).
+
 **Merge/split and sampled Mapper are data-derived. An exact Reeb extractor is
 not implemented for the segmented tumor.** A successful render is not evidence
 of mathematical correctness. This audit checks the discrete algorithms and

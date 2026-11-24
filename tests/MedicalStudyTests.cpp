@@ -31,6 +31,16 @@ int main(int argc, char **argv) try {
   const auto connected = selectHuInterval(v, 80, 100, glm::ivec3(1, 1, 1));
   require(std::count(global.begin(), global.end(), 1) == 3 &&
       std::count(connected.begin(), connected.end(), 1) == 2, "HU comparator membership incorrect");
+  const auto bounded = selectHuInterval(v, 80, 100, glm::ivec3(1, 1, 1), 3.f);
+  require(bounded[21] && std::count(bounded.begin(), bounded.end(), 1) == 1,
+          "Local focus ignored physical slice spacing");
+  require(selectHuInterval(v, 80, 100, glm::ivec3(1, 1, 1), 4.f) == connected,
+          "Local focus excluded a connected voxel on the radius boundary");
+  auto bridge = v;
+  bridge.density[22] = 100;
+  const auto limitedBridge = selectHuInterval(bridge, 80, 100, glm::ivec3(1, 1, 1), 3.f);
+  require(limitedBridge[21] && limitedBridge[22] && !limitedBridge[23],
+          "Local focus crossed the radius through a same-HU bridge");
   const auto g = evaluateMedicalSelection(source, v, global, reference);
   const auto c = evaluateMedicalSelection(source, v, connected, reference);
   close(g.coverage, 1, "Global coverage"); close(*g.purity, 2./3, "Global purity");

@@ -27,11 +27,13 @@ public:
   // Custom triangle surfaces must use this uploaded CT's cropped voxel frame.
   void hybridSurfaces(const std::vector<LabelSurfaceVertex> &vertices);
   void transferFunction(const TransferFunction &transfer);
+  void nodeTransfer(const TransferFunction *transfer);
   void anatomicalContext(bool enabled, float extinction) {
     contextEnabled_ = enabled;
     contextExtinction_ = extinction;
   }
-  void select(const OrganVolume &volume, const std::vector<unsigned> *members);
+  void select(const OrganVolume &volume, const std::vector<unsigned> *members,
+              bool tintVolume = true);
   void selectBranch(int branch) {
     selectedBranch_ = branch;
     branchSelectionActive_ = false;
@@ -81,7 +83,8 @@ private:
   std::vector<uint8_t> surfaceLabels_;
   bool surfacesUploaded_ = false;
   GLuint textures_[3]{}, transferTexture_ = 0, coverageTexture_ = 0, vao_ = 0;
-  GLuint lightingFieldTexture_ = 0;
+  GLuint lightingFieldTexture_ = 0, nodeTransferTexture_ = 0;
+  bool hasNodeTransfer_ = false;
   GLuint anatomicalContextTexture_ = 0;
   GLuint segmentationTexture_ = 0;
   bool hasSegmentation_ = false;
@@ -92,7 +95,7 @@ private:
   glm::mat4 voxelToPatient_{1};
   glm::ivec3 dimensions_{};
   float sliceAspect_ = 1, minimumSpacing_ = 1;
-  bool selected_ = false;
+  bool selected_ = false, tintVolumeSelection_ = true;
   GLuint topologyTextures_[3]{}, topologyBuffers_[2]{};
   const TrilinearContourTree *trilinearTree_ = nullptr;
   const TrilinearExploration *trilinearExploration_ = nullptr;

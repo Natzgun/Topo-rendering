@@ -19,9 +19,9 @@ struct RunOptions {
   bool intensityExample = false;
   float huThreshold = 40;
   std::string ctDirectory = TOPOLOGY_CT_DIR;
-  int organ = 1, field = 0, medicalMode = 0, selectedNode = -1;
+  int organ = 1, field = 0, medicalMode = 5, selectedNode = -1;
   int ctCase = -1;
-  bool fullCT = false;
+  bool fullCT = true;
   float roiMarginMm = 20.f;
   bool includeRelatedLabels = true;
   bool ctPreview = false, ctAnalyze = false;

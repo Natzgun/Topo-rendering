@@ -5,9 +5,10 @@
 #include <utility>
 
 namespace topology {
-// These selectors use only native HU, mask and the optional seed. Never labels.
+// Uses native HU and the analysis mask, never annotation labels. A positive
+// radius constrains the connected flood in patient space; zero is unlimited.
 std::vector<uint8_t> selectHuInterval(const OrganVolume &volume, float low, float high,
-    std::optional<glm::ivec3> connectedSeed = std::nullopt);
+    std::optional<glm::ivec3> connectedSeed = std::nullopt, float radiusMm = 0);
 
 struct LesionReference {
   glm::ivec3 dimensions{}, seed{}; // Original CT coordinates, not crop coordinates.
@@ -31,6 +32,7 @@ struct StudyProtocol {
   std::string trial = "trial", method, algorithm, interpolant, roiMode, notes;
   glm::ivec3 seed{};
   float huLow = 0, huHigh = 0, overlap = 0, detailThreshold = 0;
+  std::optional<double> radiusMm;
   int intervals = 0, detailCriterion = 0, field = 0;
   bool guideVisible = false, labelAssistedRoi = false, usedReferenceForTuning = true;
   std::vector<unsigned> regionIds;

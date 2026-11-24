@@ -4,8 +4,8 @@ The target is Weber et al.'s trilinear topology on a rectangular CT box, with or
 labels retained as annotations, not used as holes or exclusions inside that box.
 The viewer now defaults to a selected-organ bounding box with 20 mm margin;
 `--full-ct` retains complete-image analysis. Headless construction still uses the
-full CT. Cropping changes the domain, not the interpolant or retained HU. The existing
-**Contour tree (PL)** viewer remains unchanged. An exact CPU reference now builds
+full CT. Cropping changes the domain, not the interpolant or retained HU.
+The former PL implementation has been removed. An exact CPU reference builds
 trilinear trees and branch measures on bounded inputs. An
 [event-driven constructor and native trilinear branch UI](trilinear-production-tree.md)
 are now implemented; **full `volume-8` acceptance is still pending**. The
@@ -164,7 +164,7 @@ subnormal offsets), and independent lattice checks away from critical values.
 **Stage 2 is complete for local connected-component queries at a supplied finite
 level**, not for a globally ordered critical-event schedule or a materialized
 tree. No global tree was fabricated from the diagnostic graph. Native HU remain
-unchanged, and the viewer is still PL. The exact CPU query is a correctness
+unchanged. The viewer uses the native trilinear path. The exact CPU query is a correctness
 reference, not an interactive-performance claim.
 
 ## Verification and references

@@ -54,9 +54,14 @@ Digest keyFor(const OrganVolume &v, ScalarField field, MedicalTopologyMode mode,
                     sizeof(ScalarField), sizeof(MedicalTopologyMode)})
     h.scalar(std::uint64_t(size));
   h.scalar(field); h.scalar(mode);
-  if (mode == MedicalTopologyMode::Mapper || mode == MedicalTopologyMode::BandPreview)
+  if (mode == MedicalTopologyMode::Mapper) {
     h.scalar(intervals);
-  if (mode == MedicalTopologyMode::Mapper) h.scalar(overlap);
+    h.scalar(overlap);
+  } else {
+    // Never accept old union-find or finite-band output as TTK output.
+    constexpr char backend[] = "TTK-VTK-superarcs-v1/" TOPOLOGY_VTK_VERSION;
+    h.add(backend, sizeof(backend));
+  }
   for (int a = 0; a < 3; ++a) { h.scalar(v.dimensions[a]); h.scalar(v.offset[a]); }
   for (int c = 0; c < 4; ++c)
     for (int r = 0; r < 4; ++r) h.scalar(v.voxelToPatient[c][r]);
@@ -231,7 +236,7 @@ CachedMedicalTopology read(const std::filesystem::path &path, const Digest &key,
 CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField field,
     MedicalTopologyMode mode, int intervals, float overlap,
     const std::filesystem::path &directory, bool rebuild) {
-  require(mode >= MedicalTopologyMode::Mapper && mode <= MedicalTopologyMode::BandPreview,
+  require(mode >= MedicalTopologyMode::Mapper && mode <= MedicalTopologyMode::Reeb,
           "Unsupported medical cache mode");
   require(field == ScalarField::Hounsfield || field == ScalarField::SuperiorHeight, "Invalid scalar field");
   std::uint64_t count = 1;
@@ -244,7 +249,7 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
       v.count == std::count_if(v.mask.begin(), v.mask.end(), [](auto x) { return x != 0; }) &&
       std::isfinite(v.minimum) && std::isfinite(v.maximum), "Invalid medical cache domain");
   for (float x : v.scalar) require(std::isfinite(x), "Nonfinite medical cache scalar");
-  if (mode == MedicalTopologyMode::Mapper || mode == MedicalTopologyMode::BandPreview)
+  if (mode == MedicalTopologyMode::Mapper)
     require(intervals >= 2 && intervals <= 64, "Expected 2..64 bands");
   if (mode == MedicalTopologyMode::Mapper)
     require(std::isfinite(overlap) && overlap > 0 && overlap < .5f, "Expected overlap in (0, 0.5)");
@@ -264,7 +269,7 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
   case MedicalTopologyMode::Mapper: result.graph = volumeMapper(v, intervals, overlap); break;
   case MedicalTopologyMode::Merge: result.graph = volumeMergeTree(v, false); break;
   case MedicalTopologyMode::Split: result.graph = volumeMergeTree(v, true); break;
-  case MedicalTopologyMode::BandPreview: result.graph = volumeBandGraph(v, intervals); break;
+  case MedicalTopologyMode::Reeb: result.graph = volumeReebGraph(v); break;
   }
   if (path.empty()) {
     if (result.status.empty()) result.status = "Analysis cache: disabled";

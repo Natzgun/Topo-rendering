@@ -4,6 +4,59 @@
 #include <cstdio>
 
 namespace topology {
+void MedicalView::clearPointFocus() {
+  if (!pointFocus_) return;
+  volumeRenderer_.select(organ_, nullptr);
+  pointFocus_.reset();
+}
+
+void MedicalView::focusSlicePoint(glm::ivec3 seed) {
+  if (!organ_.mask.at(organ_.index(seed))) return;
+  setStudySeed(seed);
+  labelSlice_.reset();
+  labelLinkStatus_.clear();
+  sliceRegion_.reset();
+  regionOwners_.clear();
+  if (!pointFocus_) select(-1);
+  pointFocus_ = PointFocus{seed, PointScope::Local, {}};
+  applyPointFocus(PointScope::Local);
+}
+
+void MedicalView::applyPointFocus(PointScope scope) {
+  if (!pointFocus_) return;
+  auto &focus = *pointFocus_;
+  const auto point = inspectPoint(focus.seed);
+  if (scope != PointScope::Local && !point) return;
+  std::vector<unsigned> members;
+  if (scope == PointScope::Local) {
+    const float hu = organ_.density.at(organ_.index(focus.seed));
+    focus.huLow = hu - pointHuTolerance_;
+    focus.huHigh = hu + pointHuTolerance_;
+    focus.radiusMm = pointRadiusMm_;
+    const auto mask = selectHuInterval(organ_, focus.huLow, focus.huHigh, focus.seed, focus.radiusMm);
+    for (unsigned i = 0; i < mask.size(); ++i)
+      if (mask[i]) members.push_back(i);
+  } else {
+    for (unsigned i = 0; i < organ_.mask.size(); ++i) {
+      if (!organ_.mask[i]) continue;
+      if (scope == PointScope::Branch) {
+        if (exploration_->nativeBranch.at(i) == point->branch) members.push_back(i);
+      } else {
+        const auto region = trilinear_->vertexRegions.at(i);
+        if (region.kind == point->region.kind && region.index == point->region.index)
+          members.push_back(i);
+      }
+    }
+  }
+  volumeRenderer_.selectBranch(-1);
+  volumeRenderer_.select(organ_, &members, false);
+  focus.scope = scope;
+  focus.members = std::move(members);
+  playing_ = false;
+  studySelectionChanged();
+  updateRegionHighlights();
+}
+
 void MedicalView::clearRegionSelection() {
   regionSelection_.reset(branches_ ? branches_->branches.size() : graph_.nodes.size());
   regionSelectionActive_ = false;
@@ -21,6 +74,7 @@ void MedicalView::editRegionSelection(const std::vector<unsigned> &ids,
 }
 
 void MedicalView::applyRegionSelection() {
+  clearPointFocus();
   deactivateStudyBaseline();
   studySelectionChanged();
   selected_ = selectedBranch_ = -1;
@@ -39,7 +93,7 @@ void MedicalView::applyRegionSelection() {
       selectedRegionSamples_ += regionSelection_.mask.at(exploration_->nativeBranch.at(i)) != 0;
     }
   } else {
-    // Deduplicate overlapping Mapper memberships (and terminal plateaus).
+    // Deduplicate overlapping Mapper memberships.
     std::vector<uint8_t> included(organ_.mask.size(), 0);
     for (auto id : selectedRegionIds_)
       for (auto member : graph_.nodes.at(id).members) included.at(member) = 1;
@@ -85,8 +139,11 @@ void MedicalView::regionSelectionEditor() {
   if (studyBaselineActive_)
     ImGui::TextWrapped("Viewing a HU comparator. The controls below edit/restore the saved topological union.");
   ImGui::TextWrapped("1. Click a CT sample or Shift-drag a rectangle. Ctrl-click a visible guide is optional.");
-  ImGui::TextWrapped("2. Use Local TF to edit a region's color/transparency. "
-      "Checkboxes only add/remove regions from the selection; they do not assign TFs.");
+  if (trilinear_)
+    ImGui::TextWrapped("2. Use Local TF to edit a region's color/transparency. "
+        "Checkboxes only add/remove regions from the selection; they do not assign TFs.");
+  else
+    ImGui::TextWrapped("2. Add or remove linked regions to control what the DVR highlights.");
   if (sliceRegion_) {
     if (labelSlice_) {
       ImGui::TextWrapped("Guide link: one label component on one slice, not a whole 3D lesion.");
@@ -131,7 +188,8 @@ void MedicalView::regionSelectionEditor() {
     const auto id = linked[row];
     bool included = id < regionSelection_.mask.size() && regionSelection_.mask[id];
     char label[100];
-    std::snprintf(label, sizeof(label), "%s %u", branches_ ? "Branch" : "Node", id);
+    std::snprintf(label, sizeof(label), "%s %u", branches_ ? "Branch" :
+        graph_.nodes.at(id).label.c_str(), id);
     if (ImGui::Checkbox(label, &included))
       editRegionSelection({id}, included ? RegionEdit::Add : RegionEdit::Remove, scope);
     if (trilinear_) {

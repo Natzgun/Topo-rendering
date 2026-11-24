@@ -4,12 +4,11 @@
 
 namespace topology {
 // Memberships are crop indices; sourceIds maps them back to the original CT.
-// Mapper and merge/split use native voxels and face (6-neighbor) connectivity.
+// Mapper uses native samples and face (6-neighbor) connectivity.
 Graph volumeMapper(const OrganVolume &volume, int intervals, float overlap);
-// A finite-band adjacency approximation, NOT a continuous PL Reeb solver.
-Graph volumeBandGraph(const OrganVolume &volume, int intervals);
-// Exact component merge forest of the discrete sublevel/superlevel filtration.
-// Equal-valued vertices are processed simultaneously, without artificial tie
-// saddles.
+// TTK on a filled rectangular sample grid. Superarcs are subdivided with
+// selectable region nodes; their members are crop indices.
+Graph volumeReebGraph(const OrganVolume &volume);
+// TTK join (sublevels) or split (superlevels) on the same PL grid.
 Graph volumeMergeTree(const OrganVolume &volume, bool descending = false);
 } // namespace topology

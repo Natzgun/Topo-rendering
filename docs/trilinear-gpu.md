@@ -82,7 +82,7 @@ disconnected simultaneous maxima, native vertices/boundaries, constant plateaus,
 an explicitly unresolved degenerate query with exact fallback, local/inherited
 TFs, hidden-edit preservation, slice/volume picking, transparent misses and
 physical opacity. The reported regular/two-peak samples were all certified and
-agreed with exact CPU ownership. Existing PL/rendering tests remain independent.
+agreed with exact CPU ownership. The former PL-specific tests have been removed.
 
 Remaining acceptance: full-CT completion, peak CPU/GPU memory, time to interactive
 display, frame/query performance and uncertainty coverage on the actual dataset.

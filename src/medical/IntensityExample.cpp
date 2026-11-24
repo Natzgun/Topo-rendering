@@ -1,4 +1,5 @@
 #include "topology/medical/IntensityExample.hpp"
+#include "topology/medical/VolumeTopology.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,25 @@ OrganVolume makeIntensityExample() {
   }
   v.setField(ScalarField::Hounsfield);
   return v;
+}
+
+Graph intensityExampleTree(const OrganVolume &volume) {
+  if (volume.scalar.size() != volume.mask.size())
+    throw std::invalid_argument("Synthetic scalar field and mask are not aligned");
+  // Extend the synthetic field with its 90 HU cap only for topology; the
+  // exterior cannot create a connection below the last teaching threshold.
+  OrganVolume grid;
+  grid.dimensions = volume.dimensions;
+  grid.scalar = volume.scalar;
+  grid.mask.assign(volume.mask.size(), 1);
+  grid.count = grid.mask.size();
+  for (unsigned i = 0; i < grid.count; ++i)
+    if (!volume.mask[i]) grid.scalar[i] = volume.maximum;
+  auto tree = volumeMergeTree(grid);
+  for (auto &node : tree.nodes)
+    node.members.erase(std::remove_if(node.members.begin(), node.members.end(),
+        [&](unsigned i) { return !volume.mask[i]; }), node.members.end());
+  return tree;
 }
 
 SublevelState sublevelState(const OrganVolume &v, float threshold) {

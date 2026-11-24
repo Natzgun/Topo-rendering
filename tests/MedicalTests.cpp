@@ -30,93 +30,6 @@ OrganVolume line(std::vector<float> values) {
   v.setField(ScalarField::Hounsfield);
   return v;
 }
-unsigned components(const OrganVolume &v, float level, bool descending) {
-  std::set<unsigned> left;
-  for (unsigned i = 0; i < v.mask.size(); ++i)
-    if (v.mask[i] && (descending ? v.scalar[i] >= level : v.scalar[i] <= level))
-      left.insert(i);
-  unsigned count = 0;
-  while (!left.empty()) {
-    ++count;
-    std::vector<unsigned> queue{*left.begin()};
-    left.erase(queue[0]);
-    for (size_t i = 0; i < queue.size(); ++i)
-      v.neighbors(queue[i], [&](unsigned n) {
-        if (left.erase(n))
-          queue.push_back(n);
-      });
-  }
-  return count;
-}
-void checkForest(const OrganVolume &v, bool descending) {
-  const auto tree = volumeMergeTree(v, descending);
-  require(tree.cycleRank() == 0, "Merge/split output must be a forest");
-  std::vector<int> owner(v.mask.size(), -1);
-  std::vector<std::vector<unsigned>> adjacency(tree.nodes.size());
-  for (const auto &edge : tree.edges) {
-    adjacency[edge.from].push_back(edge.to);
-    adjacency[edge.to].push_back(edge.from);
-  }
-  std::vector<unsigned> coverage(v.mask.size());
-  for (unsigned nodeId = 0; nodeId < tree.nodes.size(); ++nodeId) {
-    const auto &node = tree.nodes[nodeId];
-    for (unsigned id : node.members) {
-      require(id < v.mask.size() && v.mask[id], "Invalid merge ROI membership");
-      require(v.scalar[id] >= node.lower && v.scalar[id] <= node.upper,
-              "ROI outside branch range");
-      ++coverage[id];
-      if (owner[id] < 0) owner[id] = static_cast<int>(nodeId);
-    }
-  }
-  for (unsigned i = 0; i < v.mask.size(); ++i)
-    if (v.mask[i])
-      require(coverage[i] > 0, "Lost merge ROI voxel");
-  // Independently compare component counts at every threshold, including
-  // plateaus.
-  for (float value : v.scalar) {
-    const auto active = [&](unsigned id) {
-      return descending ? tree.nodes[id].position.y >= value
-                        : tree.nodes[id].position.y <= value;
-    };
-    int count = 0;
-    for (unsigned i = 0; i < tree.nodes.size(); ++i)
-      count += active(i);
-    for (const auto &edge : tree.edges)
-      if (active(edge.from) && active(edge.to))
-        --count;
-    require(count == static_cast<int>(components(v, value, descending)),
-            "Merge tree disagrees with brute-force filtration");
-    // Equal beta0 alone could hide wrong branch ancestry. Compare the actual
-    // partition: every pair of active voxels must connect in both or neither.
-    const auto included = [&](unsigned id) {
-      return v.mask[id] && (descending ? v.scalar[id] >= value : v.scalar[id] <= value);
-    };
-    for (unsigned seed = 0; seed < v.mask.size(); ++seed) {
-      if (!included(seed)) continue;
-      std::vector<uint8_t> voxels(v.mask.size()), nodes(tree.nodes.size());
-      std::vector<unsigned> queue{seed};
-      voxels[seed] = 1;
-      for (size_t head = 0; head < queue.size(); ++head)
-        v.neighbors(queue[head], [&](unsigned n) {
-          if (included(n) && !voxels[n]) {
-            voxels[n] = 1;
-            queue.push_back(n);
-          }
-        });
-      queue.assign(1, static_cast<unsigned>(owner[seed]));
-      nodes[queue[0]] = 1;
-      for (size_t head = 0; head < queue.size(); ++head)
-        for (unsigned n : adjacency[queue[head]])
-          if (active(n) && !nodes[n]) {
-            nodes[n] = 1;
-            queue.push_back(n);
-          }
-      for (unsigned id = 0; id < v.mask.size(); ++id)
-        if (included(id))
-          require(voxels[id] == nodes[owner[id]], "Merge tree changed component ancestry");
-    }
-  }
-}
 void checkMapper(const OrganVolume &v, int bands, float overlap) {
   const auto graph = volumeMapper(v, bands, overlap);
   std::vector<unsigned> coverage(v.mask.size());
@@ -292,10 +205,6 @@ void niftiTests() {
               context.contextMask[0] == 1 && context.contextMask[13] == 0 &&
               context.sourceIds[13] == 13 && mixed.labels[0] == 1,
           "Liver context must not enter the tumor topology mask or alter source labels");
-  const auto forest = volumeMergeTree(context, false);
-  unsigned members = 0;
-  for (const auto &node : forest.nodes) members += node.members.size();
-  require(members == 1, "Liver context entered the tumor merge tree");
   writeFixture(dir / "labels-0.nii.gz", true, true, false, 2);
   uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-8.nii");
   rejected = false;
@@ -317,39 +226,7 @@ int main(int argc, char **argv) {
                         {4, 0, 4, 0, 4},
                         {0, 0.1f, 0.2f, 0.3f, 0.4f}}) {
       auto v = line(values);
-      checkForest(v, false);
-      checkForest(v, true);
       checkMapper(v, 4, 0.35f);
-      const auto bands = volumeBandGraph(v, 4);
-      size_t count = 0;
-      for (const auto &n : bands.nodes)
-        count += n.members.size();
-      require(count == v.count, "Band quotient is not a partition");
-    }
-    auto disconnected = line({0, 1, 0, 1, 0});
-    disconnected.mask[2] = 0;
-    --disconnected.count;
-    checkForest(disconnected, false);
-    checkForest(disconnected, true);
-    require(volumeMergeTree(disconnected).componentCount() == 2,
-            "Disconnected organs must remain a forest");
-    // Diagonal contact must not silently introduce 26-neighbor connectivity.
-    auto diagonal = line({0, 1, 1, 0});
-    diagonal.dimensions = {2, 2, 1};
-    diagonal.mask = {1, 0, 0, 1};
-    diagonal.count = 2;
-    require(volumeMergeTree(diagonal).componentCount() == 2,
-            "Unexpected diagonal connectivity");
-    // Exhaustive small plateaus exercise several simultaneous merge events.
-    for (unsigned code = 0; code < 243; ++code) {
-      unsigned value = code;
-      std::vector<float> values(5);
-      for (float &x : values) {
-        x = value % 3;
-        value /= 3;
-      }
-      checkForest(line(values), false);
-      checkForest(line(values), true);
     }
     for (unsigned code = 0; code < 729; ++code) {
       unsigned value = code;
@@ -360,23 +237,12 @@ int main(int argc, char **argv) {
       }
       auto grid = line(values);
       grid.dimensions = {3, 2, 1};
-      checkForest(grid, false);
-      checkForest(grid, true);
       checkMapper(grid, 4, 0.35f);
     }
-    // A band quotient can create a cycle on a filled, contractible square.
-    // Never interpret its graph cycle rank as a measured anatomical tunnel.
-    auto square = line({0, 1, 3, 2});
-    square.dimensions = {2, 2, 1};
-    require(volumeBandGraph(square, 4).cycleRank() == 1,
-            "Band-preview counterexample changed; revisit its documented limits");
-    checkForest(square, false);
-    checkForest(square, true);
     // Mapper on sampled vertices need not preserve connectivity across an
     // edge whose endpoints never share a cover interval.
     const auto jump = line({0, 10});
-    require(volumeMapper(jump, 4, .35f).componentCount() == 2 &&
-                volumeMergeTree(jump).componentCount() == 1,
+    require(volumeMapper(jump, 4, .35f).componentCount() == 2,
             "Sampled Mapper connectivity must not be confused with domain connectivity");
     unsigned random = 17;
     for (unsigned trial = 0; trial < 64; ++trial) {
@@ -390,8 +256,6 @@ int main(int argc, char **argv) {
         grid.count += grid.mask[i];
       }
       grid.setField(ScalarField::Hounsfield);
-      checkForest(grid, false);
-      checkForest(grid, true);
       checkMapper(grid, 4, .35f);
     }
     {

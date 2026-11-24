@@ -182,7 +182,8 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
                          int selected, bool mapper, const GraphView2D &view,
                          const std::vector<uint8_t> &highlightedNodes,
                          const std::vector<uint8_t> &highlightedEdges,
-                         const std::function<glm::vec4(unsigned, float)> &edgeMaterial) {
+                         const std::function<glm::vec4(unsigned, float)> &edgeMaterial,
+                         bool showSweep) {
   const float range = std::max(0.001f, maximum - minimum);
   const auto bounds = view.bounds(minimum, maximum);
   begin(viewport, glm::ortho(bounds.x, bounds.y, bounds.z, bounds.w));
@@ -268,39 +269,43 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
     marker(nodes, p,
          marked(highlightedNodes, i) ? linked : static_cast<int>(i) == selected ? gold
                                          : heightColor((p.y - minimum) / range),
-         marked(highlightedNodes, i) ? 10.f : mapper ? 6.5f : 8.5f);
+         marked(highlightedNodes, i) ? 10.f :
+         graph.nodes[i].interval == GraphNode::superarcRegionInterval ? 4.f :
+         mapper ? 6.5f : 8.5f);
     drawGraphBatch(nodes, GL_POINTS);
   }
   drawGraphBatch(nodes, GL_POINTS, true);
 
-  shader_.use();
-  shader_.set("dimFuture", false);
-  std::vector<RenderVertex> sweep;
-  ribbon(sweep, {bounds.x, height}, {bounds.y, height}, gold * 0.6f, scale,
-         1.5f);
-  draw(sweep, GL_TRIANGLES);
-  graphNodeShader_.use();
-  graphNodeShader_.set("dimFuture", false);
-  std::vector<RenderVertex> active;
-  if (!mapper) {
-    for (const auto &edge : graph.edges) {
-      for (unsigned i = 1; i < edge.path.size(); ++i) {
-        const auto a = edge.path[i - 1], b = edge.path[i];
-        if (a.y <= height && height < b.y) {
-          const auto p = glm::mix(a, b, (height - a.y) / (b.y - a.y));
-          marker(active, p, gold, 5);
-          drawGraphBatch(active, GL_POINTS);
+  if (showSweep) {
+    shader_.use();
+    shader_.set("dimFuture", false);
+    std::vector<RenderVertex> sweep;
+    ribbon(sweep, {bounds.x, height}, {bounds.y, height}, gold * 0.6f, scale,
+           1.5f);
+    draw(sweep, GL_TRIANGLES);
+    graphNodeShader_.use();
+    graphNodeShader_.set("dimFuture", false);
+    std::vector<RenderVertex> active;
+    if (!mapper) {
+      for (const auto &edge : graph.edges) {
+        for (unsigned i = 1; i < edge.path.size(); ++i) {
+          const auto a = edge.path[i - 1], b = edge.path[i];
+          if (a.y <= height && height < b.y) {
+            const auto p = glm::mix(a, b, (height - a.y) / (b.y - a.y));
+            marker(active, p, gold, 5);
+            drawGraphBatch(active, GL_POINTS);
+          }
         }
       }
+    } else {
+      for (const auto &node : graph.nodes)
+        if (node.lower <= height && height <= node.upper) {
+          marker(active, node.position, gold, 4);
+          drawGraphBatch(active, GL_POINTS);
+        }
     }
-  } else {
-    for (const auto &node : graph.nodes)
-      if (node.lower <= height && height <= node.upper) {
-        marker(active, node.position, gold, 4);
-        drawGraphBatch(active, GL_POINTS);
-      }
+    drawGraphBatch(active, GL_POINTS, true);
   }
-  drawGraphBatch(active, GL_POINTS, true);
   if (selected >= 0 && selected < static_cast<int>(graph.nodes.size())) {
     const auto p = graph.nodes[selected].position;
     std::vector<RenderVertex> selection;

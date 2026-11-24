@@ -23,20 +23,48 @@ void MedicalView::analysisControls() {
     ImGui::SameLine();
     if (ImGui::SmallButton("Explore...")) openExploration_ = true;
   }
+  if (trilinear_) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Compare CT points...")) showPointInspection_ = true;
+  }
   if (openExploration_) {
     ImGui::OpenPopup("Explore topological regions");
     openExploration_ = false;
   }
   explorationEditor();
   const bool unionSelected = regionSelectionActive_ && !selectedRegionIds_.empty();
-  if (selected_ >= 0 || selectedBranch_ >= 0 || unionSelected || studyBaselineActive_) {
+  if (selected_ >= 0 || selectedBranch_ >= 0 || unionSelected || studyBaselineActive_ || pointFocus_) {
     ImGui::SameLine();
     if (ImGui::SmallButton("Clear ROI")) select(-1);
     ImGui::SameLine();
     if (ImGui::SmallButton("Selection...")) ImGui::OpenPopup("Selection display");
   }
   if (ImGui::BeginPopup("Selection display")) {
-    ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0 && !unionSelected && !studyBaselineActive_);
+    if (pointFocus_) {
+      const auto point = inspectPoint(pointFocus_->seed);
+      const float hu = organ_.density.at(organ_.index(pointFocus_->seed));
+      ImGui::Text("Seed: %.2f HU", hu);
+      ImGui::SliderFloat("HU tolerance (+/-)", &pointHuTolerance_, 0, 500, "%.1f",
+                         ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SliderFloat("Radius (mm)", &pointRadiusMm_, 0, 200, "%.1f",
+                         ImGuiSliderFlags_AlwaysClamp);
+      ImGui::TextDisabled("Radius 0 = no distance limit");
+      if (ImGui::Button("Apply local focus")) applyPointFocus(PointScope::Local);
+      if (point) {
+        const bool arc = point->region.kind == ContourRegion::Kind::Arc;
+        if (ImGui::Button(arc ? "Original arc" : "Critical node / plateau"))
+          applyPointFocus(PointScope::OriginalRegion);
+        if (ImGui::Button("Whole branch")) applyPointFocus(PointScope::Branch);
+        if (ImGui::Button("Edit seed branch TF")) {
+          editingTransferBranch_ = static_cast<int>(point->branch);
+          showBranches_ = true;
+          ImGui::CloseCurrentPopup();
+        }
+      }
+      ImGui::Separator();
+    }
+    ImGui::BeginDisabled(selected_ < 0 && selectedBranch_ < 0 && !unionSelected &&
+                         !studyBaselineActive_ && !pointFocus_);
     int selectionView = renderSettings_.contextOpacity >= 1.f ? 0
                         : renderSettings_.contextOpacity <= 0.f ? 2 : 1;
     if (ImGui::Combo("Selection view", &selectionView,
@@ -78,8 +106,8 @@ void MedicalView::analysisControls() {
   }
   const float threshold = glm::mix(organ_.minimum, organ_.maximum, sweep_);
   ImGui::Text("f = %.2f %s | %s", threshold, field_ == 0 ? "HU" : "mm",
-              mode_ == 5 ? "native trilinear" : "6-neighbor");
-  if (!branches_ && mode_ != 5) {
+              mode_ == 5 ? "native trilinear" : mode_ == 0 ? "6-neighbor" : "TTK / PL");
+  if (mode_ == 0) {
     ImGui::SetNextItemWidth(110);
     if (ImGui::SliderInt("Display min. voxels", &minimumSize_, 0, 512)) filterGraph();
     if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
@@ -90,6 +118,12 @@ void MedicalView::analysisControls() {
   if (studyBaselineActive_) {
     ImGui::Text("%s: [%.2f, %.2f] HU | %zu samples", studyConnected_ ? "HU + connected" : "HU interval",
                 appliedHuLow_, appliedHuHigh_, studyBaselineSamples_);
+  } else if (pointFocus_) {
+    const auto &focus = *pointFocus_;
+    const char *label = focus.scope == PointScope::Local ? "Local" : focus.scope == PointScope::Branch
+        ? "Whole branch" : "Original region";
+    ImGui::Text("%s: %zu of %u voxels (%.2f%%)", label, focus.members.size(), organ_.count,
+                100. * focus.members.size() / std::max(1u, organ_.count));
   } else if (regionSelectionActive_) {
     ImGui::Text("Region union: %zu elements | %zu unique samples",
                 selectedRegionIds_.size(), selectedRegionSamples_);
@@ -98,124 +132,68 @@ void MedicalView::analysisControls() {
                 branches_->branches[selectedBranch_].persistence);
   } else if (selected_ >= 0) {
     const auto &node = visible_.nodes[selected_];
-    ImGui::Text("ROI %d: %zu voxels | [%.2f, %.2f]", selected_,
-                node.members.size(), node.lower, node.upper);
+    ImGui::Text("%s %d: %zu voxels | [%.2f, %.2f]", node.label.c_str(),
+                selected_, node.members.size(), node.lower, node.upper);
   }
 }
 
-void MedicalView::displayControls(float range) {
-  const auto sameLineIfFits = [](const char *label) {
-    const auto &style = ImGui::GetStyle();
-    const float end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    const float next = ImGui::GetItemRectMax().x + style.ItemSpacing.x;
-    if (next + ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x <= end)
-      ImGui::SameLine();
-  };
-  ImGui::TextUnformatted("DISPLAY");
+void MedicalView::displayControls() {
+  ImGui::SetNextItemWidth(145);
+  const int firstSlice = organ_.offset.z;
+  int sourceSlice = firstSlice + slice_;
+  if (ImGui::SliderInt("Axial slice", &sourceSlice, firstSlice, firstSlice + organ_.dimensions.z - 1))
+    slice_ = sourceSlice - firstSlice;
   ImGui::SameLine();
-  ImGui::Checkbox("Show graph", &showGraph_);
-  if (showGraph_ && (mode_ != 5 || trilinear_)) {
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Reset view")) {
-      graphView_ = {};
-    }
-    if (selected_ >= 0) {
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Focus ROI"))
-        graphView_.focus(visible_.nodes[selected_].position, organ_.minimum, organ_.maximum);
-    }
+  ImGui::SetNextItemWidth(112);
+  ImGui::SliderFloat("Window", &width_, 1, 2500, "%.0f HU");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(112);
+  ImGui::SliderFloat("Level", &center_, -1000, 1500, "%.0f HU");
+  ImGui::BeginDisabled(!source_ || source_->organs.empty());
+  ImGui::Checkbox("Reference annotations", &segmentationGuide_.enabled);
+  ImGui::EndDisabled();
+
+  const int id = selectedElement();
+  if (id < 0) return;
+  const auto &node = visible_.nodes.at(selected_);
+  if (trilinear_) {
+    ImGui::Text("Node %d | %.1f HU | Highlights its contour support", id, node.position.y);
+  } else if (node.interval == GraphNode::superarcRegionInterval) {
+    ImGui::Text("Node %d | TTK superarc region | %zu voxels", id, node.members.size());
+  } else {
+    ImGui::Text("Node %d | %zu voxels", id, node.members.size());
   }
-  ImGui::SetNextItemWidth(125);
-  const bool topologyDisplay = trilinear_ && topologyRendering_ && !studyBaselineActive_;
-  float &displayWidth = topologyDisplay ? topologyWidth_ : width_;
-  float &displayCenter = topologyDisplay ? topologyCenter_ : center_;
-  const bool heightDisplay = topologyDisplay && field_ == 1;
-  ImGui::SliderFloat("Window", &displayWidth, 1, heightDisplay ? range : 2500,
-                     heightDisplay ? "%.1f mm" : "%.0f HU");
   ImGui::SameLine();
-  ImGui::SetNextItemWidth(125);
-  ImGui::SliderFloat("Level", &displayCenter,
-                     heightDisplay ? organ_.minimum : -1000,
-                     heightDisplay ? organ_.maximum : 1500,
-                     heightDisplay ? "%.1f mm" : "%.0f HU");
-  ImGui::SetNextItemWidth(125);
-  ImGui::SliderFloat("Opacity", &opacity_, 0, 1, "%.2f");
+  if (ImGui::SmallButton("Clear selection")) select(-1);
   ImGui::SameLine();
-  ImGui::SetNextItemWidth(125);
-  ImGui::SliderInt("Slice (k)", &slice_, 0, organ_.dimensions.z - 1);
-  if (!organ_.contextMask.empty()) {
-    ImGui::Checkbox("Liver context (teal)", &showLiverContext_);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(125);
-    ImGui::SliderFloat("Liver extinction (1/mm)", &liverContextExtinction_, 0, .05f, "%.3f");
-    ImGui::TextDisabled("Tumor: orange | Graph and picking: tumor only");
-  }
-  if (ImGui::Button("Global TF..."))
-    ImGui::OpenPopup("DVR transfer function");
-  transferEditor(heightDisplay, displayCenter, displayWidth);
-  sameLineIfFits("Hybrid...");
-  if (ImGui::Button("Hybrid...")) ImGui::OpenPopup("Hybrid surfaces and volume");
-  hybridEditor();
-  sameLineIfFits("Guides...");
-  if (ImGui::Button("Guides...")) ImGui::OpenPopup("Dataset guides");
-  ImGui::SetNextWindowSize({std::min(430.f, ImGui::GetIO().DisplaySize.x - 32), 0}, ImGuiCond_Appearing);
-  ImGui::SetNextWindowSizeConstraints({0, 0}, {460, ImGui::GetIO().DisplaySize.y - 32});
-  if (ImGui::BeginPopup("Dataset guides")) {
-    ImGui::Checkbox("Show dataset segmentations", &segmentationGuide_.enabled);
-    ImGui::TextWrapped("Visual reference only: HU, analysis domain and topology stay unchanged.");
-    ImGui::BeginDisabled(!segmentationGuide_.enabled);
-    ImGui::Checkbox("CT slice", &segmentationGuide_.slice);
-    ImGui::SameLine();
-    ImGui::Checkbox("Volume", &segmentationGuide_.volume);
-    ImGui::SliderFloat("Guide opacity", &segmentationGuide_.opacity, 0, 1, "%.2f");
-    if (source_) for (int label : source_->organs) {
-      ImGui::PushID(label);
-      ImGui::Checkbox(organName(*source_, label), &segmentationGuide_.visible[label]);
-      ImGui::SameLine();
-      ImGui::ColorEdit3("Color", &segmentationGuide_.colors[label].x, ImGuiColorEditFlags_NoInputs);
-      ImGui::PopID();
-    }
-    ImGui::EndDisabled();
-    ImGui::TextWrapped("Colors are dataset annotations, not topological regions. Deep labels may be occluded in the volume; use the CT slice as reference.");
-    ImGui::Separator();
-    ImGui::TextWrapped("Ctrl + click a visible label on the CT slice: mark its connected area in this slice and the related nodes/branches in blue. Other disconnected areas with the same label are not included.");
-    if (!labelLinkStatus_.empty()) ImGui::TextWrapped("%s", labelLinkStatus_.c_str());
-    ImGui::TextWrapped("Shift + left-drag on CT slice: mark nodes and branches containing native samples in the rectangle. Blue nodes/lines mark matches; other branches stay visible.");
-    ImGui::TextWrapped("Grouped branches mark their visible ancestor. This is sample intersection, not an anatomical segmentation or continuous overlap test.");
-    ImGui::TextWrapped("Use TOPOLOGY > Explore... to select linked elements and navigate their connections in any graph mode.");
-    if (sliceRegion_) {
-      ImGui::Text("Slice k=%d | %u visible %s", sliceRegion_->low.z, regionMatched_, branches_ ? "branches" : "nodes");
-      if (!regionMatched_) ImGui::TextWrapped("No visible match. Check drawing filters or show all branches.");
-      if (labelSlice_) ImGui::Text("Label %u | %u native samples", unsigned(labelSlice_->label), labelSlice_->samples);
-      if (ImGui::Button("Clear slice region")) {
-        sliceRegion_.reset(); labelSlice_.reset(); labelLinkStatus_.clear(); linkSliceRegion();
+  if (ImGui::SmallButton("Local transfer function..."))
+    ImGui::OpenPopup("Selected node transfer");
+  if (ImGui::BeginPopup("Selected node transfer")) {
+    auto current = nodeTransfers_.find(id);
+    if (current == nodeTransfers_.end()) {
+      if (ImGui::Button("Customize")) {
+        TransferFunction transfer;
+        for (auto &point : transfer.points) point = {1.f, .86f, .10f, .25f};
+        nodeTransfers_.emplace(id, transfer);
+        updateNodeAppearance();
+      }
+    } else {
+      auto &points = current->second.points;
+      glm::vec3 color(points.front());
+      float low = points.front().a, high = points.back().a;
+      bool changed = ImGui::ColorEdit3("Color", &color.x);
+      changed |= ImGui::SliderFloat("Low HU extinction", &low, 0.f, 1.f, "%.2f");
+      changed |= ImGui::SliderFloat("High HU extinction", &high, 0.f, 1.f, "%.2f");
+      if (changed) {
+        for (std::size_t i = 0; i < points.size(); ++i)
+          points[i] = glm::vec4(color, glm::mix(low, high, float(i) / (points.size() - 1)));
+        updateNodeAppearance();
+      }
+      if (ImGui::Button("Restore yellow highlight")) {
+        nodeTransfers_.erase(current);
+        updateNodeAppearance();
       }
     }
-    ImGui::EndPopup();
-  }
-  sameLineIfFits("Method...");
-  if (ImGui::Button("Method...")) ImGui::OpenPopup("Medical method");
-  ImGui::SetNextWindowSizeConstraints({0, 0}, {std::min(460.f, ImGui::GetIO().DisplaySize.x - 32),
-                                             ImGui::GetIO().DisplaySize.y - 32});
-  if (ImGui::BeginPopup("Medical method")) {
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 390);
-    const char *methods[]{
-        "Mapper groups connected samples in overlapping scalar intervals. Coverage settings affect the result.",
-        "Merge tree tracks sublevel components using 6-neighbor connectivity.",
-        "Split tree tracks superlevel components using 6-neighbor connectivity.",
-        "Reeb preview uses finite-band adjacency; it is not an exact Reeb graph.",
-        "Trilinear contour tree uses the native cell interpolant. Branch selection is topological, not an anatomical label."};
-    ImGui::TextWrapped("%s", methods[mode_ == 5 ? 4 : mode_]);
-    ImGui::Spacing();
-    ImGui::TextWrapped("Research prototype. Not validated for diagnosis or surgical planning.");
-    ImGui::Spacing();
-    if (ImGui::Button("Open validation tools")) {
-      showStudy_ = true;
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::TextWrapped("Optional legacy pilot comparators. Annotation scores "
-        "do not validate contour membership or local TF independence.");
-    ImGui::PopTextWrapPos();
     ImGui::EndPopup();
   }
 }

@@ -51,7 +51,7 @@ struct OrganVolume {
   }
 };
 
-// Auto (-1) prefers case 8 when present, otherwise the first complete case.
+// Auto (-1) prefers case 8 when present, otherwise the first CT case.
 std::vector<int> availableMedicalCases(const std::string &directory);
 MedicalVolume loadMedicalVolume(const std::string &directory, int caseNumber = -1);
 // Index-aligned box: low inclusive, high exclusive. All samples are retained,

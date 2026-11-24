@@ -34,7 +34,8 @@ public:
                  bool mapper, const GraphView2D &view = {},
                  const std::vector<uint8_t> &highlightedNodes = {},
                  const std::vector<uint8_t> &highlightedEdges = {},
-                 const std::function<glm::vec4(unsigned, float)> &edgeMaterial = {});
+                 const std::function<glm::vec4(unsigned, float)> &edgeMaterial = {},
+                 bool showSweep = true);
   static glm::vec2 graphPosition(glm::vec2 pixel, glm::vec2 size, float minimum,
                                  float maximum);
 

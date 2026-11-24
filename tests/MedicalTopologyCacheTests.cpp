@@ -1,4 +1,5 @@
 #include "topology/medical/MedicalTopologyCache.hpp"
+#include <algorithm>
 #include <openssl/evp.h>
 #include <filesystem>
 #include <fstream>
@@ -49,6 +50,32 @@ void equal(const Graph &a, const Graph &b) {
 void equal(const CachedMedicalTopology &a, const CachedMedicalTopology &b) {
   equal(a.graph, b.graph);
 }
+void checkTtkRegions(const OrganVolume &v, const Graph &g) {
+  std::vector<unsigned> claims(v.count), degree(g.nodes.size());
+  for (const auto &edge : g.edges) {
+    ++degree.at(edge.from);
+    ++degree.at(edge.to);
+    require((g.nodes[edge.from].interval == GraphNode::superarcRegionInterval) !=
+            (g.nodes[edge.to].interval == GraphNode::superarcRegionInterval),
+            "Display edges must link a critical point to a superarc");
+  }
+  bool hasSelectableArc = false;
+  for (unsigned i = 0; i < g.nodes.size(); ++i) {
+    const auto &node = g.nodes[i];
+    if (node.interval == GraphNode::superarcRegionInterval) {
+      require(degree[i] == 2, "Superarc subdivision changed graph connectivity");
+      hasSelectableArc |= !node.members.empty();
+    } else require(node.members.size() == 1, "Critical point lost its sample");
+    for (auto sample : node.members) {
+      ++claims.at(sample);
+      require(v.scalar.at(sample) >= node.lower && v.scalar.at(sample) <= node.upper,
+              "Assigned sample outside its TTK scalar interval");
+    }
+  }
+  require(hasSelectableArc && g.componentCount() == 1 &&
+              std::all_of(claims.begin(), claims.end(), [](unsigned n) { return n == 1; }),
+          "TTK regions must partition the original samples");
+}
 std::vector<unsigned char> bytes(const std::filesystem::path &path) {
   std::ifstream in(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -76,6 +103,7 @@ int main() {
         const auto directory = root.path / (std::to_string(int(field)) + "-" + std::to_string(mode));
         const auto cold = cachedMedicalTopology(input, field, algorithm, 8, .35f, directory);
         require(!cold.hit && cold.status == "Analysis cache: built and saved", "Cold analysis not saved");
+        if (algorithm != MedicalTopologyMode::Mapper) checkTtkRegions(input, cold.graph);
         const auto warm = cachedMedicalTopology(input, field, algorithm, 8, .35f, directory);
         require(warm.hit, "Warm analysis missed");
         equal(cold, warm);

@@ -160,9 +160,11 @@ std::filesystem::path imagePath(const std::filesystem::path &stem) {
 struct CaseFiles { std::filesystem::path ct, labels; bool list; };
 CaseFiles caseFiles(const std::filesystem::path &root, int number) {
   const auto id = std::to_string(number);
+  std::filesystem::path unannotated;
   for (const auto &ctDirectory : {root / "volume", root}) {
     const auto ct = imagePath(ctDirectory / ("volume-" + id));
     if (ct.empty()) continue;
+    if (unannotated.empty()) unannotated = ct;
     auto labels = imagePath((ctDirectory == root ? root : root / "segmentations") / ("segmentation-" + id));
     if (!labels.empty()) return {ct, labels, true};
     if (ctDirectory == root) {
@@ -170,7 +172,8 @@ CaseFiles caseFiles(const std::filesystem::path &root, int number) {
       if (!labels.empty()) return {ct, labels, false};
     }
   }
-  throw std::runtime_error("No complete CT / annotation pair for case " + id + " in " + root.string());
+  if (!unannotated.empty()) return {unannotated, {}, false};
+  throw std::runtime_error("No CT for case " + id + " in " + root.string());
 }
 } // namespace
 std::vector<int> availableMedicalCases(const std::string &directory) {
@@ -189,7 +192,7 @@ std::vector<int> availableMedicalCases(const std::string &directory) {
         const int id = std::stoi(text);
         caseFiles(root, id);
         cases.insert(id);
-      } catch (const std::exception &) { /* Ignore incomplete/unrepresentable cases. */ }
+      } catch (const std::exception &) { /* Ignore unavailable/unrepresentable cases. */ }
     }
   }
   return {cases.begin(), cases.end()};
@@ -198,19 +201,12 @@ MedicalVolume loadMedicalVolume(const std::string &directory, int number) {
   const auto root = std::filesystem::absolute(directory);
   if (number < 0) {
     const auto cases = availableMedicalCases(directory);
-    if (cases.empty()) throw std::runtime_error("No complete medical cases in " + directory);
+    if (cases.empty()) throw std::runtime_error("No CT cases in " + directory);
     number = std::find(cases.begin(), cases.end(), 8) != cases.end() ? 8 : cases.front();
   }
   const auto files = caseFiles(root, number);
   const bool list = files.list;
   auto ct = readImage(files.ct);
-  auto labels = readImage(files.labels);
-  if (ct.dimensions != labels.dimensions)
-    throw std::runtime_error("CT / label dimensions differ");
-  for (int c = 0; c < 4; ++c)
-    for (int r = 0; r < 4; ++r)
-      if (std::abs(ct.affine[c][r] - labels.affine[c][r]) > 0.001f)
-        throw std::runtime_error("CT / label affines differ");
   MedicalVolume volume;
   volume.caseNumber = number;
   volume.ctFile = files.ct.string();
@@ -219,6 +215,15 @@ MedicalVolume loadMedicalVolume(const std::string &directory, int number) {
   volume.dimensions = ct.dimensions;
   volume.voxelToPatient = ct.affine;
   volume.density = std::move(ct.values);
+  if (files.labels.empty()) return volume;
+
+  auto labels = readImage(files.labels);
+  if (volume.dimensions != labels.dimensions)
+    throw std::runtime_error("CT / label dimensions differ");
+  for (int c = 0; c < 4; ++c)
+    for (int r = 0; r < 4; ++r)
+      if (std::abs(volume.voxelToPatient[c][r] - labels.affine[c][r]) > 0.001f)
+        throw std::runtime_error("CT / label affines differ");
   volume.labels.reserve(labels.values.size());
   std::array<bool, 7> present{};
   for (float v : labels.values) {
@@ -234,8 +239,6 @@ MedicalVolume loadMedicalVolume(const std::string &directory, int number) {
   for (int i = 1; i < 7; ++i)
     if (present[i])
       volume.organs.push_back(i);
-  if (volume.organs.empty())
-    throw std::runtime_error("No segmented organs found");
   return volume;
 }
 

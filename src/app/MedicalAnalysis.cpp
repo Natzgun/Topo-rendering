@@ -39,8 +39,12 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
     result.source =
         source ? source
                : std::make_shared<MedicalVolume>(loadMedicalVolume(directory, caseNumber));
-    result.roiLabel = std::find(result.source->organs.begin(), result.source->organs.end(), label) !=
-        result.source->organs.end() ? label : result.source->organs.front();
+    result.roiLabel = label;
+    if (!result.source->organs.empty() &&
+        std::find(result.source->organs.begin(), result.source->organs.end(), label) == result.source->organs.end())
+      result.roiLabel = result.source->organs.front();
+    if (!fullCT && !customBox && result.source->organs.empty())
+      throw std::runtime_error("An annotation is required for the requested organ box. Use the full CT or a manual box.");
     const auto start = std::chrono::steady_clock::now();
     const auto box = fullCT ? VolumeBox{glm::ivec3(0), result.source->dimensions}
                            : customBox ? customBounds
@@ -62,7 +66,10 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       const auto range = std::minmax_element(result.organ.density.begin(), result.organ.density.end());
       result.organ.minimum = *range.first; result.organ.maximum = *range.second;
       return result; // Publish the CT before starting any topology work.
-    } else result.organ = cropRectangularVolume(*result.source, box, static_cast<ScalarField>(field));
+    }
+    result.organ = cropRectangularVolume(*result.source, box, static_cast<ScalarField>(field));
+    result.preview = previewOnly;
+    if (result.preview) return result;
     try {
       auto cached = cachedMedicalTopology(result.organ, static_cast<ScalarField>(field),
           static_cast<MedicalTopologyMode>(mode), intervals, overlap,
@@ -73,6 +80,7 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       std::cout << result.treeCacheStatus << '\n';
     } catch (const std::runtime_error &error) {
       result.error = error.what();
+      result.preview = true;
       return result;
     }
     const auto positions = graphLayout2D(result.graph, mode == 2);
@@ -135,6 +143,8 @@ void MedicalView::requestTree(bool rebuildTree) {
     }
     const auto positions = graphLayout2D(result.graph);
     for (unsigned i = 0; i < positions.size(); ++i) result.graph.nodes[i].position = positions[i];
+    for (auto &edge : result.graph.edges)
+      edge.path = {positions[edge.from], positions[edge.to]};
     std::cout << "CT rectangular analysis / HU / mode 5: " << analysis.density.size()
               << " voxels, " << result.graph.nodes.size() << " nodes, "
               << result.graph.edges.size() << " edges\n";
@@ -150,8 +160,7 @@ void MedicalView::receiveResult() {
     auto result = pending_.get();
     treePending_ = false;
     source_ = std::move(result.source);
-    if (!result.error.empty())
-      throw std::runtime_error(result.error);
+    clearPointFocus();
     if (!result.trilinear) {
       caseNumber_ = source_->caseNumber; caseInput_ = caseNumber_;
       label_ = result.roiLabel;
@@ -179,6 +188,12 @@ void MedicalView::receiveResult() {
     treeCacheHit_ = result.treeCacheHit;
     treeCacheStatus_ = std::move(result.treeCacheStatus);
     graph_ = std::move(result.graph);
+    nodeTransfers_.clear();
+    volumeRenderer_.nodeTransfer(nullptr);
+    segmentationGuide_.volume = false;
+    inspectionPoints_ = {};
+    inspectionTarget_ = -1;
+    showPointInspection_ = false;
     sliceRegion_.reset();
     labelSlice_.reset();
     labelLinkStatus_.clear();
@@ -202,28 +217,27 @@ void MedicalView::receiveResult() {
     if (branches_) {
       branchTransfer_ = std::make_unique<BranchTransfer>(*branches_);
       persistence_ = 0;
-      std::vector<float> priorities;
-      unsigned roots = 0;
-      for (const auto &b : branches_->branches)
-        if (b.parent < 0)
-          ++roots;
-        else
-          priorities.push_back(b.persistence);
-      const size_t budget = roots < 64 ? 64 - roots : 0;
-      if (priorities.size() > budget) {
-        std::nth_element(priorities.begin(), priorities.begin() + budget,
-                         priorities.end(), std::greater<float>());
-        persistence_ = std::nextafter(priorities[budget],
-                                      std::numeric_limits<float>::infinity());
+      // Auto-budget: keep at most 64 visible groups by raising the persistence
+      // threshold until at most (64 - root_count) non-root branches survive.
+      {
+        std::vector<float> priorities;
+        unsigned roots = 0;
+        for (const auto &b : branches_->branches)
+          if (b.parent < 0) ++roots;
+          else priorities.push_back(b.persistence);
+        const std::size_t budget = roots < 64 ? 64 - roots : 0;
+        if (priorities.size() > budget) {
+          std::nth_element(priorities.begin(), priorities.begin() + budget,
+                           priorities.end(), std::greater<float>());
+          persistence_ = std::nextafter(priorities[budget],
+                                        std::numeric_limits<float>::infinity());
+        }
       }
-      branchTransfer_->representative =
-          branches_->representatives(persistence_);
-      if (trilinear_) {
-        volumeRenderer_.topology(*trilinear_, *exploration_, *branchTransfer_);
-        trilinearConstruction_ = static_cast<int>(exploration_->constructionCriterion);
-        trilinearCriterion_ = 0; trilinearThreshold_ = persistence_;
-        showBranches_ = true;
-      }
+      branchTransfer_->representative = branches_->representatives(persistence_);
+      volumeRenderer_.topology(*trilinear_, *exploration_, *branchTransfer_);
+      trilinearConstruction_ = static_cast<int>(exploration_->constructionCriterion);
+      trilinearCriterion_ = 0; trilinearThreshold_ = persistence_;
+      showBranches_ = true;
       topologyCenter_ =
           field_ == 0 ? center_ : (organ_.maximum + organ_.minimum) * 0.5f;
       topologyWidth_ = field_ == 0
@@ -234,9 +248,10 @@ void MedicalView::receiveResult() {
     if (!trilinear_) slice_ = organ_.dimensions.z / 2;
     filterGraph();
     if (initialSelection_ >= 0 && !result.preview) {
-      if (initialSelection_ >= static_cast<int>(visible_.nodes.size()))
+      const auto node = std::find(visibleNodes_.begin(), visibleNodes_.end(), unsigned(initialSelection_));
+      if (node == visibleNodes_.end())
         throw std::runtime_error("Selected node is outside the visible graph");
-      select(initialSelection_);
+      select(static_cast<int>(node - visibleNodes_.begin()));
       initialSelection_ = -1;
     }
     if (!result.preview) computeMs_ = (ImGui::GetTime() - computeMs_) * 1000;
@@ -245,6 +260,7 @@ void MedicalView::receiveResult() {
       if (analyzeAfterPreview_) requestTree(rebuildAfterPreview_);
     }
     if (trilinear_ && autoContinuousMeasures_) requestContinuousMeasures();
+    if (!result.error.empty()) throw std::runtime_error(result.error);
   } catch (const std::exception &e) {
     error_ = e.what();
     treePending_ = false; // A failed/cancelled tree must not hide the CT preview.

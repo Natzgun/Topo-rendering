@@ -5,6 +5,7 @@
 namespace topology {
 
 struct GraphNode {
+  static constexpr int superarcRegionInterval = -2;
   glm::vec2 position{}; // x is a layout coordinate; y is scalar height.
   std::string label;
   int interval = -1;

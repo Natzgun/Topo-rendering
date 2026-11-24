@@ -1,12 +1,12 @@
 # Topology Lab
 
-C++ / OpenGL viewer for surface topology and segmented CT organs, with linked
-graphs, direct volume rendering (DVR), and CT slices.
+C++ / OpenGL viewer for surface and CT topology, with linked graphs,
+direct volume rendering (DVR), and axial slices.
 
 ## Build and run
 
-Requires C++17, CMake 3.20+, OpenGL, GLFW 3, GLM, zlib, OpenSSL Crypto, pkg-config, and
-Boost.Multiprecision headers (no compiled Boost library is needed).
+Requires C++17, CMake 3.20+, OpenGL, GLFW 3, GLM, zlib, OpenSSL Crypto, pkg-config,
+Boost headers, and a matching VTK/TTK C++ installation exporting `TTKVTK`.
 Dear ImGui is bundled in `vendor/imgui`.
 On Fedora, the cache's SHA-256 dependency needs `openssl-devel`.
 
@@ -14,6 +14,17 @@ On Fedora, the cache's SHA-256 dependency needs `openssl-devel`.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j 4
 ./build/topology_lab
+```
+
+ParaView is not required. If TTK is installed outside the system prefix, pass
+`-DCMAKE_PREFIX_PATH=/path/to/ttk-prefix`. For Linux, one tested dependency set is:
+
+```bash
+micromamba create -n topology-ttk -c conda-forge \
+  'topologytoolkit=1.3.0=no_paraview*' 'python=3.12' \
+  'vtk=9.3.1=osmesa_py312*' 'libboost-devel=1.86' expat eigen
+micromamba activate topology-ttk
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" -DCMAKE_BUILD_TYPE=Debug
 ```
 
 Shader paths are resolved at build time. Keep `shaders/` available and
@@ -34,23 +45,21 @@ preprocessor**. See [delivery boundaries](docs/weber-trilinear-model.md).
 
 The separate event-driven implementation is available as
 `./build-core/trilinear_production --ct-dir ct-org` and in the viewer with
-`--ct --medical-mode trilinear`. See [construction and branch UI](docs/trilinear-production-tree.md)
-for exact lookup, memory limits, cancellation and the pending full-CT acceptance gate.
-The [native GPU path](docs/trilinear-gpu.md) now applies local/inherited TFs to
-trilinear rays and links tree/slice/3D selection. Uncertified samples are explicit;
-full-CT memory/performance acceptance is still pending.
+`--ct --medical-mode trilinear`. See [production trilinear construction](docs/trilinear-production-tree.md)
+for exact lookup, memory limits and cancellation. The [native GPU path](docs/trilinear-gpu.md)
+uses the trilinear field for linked selection. Full-CT performance validation is pending.
 
 ## Teaching surfaces
 
 The scalar field is `f(x,y,z) = y`, independent of the camera.
 
-| Surface | Reference graph |
-|---|---|
-| Vertical torus | One cycle with two tails |
-| Sphere | An interval |
-| Horizontal torus | One cycle; parallel edges must remain distinct |
-| Branched torus | One cycle with upper branches; critical heights are approximate |
-| Twin peaks | Y-shaped contour tree on a deformed genus-zero sphere |
+| Surface          | Reference graph                                                 |
+| ---------------- | --------------------------------------------------------------- |
+| Vertical torus   | One cycle with two tails                                        |
+| Sphere           | An interval                                                     |
+| Horizontal torus | One cycle; parallel edges must remain distinct                  |
+| Branched torus   | One cycle with upper branches; critical heights are approximate |
+| Twin peaks       | Y-shaped contour tree on a deformed genus-zero sphere           |
 
 Reeb and contour references are predefined, **not general mesh extraction**.
 Level-set cuts and Mapper are computed from the mesh. Mapper edges require
@@ -73,124 +82,42 @@ node to inspect its event and voxel region; **Real CT organs** continues to CT.
 These are illustrative intensities, not tissue labels. `--hu-threshold` sets
 the starting threshold (19–90) for reproducible renders.
 
-## CT organs
-
-For the local LiST case 8, load its uncompressed CT and segmentation with:
+## CT exploration
 
 ```bash
-./build/topology_lab --ct --ct-dir dataset/LiST --organ 1 --field hu --medical-mode mapper
+./build/topology_lab --ct --ct-dir dataset/LiST --ct-case 8
 ```
 
-All medical modes analyze and render a **rectangular organ box**, with a
-configurable 20 mm margin by default. Every sample inside the box participates,
-including surrounding tissues and unlabeled voxels. The segmentation only locates
-the box; the graph is no longer restricted to liver or tumor masks.
+1. Open a case with **Load CT case...**. The viewer looks for `volume-N.nii[.gz]`
+   in the dataset root or its `volume/` subdirectory. Matching segmentations are optional.
+2. Choose an **Algorithm** and **Compute graph**. The default is the native
+   trilinear contour tree. The merge tree, split tree and Reeb graph use TTK.
+   Repeating the analysis for the same CT field, box and algorithm can reuse the
+   saved graph or tree in the dataset's `.cache/` directory.
+3. Click a node in the graph. Its support is yellow in the DVR and axial slice.
+   The remaining DVR context appears gray and translucent. The viewer moves the
+   axial slice to where the node has the most native samples, using contour
+   support when a trilinear critical event lies between voxels. Use the wheel over
+   the slice to browse or **Clear selection** to restore the full view.
+4. Open **Local transfer function...** to give that node a custom color and
+   adjust extinction at the current window's low and high HU values. The setting
+   is local to that node for the current graph. **Reference annotations** overlays
+   the dataset masks on the axial CT for visual comparison.
 
-LiST label 1 is liver and label 2 is tumor; either selection in **ROI organ** or
-`--organ` encloses both labels by default. Use `--roi-selected-label` for a local
-tumor box, or disable **Include liver + tumor**. Other datasets
-use the selected organ label. **Region: Custom box** accepts original CT bounds for
-a particular lesion; the box still includes surrounding samples, not just its mask.
+**Analysis box...** allows you to specify a smaller rectangular domain if the
+native tree is too large to compute for the full CT. Bounds are original voxel
+indices with an exclusive end. The full CT is the default and every sample in
+the chosen box participates. Labels do not affect the analysis or node selection
+in this workflow. Existing explicit CLI options such as `--organ` still support
+the annotation-bounded crop for repeatability.
 
-```bash
-prime-run ./build/topology_lab --ct --ct-dir dataset/LiST --organ 1 \
-  --medical-mode mapper --roi-margin-mm 20
-```
-
-In every medical mode, **Domain / ROI...** changes the margin or enables **Full CT
-(expensive)**. Trilinear mode starts with the native CT preview: press **Preview
-domain** to inspect a box, then **Compute tree** when ready. The volume and slices
-remain interactive during computation and after cancellation. Other modes use
-**Apply domain** to rebuild. `--full-ct` restores full-image
-analysis from the command line. The header reports the analyzed box dimensions;
-hover over it for the offset in original CT indices. Cropping preserves HU, sample spacing and
-patient coordinates, but changes the analysis domain and potentially its tree.
-Margins are clipped to the CT boundary and are not clinical safety margins.
-The full CT remains in RAM for organ switching; only the chosen box is analyzed
-and uploaded. Interactive box drawing over a full-CT preview is not implemented.
-
-All medical algorithms reuse [persistent topology caches](docs/medical-topology-cache.md).
-Inspect cache status or force a rebuild under **Domain / ROI... → Cache**.
-Start from a CT seed or box with [Regions together](docs/medical-region-selection.md)
-(Spanish), or keep **One element** for individual nodes/branches. Joint selections
-support add/remove, contour descendants, undo and focus/context without smoothing.
-For the remaining thesis experiment tasks, see the
-[pilot checklist](docs/thesis-pilot-tasks.md) (Spanish).
-
-**ANALYSIS → Analyze...** provides HU/connected-HU comparators, a full 3D
-annotation reference, coverage/purity/Dice and CSV/JSON session exports.
-Use **Case...** or `--ct-case N` to select another patient.
-Follow the [analysis workflow](docs/medical-study-workflow.md) (Spanish) to run
-the pilot; measurements do not imply anatomical or clinical validation.
-See [local CT exploration](docs/medical-local-exploration.md) for local tumor
-domains, preview-only runs and optional continuous branch measures.
-
-Completed trilinear trees are cached automatically in
-`<ct-dir>/.cache/trilinear-v1/`. Reopening the same field skips tree construction;
-the header shows **Tree: cached** after **Compute tree**. Native branch measures
-and GPU resources are rebuilt; continuous bounds are computed only on request.
-**Domain / ROI... → Rebuild tree (ignore cache)** forces a fresh tree. The first
-run must finish construction; the cache is not a checkpoint for interrupted work.
-Caching other algorithms remains pending; shared rectangular cropping is available
-in Mapper, merge/split, Reeb preview, PL and trilinear modes.
-
-For CT-ORG, place matching `volume-8.nii.gz` and `labels-8.nii.gz` in `ct-org/`,
-or use `--ct-dir`. CT-ORG labels include liver (1), bladder (2), lungs (3),
-kidneys (4), and bone (5).
-
-```bash
-./build/topology_lab --ct --organ 1 --field hu --medical-mode mapper
-./build/topology_lab --ct --organ 2 --field height --medical-mode contour
-```
-
-Select **HU** or **Superior height (mm)**; height uses patient Z from the NIfTI
-affine. Window/level and opacity affect rendering only. Apply cover changes
-with **Recompute**.
-
-| Method | Domain and meaning |
-|---|---|
-| Mapper | Overlapping intervals on native 6-neighbor voxels; shared-voxel edges |
-| Merge / split | Discrete sublevel / superlevel component forests; simultaneous equal values |
-| Reeb preview | Finite-band adjacency approximation, not exact Reeb extraction |
-| Contour tree (PL) | Continuous tetrahedral interpolant on the filled rectangular box |
-| Contour tree (trilinear) | Native trilinear field on rectangular organ ROI, or explicit full CT |
-
-Contour interpolation retains voxel-center samples, averages HU at shared cube
-corners, and evaluates height in physical coordinates. It can differ from the
-6-neighbor graph. The library still supports explicit organ masks and rejects
-masked domains with tunnels; the viewer's filled rectangular box avoids those
-mask-induced domain holes. See [architecture](docs/architecture.md) for details.
-
-**Display min. voxels** hides nodes and incident edges without changing the
-computed graph or statistics. Hidden nodes and sparse Mapper overlap can make
-the drawing disconnected. Graph cycles are not anatomical-handle estimates.
-The filter defaults to 32 voxels for drawing performance; set it to zero to show the full graph. See the [algorithm audit](docs/topology-algorithm-audit.md)
-for independent checks on LiST, Mapper sensitivity and the missing exact Reeb extractor.
-
-## Controls
-
-| Action | Input |
-|---|---|
-| Pan / zoom the default 2D graph | Drag / scroll; zoom follows the cursor |
-| Orbit / zoom the surface, DVR, or optional 3D graph | Drag / scroll |
-| Select linked region | Click a Mapper or CT graph node |
-| Attenuate context / isolate selection | **ANALYSIS → Selection... → Selection view** |
-| Browse CT slices | Scroll over the native slice |
-| Center selected region / reset graph view | **Focus ROI** / **Reset view** |
-| Explore graph depth | Enable **3D graph** |
-| Play / reset surface sweep | Space / R, unless a widget captures input |
-| Close | Escape |
-
-Graph depth and horizontal position are layout coordinates, not anatomy.
-The 2D layout separates subtree lanes and retains full-graph positions when
-filtering; dense networks may still overlap. Vertical ticks show HU or mm.
-The CT slice follows native index axes, not anatomical MPR or a radiological
-left/right convention. Selected regions are algorithm memberships, not lesions.
-
-Selected regions default to **Focus + context**: nonselected volume samples use
-an extinction factor of 0.15 and optional desaturation. **Normal** restores full
-context; **Isolate region** hides it, including liver context. **Clear ROI** restores
-the unselected view. These controls affect the DVR, not the native CT slice or data.
+Native trilinear analysis uses the original HU samples and trilinear
+interpolation within each cell. **Sample-support hypervolume** determines the
+internal hierarchy used to link a critical node to its contour support. It is
+an estimate expressed in HU·mm³. The graph still displays the critical values in
+HU. TTK displays critical points and selectable superarc-region nodes using its
+segmentation output. These selections describe topological features of the
+chosen field and domain. Anatomical identification remains a separate analysis.
 
 ## Verify
 
@@ -198,7 +125,6 @@ the unselected view. These controls affect the DVR, not the native CT slice or d
 ctest --test-dir build --output-on-failure
 ./build/topology_lab --smoke-test
 ./build/medical_tests ct-org
-./build/contour_tests ct-org 2
 ```
 
 Rendering requires a display and driver, even for hidden windows. For CPU-only
@@ -234,18 +160,33 @@ This validates NVIDIA execution, **not** resolution of the Intel/Mesa delay.
 Keep the rendering assertions and timeouts; investigate the active driver
 instead of treating a timeout as a passing test.
 
-Supports CT-ORG NIfTI case 0, not DICOM or exact general Reeb extraction.
-Loading scales both CT and labels and rejects misaligned dimensions/affines.
-Memory use scales with the organ crop; this is not an out-of-core pipeline.
-
-[Topology-controlled rendering status](docs/topology-controlled-rendering.md)
-documents PL branch rendering, local/inherited transfer functions, linked picking
-and the remaining Weber research scope. **ANALYSIS → Selection... → Reveal selected region**
-reduces foreground occlusion without moving anatomy; **DVR quality...** provides
-an anatomical soft-tissue preset with smooth lighting normals, optional local
-shadows and approximate ambient occlusion. This is a research prototype, not validated
-for diagnosis or surgical planning.
+The viewer reads NIfTI scans in memory. When annotations are present, loading
+checks that their dimensions and affine match the CT. The
+[trilinear research model](docs/weber-trilinear-model.md) describes the technical
+scope and validation boundaries.
 
 Dataset: [CT-ORG, Rister et al.](https://doi.org/10.7937/tcia.2019.tt7f4v7o).
 DVR design adapted from the sibling `topology-medical-image` project;
 [medical volume-rendering background](https://pmc.ncbi.nlm.nih.gov/articles/PMC3138940/).
+
+# Install TKK/VTK and compile the project
+
+```shell
+sudo dnf install vtk-devel
+
+git clone --depth 1 --branch 1.4.0 \
+  https://github.com/topology-tool-kit/ttk.git "$HOME/DEV/ttk-1.4.0"
+
+cmake --fresh -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$HOME/.local/opt/ttk-1.4.0" \
+  -DCMAKE_BUILD_RPATH="$HOME/.local/opt/ttk-1.4.0/lib;$HOME/.local/opt/ttk-1.4.0/lib/ttk" \
+  -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON \
+  "-DCMAKE_IGNORE_PATH=/usr/lib64/cmake/ZLIB;/lib64/cmake/ZLIB;/usr/lib64/cmake/PNG;/lib64/cmake/PNG""
+
+
+cmake --build build --target topology_lab --parallel 4
+
+prime-run ./build/topology_lab --ct --ct-dir dataset/LiST --ct-case 1 \
+  --field hu --medical-mode trilinear --organ 2
+```

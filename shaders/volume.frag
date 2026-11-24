@@ -12,12 +12,13 @@ uniform vec3 segmentationColors[7];
 uniform float segmentationOpacity;
 uniform bool anatomicalContextEnabled, anatomicalContextAvailable;
 uniform float anatomicalContextExtinction;
-uniform sampler1D transferTexture;
+uniform sampler1D transferTexture, nodeTransferTexture;
+uniform bool nodeHighlight, hasNodeTransfer;
 uniform mat4 inverseView, sceneToVoxel, voxelToPatient, gradientToPatient;
 uniform vec3 dimensions;
 uniform float windowCenter, windowWidth, opacity, threshold, bandWidth,
     aspectCorrection;
-uniform bool showBand, hasSelection, sublevelOnly;
+uniform bool showBand, hasSelection, tintVolumeSelection, sublevelOnly;
 uniform int slice;
 uniform bool shading, jitter, smoothMask;
 uniform float sampleStepMm;
@@ -54,6 +55,7 @@ uint surfaceLabels[maxSurfaceLayers];
 int surfaceCount = 0, surfaceCursor = 0;
 const vec3 background = vec3(0.055, 0.077, 0.105);
 const vec3 gold = vec3(1.0, 0.76, 0.30);
+const vec3 nodeYellow = vec3(1.0, 0.86, 0.10);
 const vec3 liverContextColor = vec3(0.10, 0.65, 0.68);
 const vec3 tumorColor = vec3(1.0, 0.24, 0.04);
 
@@ -406,6 +408,12 @@ vec3 cancellationValue(vec3 indexPosition, float hu, int branch) {
   }
   return result;
 }
+vec4 nodeMaterial(float value) {
+  if (!hasNodeTransfer) return vec4(nodeYellow, 0.25);
+  float normalized = clamp((value - windowCenter) / max(windowWidth, 1.0) + 0.5, 0.0, 1.0);
+  float count = float(textureSize(nodeTransferTexture, 0));
+  return texture(nodeTransferTexture, (normalized * (count - 1.0) + 0.5) / count);
+}
 vec4 optical(float value, int branch) {
   float normalized = clamp((value - windowCenter) / max(windowWidth, 1.0) + 0.5, 0.0, 1.0);
   int offset = branch < 0 ? -1 : int(texelFetch(branchRecords, 2 * branch + 1).x);
@@ -458,7 +466,7 @@ bool selectedAt(vec3 p, int branch) {
 vec4 attenuateContext(vec4 m) {
   m.a *= contextOpacity;
   if (desaturateContext)
-    m.rgb = mix(m.rgb, vec3(dot(m.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.8);
+    m.rgb = mix(m.rgb, vec3(dot(m.rgb, vec3(0.2126, 0.7152, 0.0722))), nodeHighlight ? 1.0 : 0.8);
   return m;
 }
 // Shared by primary rays, focus prepass and secondary light rays.
@@ -488,11 +496,14 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
     m.rgb = tumorColor;
     m.a = max(m.a, 0.12);
   }
-  if (topologyEnabled && (selectedBranch >= 0 || branchSelectionActive)) {
+  if (nodeHighlight && selectedAt(p, branch)) {
+    m = nodeMaterial(displayValue);
+  } else if (!nodeHighlight) {
     if (focus(branch)) m.rgb = mix(m.rgb, gold, 0.7);
-  }
-  if (hasSelection) {
-    if (mask > 1.5) { m.rgb = gold; m.a = max(m.a, 0.25); }
+    if (hasSelection && tintVolumeSelection && mask > 1.5) {
+      m.rgb = gold;
+      m.a = max(m.a, 0.25);
+    }
   }
   if (showBand && mask > 0.5 &&
       abs((topologyEnabled ? displayValue : texture(scalarTexture, p).r) - threshold) <= bandWidth) {
@@ -651,15 +662,17 @@ void main() {
     // Native rectangular topology is not a segmentation overlay. Its reference
     // CT remains grayscale even when ownership of a continuous point is
     // uncertified; DVR/material queries still report that uncertainty.
-    if (mask > 0.5 && included && !trilinearMode)
+    if (mask > 0.5 && included && !trilinearMode && !nodeHighlight)
       c = mix(c, anatomicalContextAvailable ? tumorColor : vec3(0.2, 0.8, 0.75),
               anatomicalContextAvailable ? 0.85 : sublevelOnly ? 0.7 : 0.22);
-    if (mask > 1.5 && included)
+    int branch = -1;
+    if (topologyEnabled && (selectedBranch >= 0 || branchSelectionActive))
+      branch = int(contourSample(t * dimensions - 0.5).y);
+    if (nodeHighlight && included && selectedAt(t, branch)) {
+      vec4 local = nodeMaterial(texture(densityTexture, t).r);
+      c = mix(c, local.rgb, min(0.85, 3.4 * local.a));
+    } else if (!nodeHighlight && ((mask > 1.5 && included) || focus(branch))) {
       c = mix(c, gold, 0.7);
-    if (topologyEnabled && (selectedBranch >= 0 || branchSelectionActive)) {
-      vec2 scalarSample = contourSample(t * dimensions - 0.5);
-      if (focus(int(scalarSample.y)))
-        c = mix(c, gold, 0.7);
     }
     if (showBand && mask > 0.5 &&
         abs(texture(scalarTexture, t).r - threshold) <= bandWidth)

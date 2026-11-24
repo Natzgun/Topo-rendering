@@ -6,6 +6,7 @@
 int main(int argc, char **argv) {
   try {
     topology::RunOptions options;
+    bool explicitFullCT = false, annotationBox = false, explicitMedicalMode = false;
     for (int i = 1; i < argc; ++i) {
       const std::string argument = argv[i];
       const auto value = [&]() -> std::string {
@@ -34,9 +35,11 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("--ct-case must be a nonnegative integer");
       }
       else if (argument == "--full-ct")
-        options.fullCT = true;
-      else if (argument == "--roi-selected-label")
+        explicitFullCT = true;
+      else if (argument == "--roi-selected-label") {
+        annotationBox = true;
         options.includeRelatedLabels = false;
+      }
       else if (argument == "--ct-preview")
         options.ctPreview = true;
       else if (argument == "--ct-analyze")
@@ -44,11 +47,13 @@ int main(int argc, char **argv) {
       else if (argument == "--ct-continuous-measures")
         options.ctContinuousMeasures = true;
       else if (argument == "--roi-margin-mm") {
+        annotationBox = true;
         options.roiMarginMm = std::stof(value());
         if (!std::isfinite(options.roiMarginMm) || options.roiMarginMm < 0 || options.roiMarginMm > 100)
           throw std::invalid_argument("Expected --roi-margin-mm 0..100");
       }
       else if (argument == "--organ") {
+        annotationBox = true;
         options.organ = std::stoi(value());
         if (options.organ < 1 || options.organ > 6)
           throw std::invalid_argument("Expected --organ 1..6");
@@ -62,6 +67,7 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("Expected --field hu|height");
         options.field = field == "height";
       } else if (argument == "--medical-mode") {
+        explicitMedicalMode = true;
         const auto mode = value();
         if (mode == "mapper")
           options.medicalMode = 0;
@@ -69,14 +75,14 @@ int main(int argc, char **argv) {
           options.medicalMode = 1;
         else if (mode == "split")
           options.medicalMode = 2;
-        else if (mode == "reeb-preview")
+        else if (mode == "reeb" || mode == "reeb-preview")
           options.medicalMode = 3;
         else if (mode == "trilinear")
           options.medicalMode = 5;
         else
           throw std::invalid_argument(
               "Expected --medical-mode "
-               "mapper|merge|split|reeb-preview|trilinear");
+               "mapper|merge|split|reeb|trilinear");
       } else if (argument == "--frames") {
         options.frames = std::stoi(value());
         if (options.frames < 1)
@@ -109,15 +115,16 @@ int main(int argc, char **argv) {
             << "Topology Lab\n  --shape "
                "torus|sphere|horizontal|branched|twin-peaks\n  --mode "
                "reeb|mapper|contour\n"
-               "  --ct [--ct-dir directory] --organ 1..6\n"
+               "  --ct [--ct-dir directory]   Preview a full CT (native trilinear default)\n"
                "  --hu-example [--hu-threshold 19..90]  Synthetic intensity "
                "lesson\n"
                "  --field hu|height --medical-mode "
-                "mapper|merge|split|reeb-preview|trilinear\n"
+                 "mapper|merge|split|reeb|trilinear\n"
                 "  --select-node N           Select a visible CT graph node\n"
                 "  --ct-case N               Load a specific case (auto prefers 8, then first available)\n"
                "  --roi-margin-mm 0..100    Organ box margin for every medical mode (default 20 mm)\n"
-               "  --full-ct                 Analyze full CT instead of organ box in any medical mode\n"
+               "  --full-ct                 Override legacy annotation-box options\n"
+               "  --organ 1..6              Explicitly use an annotation-bounded box (legacy)\n"
                "  --roi-selected-label      Box only the selected label (no LiST liver/tumor union)\n"
                "  --ct-preview              Load trilinear CT without computing topology\n"
                "  --ct-analyze              Start exact trilinear analysis after CT preview\n"
@@ -132,6 +139,8 @@ int main(int argc, char **argv) {
       } else
         throw std::invalid_argument("Unknown option: " + argument);
     }
+    options.fullCT = explicitFullCT || !annotationBox;
+    if (options.field == 1 && !explicitMedicalMode) options.medicalMode = 1;
     if (options.contour && options.shape != topology::Shape::Sphere &&
         options.shape != topology::Shape::TwinPeaks)
       throw std::invalid_argument(

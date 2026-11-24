@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <sstream>
 
 namespace topology {
 namespace {
@@ -11,6 +12,126 @@ double report(const TrilinearCriticalValue &value) {
       value.b.convert_to<long double>()*std::sqrt(value.d.convert_to<long double>()));
 }
 } // namespace
+std::optional<MedicalView::PointInspection> MedicalView::inspectPoint(glm::ivec3 crop) const {
+  if (!trilinear_ || !exploration_ || !branchTransfer_) return std::nullopt;
+  for (int axis = 0; axis < 3; ++axis)
+    if (crop[axis] < 0 || crop[axis] >= organ_.dimensions[axis]) return std::nullopt;
+  const auto id = organ_.index(crop);
+  const auto region = trilinear_->vertexRegions.at(id);
+  if (region.kind == ContourRegion::Kind::Outside) return std::nullopt;
+  const auto branch = branches_->owner(region);
+  return PointInspection{crop, crop + organ_.offset, organ_.density.at(id), region,
+      branch, branchTransfer_->representative.at(branch), branchTransfer_->source(branch, *branches_)};
+}
+
+void MedicalView::captureInspectionPoint(glm::ivec3 crop) {
+  if (inspectionTarget_ < 0 || inspectionTarget_ > 1 || !inspectPoint(crop)) return;
+  inspectionPoints_[inspectionTarget_] = crop;
+  inspectionTarget_ = inspectionTarget_ == 0 ? 1 : -1;
+}
+
+void MedicalView::pointInspectionEditor() {
+  if (!showPointInspection_ || !trilinear_) {
+    inspectionTarget_ = -1;
+    return;
+  }
+  const auto display = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowSize({460, 580}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSizeConstraints({std::min(320.f, display.x - 24), 200},
+                                     {display.x - 24, display.y - 24});
+  if (!ImGui::Begin("Compare CT points", &showPointInspection_)) {
+    ImGui::End();
+    if (!showPointInspection_) inspectionTarget_ = -1;
+    return;
+  }
+  const auto size = ImGui::GetWindowSize(), pos = ImGui::GetWindowPos();
+  ImGui::SetWindowPos({std::clamp(pos.x, 12.f, std::max(12.f, display.x - size.x - 12)),
+                       std::clamp(pos.y, 12.f, std::max(12.f, display.y - size.y - 12))});
+  ImGui::TextWrapped("Compare a point inside the suspected lesion with adjacent tissue. "
+      "Uses native CT samples and original tree ownership, not guide labels.");
+  if (ImGui::Button("Pick A then B")) inspectionTarget_ = 0;
+  ImGui::SameLine();
+  if (ImGui::Button("Clear points")) {
+    inspectionPoints_ = {};
+    inspectionTarget_ = -1;
+  }
+  if (inspectionTarget_ >= 0) {
+    ImGui::TextWrapped("Click point %c on the CT slice. Scroll there to change slice. "
+        "Escape cancels picking; normal CT selection is unchanged.", 'A' + inspectionTarget_);
+    if (ImGui::Button("Stop picking")) inspectionTarget_ = -1;
+  }
+  std::array<std::optional<PointInspection>, 2> points;
+  for (int i = 0; i < 2; ++i) {
+    ImGui::PushID(i);
+    ImGui::Separator();
+    ImGui::Text("Point %c", 'A' + i);
+    if (ImGui::SmallButton("Replace from CT")) inspectionTarget_ = i;
+    if (inspectionPoints_[i]) points[i] = inspectPoint(*inspectionPoints_[i]);
+    if (const auto &p = points[i]) {
+      ImGui::TextWrapped("Original CT: (%d, %d, %d)", p->original.x, p->original.y, p->original.z);
+      ImGui::TextWrapped("Crop: (%d, %d, %d) | %.6g HU", p->crop.x, p->crop.y, p->crop.z, double(p->hu));
+      ImGui::TextWrapped("Original %s: %u",
+          p->region.kind == ContourRegion::Kind::Arc ? "arc" : "critical node/plateau", p->region.index);
+      if (p->region.kind == ContourRegion::Kind::Arc) {
+        const auto &arc = trilinear_->arcs.at(p->region.index);
+        ImGui::TextWrapped("Arc endpoints: node %u (%.6g HU) to node %u (%.6g HU)",
+            arc.from, report(trilinear_->nodes[arc.from].value),
+            arc.to, report(trilinear_->nodes[arc.to].value));
+      }
+      ImGui::TextWrapped("Original branch: %u | displayed group: %u", p->branch, p->group);
+      ImGui::TextWrapped("%zu original arcs in this branch", branches_->branches[p->branch].arcs.size());
+      if (p->tfSource < 0) ImGui::TextUnformatted("Effective TF source: global");
+      else ImGui::TextWrapped("Effective TF source: branch %d", p->tfSource);
+      if (ImGui::SmallButton("Edit owning branch TF")) {
+        editingTransferBranch_ = int(p->branch);
+        showBranches_ = true;
+      }
+    } else ImGui::TextUnformatted("No point captured.");
+    ImGui::PopID();
+  }
+  if (points[0] && points[1]) {
+    const auto &a = *points[0], &b = *points[1];
+    ImGui::Separator();
+    ImGui::Text("HU difference: %.6g", double(std::abs(a.hu - b.hu)));
+    if (a.region.kind == ContourRegion::Kind::Arc && b.region.kind == ContourRegion::Kind::Arc) {
+      if (a.region.index == b.region.index)
+        ImGui::TextWrapped("Same original arc. Arc-only editing would not separate these points. "
+            "This does not prove anatomical inseparability.");
+      else if (a.branch == b.branch)
+        ImGui::TextWrapped("Different original arcs, same branch. Whole-branch selection combines existing tree detail.");
+      else ImGui::TextWrapped("Different original arcs and branches.");
+    } else ImGui::TextWrapped("At least one point belongs to a critical node/plateau, not an arc. "
+        "No same-arc conclusion; inspect nearby samples too.");
+    if (a.branch != b.branch && a.group == b.group)
+      ImGui::TextWrapped("Display grouping combines these original branches.");
+    if (a.tfSource == b.tfSource)
+      ImGui::TextWrapped("Both points use the same TF source.");
+    else ImGui::TextWrapped("These points use different TF sources.");
+    if (ImGui::Button("Copy comparison")) {
+      std::ostringstream report;
+      report.precision(9);
+      report << "Case " << caseNumber_ << "; crop offset " << organ_.offset.x << ' '
+             << organ_.offset.y << ' ' << organ_.offset.z << "; box "
+             << organ_.dimensions.x << ' ' << organ_.dimensions.y << ' ' << organ_.dimensions.z << '\n';
+      for (unsigned i = 0; i < points.size(); ++i) {
+        const auto &p = *points[i];
+        report << char('A' + i) << ": original CT " << p.original.x << ' ' << p.original.y << ' '
+               << p.original.z << "; HU " << p.hu << "; original "
+               << (p.region.kind == ContourRegion::Kind::Arc ? "arc " : "node/plateau ")
+               << p.region.index << "; branch " << p.branch << "; group " << p.group
+               << "; TF source " << p.tfSource << " (-1=global)\n";
+      }
+      report << "Native samples; original ownership. No anatomical separation established.\n";
+      ImGui::SetClipboardText(report.str().c_str());
+    }
+  }
+  if (!topologyRendering_ || studyBaselineActive_)
+    ImGui::TextWrapped("Local TF rendering is inactive; sources above describe the stored branch appearance.");
+  ImGui::TextWrapped("Inspection only: no segmentation, scalar changes or per-arc TF is applied.");
+  ImGui::End();
+  if (!showPointInspection_) inspectionTarget_ = -1;
+}
+
 void MedicalView::trilinearBranchEditor() {
   if (!showBranches_) return;
   ImGui::SetNextWindowSize({530, 650}, ImGuiCond_FirstUseEver);
@@ -22,8 +143,8 @@ void MedicalView::trilinearBranchEditor() {
   ImGui::SetWindowPos({std::clamp(position.x, 12.f, std::max(12.f, display.x - size.x - 12)),
                        std::clamp(position.y, 12.f, std::max(12.f, display.y - size.y - 12))});
   bool transferChanged = false;
-  ImGui::TextWrapped("1. Choose a region, then edit its appearance");
-  ImGui::TextWrapped("Select in the CT, 2D tree or branch list. "
+  ImGui::TextWrapped("1. Choose a branch to edit its appearance");
+  ImGui::TextWrapped("Use the branch list, right-click the volume, or use Edit seed branch TF in Selection. "
       "Local color/transparency edits do not change HU or cancel topology. "
       "Tree outlines mark selection or CT links, not TF colors.");
   if (editingTransferBranch_ >= 0)
@@ -52,7 +173,7 @@ void MedicalView::trilinearBranchEditor() {
     ImGui::PushID(int(b));
     if (ImGui::ColorButton("Edit branch appearance", ImVec4(preview.x, preview.y, preview.z, 1),
         ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
-        {ImGui::GetFrameHeight(), ImGui::GetFrameHeight()})) selectBranch(b);
+        {ImGui::GetFrameHeight(), ImGui::GetFrameHeight()})) editingTransferBranch_ = int(b);
     ImGui::SameLine();
     char label[160];
     if (group != b)
@@ -60,7 +181,7 @@ void MedicalView::trilinearBranchEditor() {
     else
       std::snprintf(label, sizeof(label), "Branch %u | %.6g HU persistence", b,
           double(exploration_->measures[b].persistenceHu));
-    if (ImGui::Selectable(label, editingTransferBranch_ == int(b))) selectBranch(b);
+    if (ImGui::Selectable(label, editingTransferBranch_ == int(b))) editingTransferBranch_ = int(b);
     if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
       ImGui::SetTooltip("Original branch %u | displayed group %u\nRendered TF source: %d (-1 = global)\nLocal override: %s\nPreview at branch midpoint; not anatomical identity.",
           b, group, source, branchTransfer_->overrides[b] ? "saved" : "none");
@@ -181,7 +302,9 @@ void MedicalView::localTrilinearTransferEditor(unsigned b) {
     ImGui::PushID(int(b));
     bool transferChanged = false;
     ImGui::Text("Editing: original branch %u", b);
-    if (regionSelectionActive_)
+    if (pointFocus_)
+      ImGui::TextUnformatted("CT focus is unchanged by TF editing.");
+    else if (regionSelectionActive_)
       ImGui::TextWrapped("Selection: union of %zu original branches (unchanged by TF editing).",
           selectedRegionIds_.size());
     else if (selectedBranch_ >= 0)

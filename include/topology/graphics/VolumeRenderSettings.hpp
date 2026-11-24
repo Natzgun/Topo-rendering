@@ -9,6 +9,7 @@ struct VolumeRenderSettings {
   // Display-only controls. No CT, segmentation or scalar topology is modified.
   float contextOpacity = 1.f;
   bool desaturateContext = true;
+  bool nodeHighlight = false;
   bool revealFocus = false, shadows = false;
   float focusTransmittance = 0.65f;
   float shadowDistanceMm = 30.f, shadowStrength = 0.65f;

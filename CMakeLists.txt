@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TopologyLab VERSION 0.1.0 LANGUAGES CXX)
+project(TopologyLab VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,11 +14,13 @@ find_path(BOOST_MULTIPRECISION_INCLUDE_DIR boost/multiprecision/cpp_int.hpp REQU
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(TTKVTK CONFIG REQUIRED)
 
 # The mathematical code has no windowing or OpenGL dependency.
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/topology/Mapper.cpp src/topology/LevelSet.cpp src/topology/GraphLayout.cpp
     src/medical/Volume.cpp src/medical/VolumeRoi.cpp src/medical/VolumeTopology.cpp
+    src/medical/TtkVolumeTopology.cpp
     src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp src/medical/MedicalTopologyCache.cpp
     src/medical/MedicalStudy.cpp
     src/medical/TrilinearField.cpp
@@ -49,6 +51,8 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearCancellationConstruction.cpp
     src/graphics/VolumeLighting.cpp src/medical/LabelSurface.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads OpenSSL::Crypto)
+target_link_libraries(topology_core PRIVATE ttk::vtk::ttkMergeTree ttk::vtk::ttkReebGraph)
+target_compile_definitions(topology_core PRIVATE TOPOLOGY_VTK_VERSION="${VTK_VERSION}")
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
 target_include_directories(topology_core PUBLIC ${BOOST_MULTIPRECISION_INCLUDE_DIR})
 target_compile_options(topology_core PRIVATE -Wall -Wextra -Wpedantic)

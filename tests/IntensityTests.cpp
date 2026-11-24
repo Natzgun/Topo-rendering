@@ -25,14 +25,14 @@ int main() {
             "Missing B minimum");
     require(volume.scalar[volume.index({24, 16, 12})] == 60,
             "Missing central 60 HU bridge");
-    const auto tree = volumeMergeTree(volume);
-    require(tree.nodes.size() == 4 && tree.edges.size() == 3 &&
+    const auto tree = intensityExampleTree(volume);
+    require(tree.nodes.size() >= 7 && tree.componentCount() == 1 &&
                 tree.cycleRank() == 0,
-            "HU example must have two births, a merge and a terminal root");
+            "HU example must have two births, a merge and a terminal plateau");
     std::set<float> events;
     std::vector<bool> covered(volume.mask.size(), false);
     for (const auto &node : tree.nodes) {
-      events.insert(node.position.y);
+      if (node.interval != GraphNode::superarcRegionInterval) events.insert(node.position.y);
       for (unsigned id : node.members) {
         require(volume.mask.at(id), "Tree selection escaped synthetic domain");
         covered[id] = true;

@@ -59,13 +59,11 @@ void MedicalView::explorationEditor() {
     return;
   }
   ImGui::TextWrapped("%s", branches_ ? "Explore contour branches" : mode_ == 0 ? "Explore Mapper cover components"
-      : mode_ == 1 ? "Explore merge-tree arc regions / terminal plateaus"
-      : mode_ == 2 ? "Explore split-tree arc regions / terminal plateaus"
-                   : "Explore Reeb preview band components (approximate)");
+      : "Explore TTK superarcs and critical points");
   ImGui::TextWrapped("Ctrl-click a guide or Shift-drag a CT rectangle to find related elements. Select a match below, then use Selection... to isolate it or attenuate context.");
   if (!branches_) ImGui::TextWrapped("Right-click the CT slice to find all node memberships. Overlaps are listed, not assigned a unique owner. DVR point picking is available only for contour branches.");
   ImGui::TextWrapped("Connections describe this algorithm's graph, not physical distance or tissue identity. The reference CT slice stays fixed here.");
-  if (!branches_ && minimumSize_ > 0) {
+  if (mode_ == 0 && minimumSize_ > 0) {
     ImGui::TextWrapped("Some nodes may be hidden by Display min. voxels. Hidden matches are not discarded from the analysis.");
     if (ImGui::Button("Show all nodes")) { minimumSize_ = 0; filterGraph(); }
   }
@@ -130,6 +128,7 @@ void MedicalView::explorationEditor() {
 }
 
 void MedicalView::selectBranch(int branch) {
+  clearPointFocus();
   deactivateStudyBaseline();
   studyMetrics_.reset();
   if (branch >= 0) studySelectionChanged();

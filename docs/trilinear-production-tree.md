@@ -28,8 +28,8 @@ The crop affine preserves original patient coordinates; the header reports its
 original-index offset. A cropped tree is not guaranteed to match the full-CT tree.
 The margin is clipped at acquisition boundaries, not a clinical safety margin.
 SIGINT cancels headless construction;
-the viewer shows worker progress and a Cancel button. The existing PL mode stays
-independent.
+the viewer shows worker progress and a Cancel button. Trilinear is the only
+maintained contour-tree implementation.
 `--explore` also constructs the branch hierarchy, native support measures and
 bounded continuous measures while retaining the same completed tree in memory.
 

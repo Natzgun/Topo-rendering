@@ -30,7 +30,9 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
   camera_.distance = 5.0f;
   if (field_ == 0)
     anatomicalAppearance();
-  renderSettings_.contextOpacity = .15f;
+  renderSettings_.contextOpacity = .12f;
+  renderSettings_.nodeHighlight = true;
+  renderSettings_.revealFocus = true;
   request(false, !(autoAnalyze || selected >= 0));
 }
 MedicalView::~MedicalView() {
@@ -40,34 +42,23 @@ void MedicalView::filterGraph() {
   visible_ = {};
   visibleNodes_.clear();
   visibleBranches_.clear();
-  if (branches_) {
-    visible_ = branches_->display(graph_, branchTransfer_->representative,
-                                  visibleNodes_, visibleBranches_);
-    const auto layout = graphLayout2D(visible_);
-    for (unsigned i = 0; i < layout.size(); ++i)
-      visible_.nodes[i].position = layout[i];
-    for (auto &edge : visible_.edges)
-      edge.path = {visible_.nodes[edge.from].position,
-                   visible_.nodes[edge.to].position};
-  } else {
-    std::vector<int> map(graph_.nodes.size(), -1);
-    for (unsigned i = 0; i < graph_.nodes.size(); ++i) {
-      if (graph_.nodes[i].members.size() < static_cast<unsigned>(minimumSize_))
-        continue;
-      map[i] = static_cast<int>(visible_.nodes.size());
-      visible_.nodes.push_back(graph_.nodes[i]);
-      visibleNodes_.push_back(i);
-    }
-    for (unsigned i = 0; i < graph_.edges.size(); ++i) {
-      const auto &edge = graph_.edges[i];
-      if (map[edge.from] >= 0 && map[edge.to] >= 0) {
-        visible_.edges.push_back({static_cast<unsigned>(map[edge.from]),
-                                  static_cast<unsigned>(map[edge.to]),
-                                  edge.path});
-      }
+  std::vector<int> map(graph_.nodes.size(), -1);
+  for (unsigned i = 0; i < graph_.nodes.size(); ++i) {
+    if (mode_ == 0 && graph_.nodes[i].members.size() < static_cast<unsigned>(minimumSize_))
+      continue;
+    map[i] = static_cast<int>(visible_.nodes.size());
+    visible_.nodes.push_back(graph_.nodes[i]);
+    visibleNodes_.push_back(i);
+  }
+  for (unsigned i = 0; i < graph_.edges.size(); ++i) {
+    const auto &edge = graph_.edges[i];
+    if (map[edge.from] >= 0 && map[edge.to] >= 0) {
+      visible_.edges.push_back({static_cast<unsigned>(map[edge.from]),
+                                static_cast<unsigned>(map[edge.to]),
+                                edge.path});
     }
   }
-  if (!regionSelectionActive_ && !studyBaselineActive_) select(-1);
+  if (!regionSelectionActive_ && !studyBaselineActive_ && !pointFocus_) select(-1);
   updateRegionHighlights();
 }
 void MedicalView::linkSliceRegion() {
@@ -161,552 +152,301 @@ void MedicalView::linkSlicePoint(glm::ivec2 sample) {
   openExploration_ = true;
 }
 void MedicalView::select(int node) {
-  deactivateStudyBaseline();
-  studyMetrics_.reset();
-  if (node >= 0 && !branches_) studySelectionChanged();
-  clearRegionSelection();
-  updateRegionHighlights();
-  if (branches_) {
-    selectBranch(
-        node < 0 ? -1
-                 : static_cast<int>(
-                       branchTransfer_->representative
-                           [branches_->nodeBranch[visibleNodes_.at(node)]]));
-    return;
-  }
   selected_ = node;
-  const auto *members = node < 0 ? nullptr : &visible_.nodes.at(node).members;
-  volumeRenderer_.select(organ_, members);
-  if (members && !members->empty()) {
-    std::vector<unsigned> perSlice(organ_.dimensions.z, 0);
-    for (unsigned id : *members)
-      ++perSlice[organ_.coordinates(id).z];
-    slice_ = static_cast<int>(
-        std::max_element(perSlice.begin(), perSlice.end()) - perSlice.begin());
-    sweep_ = std::clamp((visible_.nodes[node].position.y - organ_.minimum) /
-                            std::max(0.001f, organ_.maximum - organ_.minimum),
-                        0.f, 1.f);
-    playing_ = false;
+  selectedBranch_ = -1;
+  volumeRenderer_.selectBranch(-1);
+  const auto *members = node >= 0 && !trilinear_ ? &visible_.nodes.at(node).members : nullptr;
+  if (!trilinear_) volumeRenderer_.select(organ_, members);
+  updateNodeAppearance();
+  if (node < 0) return;
+
+  std::vector<unsigned> perSlice(organ_.dimensions.z, 0);
+  const auto slab = unsigned(organ_.dimensions.x) * unsigned(organ_.dimensions.y);
+  if (trilinear_) {
+    // The clicked critical node remains the selection. Its owning branch
+    // supplies the spatial support for the continuous renderer.
+    const auto id = visibleNodes_.at(node);
+    selectedBranch_ = static_cast<int>(branches_->nodeBranch.at(id));
+    volumeRenderer_.selectBranch(selectedBranch_);
+    std::vector<unsigned> criticalPerSlice(perSlice.size(), 0);
+    for (std::size_t i = 0; i < exploration_->nativeBranch.size(); ++i) {
+      if (exploration_->nativeBranch[i] != unsigned(selectedBranch_)) continue;
+      ++perSlice[i / slab];
+      const auto region = trilinear_->vertexRegions[i];
+      if (region.kind == ContourRegion::Kind::Node && region.index == id)
+        ++criticalPerSlice[i / slab];
+    }
+    if (std::any_of(criticalPerSlice.begin(), criticalPerSlice.end(), [](unsigned n) { return n != 0; }))
+      perSlice = std::move(criticalPerSlice);
+  } else {
+    for (auto member : *members) ++perSlice[member / slab];
   }
+  const auto mostSamples = std::max_element(perSlice.begin(), perSlice.end());
+  if (*mostSamples) slice_ = static_cast<int>(mostSamples - perSlice.begin());
 }
+
+void MedicalView::updateNodeAppearance() {
+  const auto appearance = nodeTransfers_.find(selectedElement());
+  volumeRenderer_.nodeTransfer(appearance == nodeTransfers_.end() ? nullptr : &appearance->second);
+}
+
 bool MedicalView::frame(int fw, int fh) {
-  // Capture before ImGui dismisses a popup or the slice gesture is cancelled.
-  capturesEscape_ = sliceRegionDragging_ || ImGui::GetIO().WantCaptureKeyboard ||
+  const auto &io = ImGui::GetIO();
+  capturesEscape_ = io.WantCaptureKeyboard ||
       ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
   receiveContinuousMeasures();
   receiveResult();
-  const auto &io = ImGui::GetIO();
+
   const auto size = io.DisplaySize;
   const bool busy = pending_.valid();
-  bool back = false;
   panel("CT header", {12, 12}, {size.x - 24, 150});
-  if (ImGui::Button("Teaching surfaces"))
-    back = true;
+  const bool back = ImGui::Button("Teaching surfaces");
   ImGui::SameLine();
-  ImGui::TextUnformatted("CT exploration");
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Case...")) ImGui::OpenPopup("Medical cases");
+  if (ImGui::Button("Load CT case...")) ImGui::OpenPopup("Medical cases");
+  if (caseNumber_ >= 0) {
+    ImGui::SameLine();
+    ImGui::Text("Case %d", caseNumber_);
+  }
   studyCaseEditor();
+
   ImGui::BeginDisabled(busy);
-  ImGui::SetNextItemWidth(200);
-  ImGui::BeginDisabled(fullCT_);
-  if (ImGui::BeginCombo("ROI organ", source_ ? organName(*source_, label_) : organName(label_))) {
-    if (source_)
-      for (int label : source_->organs)
-        if (ImGui::Selectable(organName(*source_, label), label_ == label)) {
-          label_ = label;
-          request();
-        }
+  constexpr const char *algorithms[]{"Contour tree (trilinear)", "Merge tree (TTK)",
+      "Split tree (TTK)", "Reeb graph (TTK)"};
+  ImGui::SetNextItemWidth(245);
+  if (ImGui::BeginCombo("Algorithm", mode_ == 0 ? "Mapper" : algorithms[mode_ == 5 ? 0 : mode_])) {
+    for (int i = 0; i < 4; ++i) {
+      const int mode = i == 0 ? 5 : i;
+      if (ImGui::Selectable(algorithms[i], mode_ == mode) && mode_ != mode) {
+        mode_ = mode;
+        request(false, true);
+      }
+    }
     ImGui::EndCombo();
   }
-  ImGui::EndDisabled();
-  if (mode_ != 5) {
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(260);
-    if (ImGui::Combo("Field", &field_,
-                     "CT intensity (HU)\0Superior height (mm)\0"))
-      request();
-  }
-  ImGui::SetNextItemWidth(270);
-  // Keep existing mode IDs; the retired mode's slot is not a selectable option.
-  int graphMode = mode_ == 5 ? 4 : mode_;
-  if (ImGui::Combo(
-          "Graph", &graphMode,
-          "Mapper\0Merge tree (sublevels)\0Split tree (superlevels)\0Reeb "
-           "preview (band adjacency)\0Contour tree (trilinear)\0")) {
-    mode_ = graphMode == 4 ? 5 : graphMode;
-    request();
-  }
-  if (mode_ == 0 || mode_ == 3) {
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(72);
-    ImGui::SliderInt("Bands", &intervals_, 4, 64);
-    if (mode_ == 0) {
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(72);
-      ImGui::SliderFloat("Overlap", &overlap_, 0.1f, 0.49f, "%.2f");
-    }
+  ImGui::SameLine();
+  if (ImGui::Button("Compute graph")) {
+    if (mode_ == 5 && loaded_ && analysisSource_) requestTree(false);
+    else request(false, false);
   }
   ImGui::SameLine();
-  if (ImGui::Button(mode_ == 5 ? "Compute tree" : "Recompute"))
-    request(false, false);
-  ImGui::SameLine();
-  if (ImGui::Button("Domain / ROI...")) ImGui::OpenPopup("Analysis domain");
-  const float domainWidth = std::min(460.f, size.x - 32);
-  ImGui::SetNextWindowSizeConstraints({domainWidth, 0}, {domainWidth, size.y - 32});
+  ImGui::BeginDisabled(!source_);
+  if (ImGui::Button("Analysis box...")) {
+    // Initialise draft state from current mode.
+    if (fullCT_)
+      draftRoiMode_ = 1;
+    else if (customBox_)
+      draftRoiMode_ = 2;
+    else
+      draftRoiMode_ = 0;
+    draftLabel_ = label_;
+    draftBounds_ = loaded_ ? VolumeBox{organ_.offset, organ_.offset + organ_.dimensions}
+                           : VolumeBox{{0, 0, 0}, source_->dimensions};
+    ImGui::OpenPopup("Analysis domain");
+  }
   if (ImGui::BeginPopup("Analysis domain")) {
-    int region = fullCT_ ? 2 : customBox_ ? 1 : 0;
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Region").x - ImGui::GetStyle().ItemInnerSpacing.x);
-    if (ImGui::Combo("Region", &region, "Organ box\0Custom box\0Full CT (expensive)\0")) {
-      fullCT_ = region == 2;
-      customBox_ = region == 1;
-      if (customBox_ && loaded_) customBounds_ = {organ_.offset, organ_.offset + organ_.dimensions};
-    }
-    if (region == 0) {
-      ImGui::SetNextItemWidth(240);
-      ImGui::SliderFloat("Margin", &roiMarginMm_, 0, 100, "%.1f mm");
-      if (source_ && source_->listSegmentation && (label_ == 1 || label_ == 2)) {
-        ImGui::Checkbox("Include liver + tumor", &includeRelatedLabels_);
-        if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
-          ImGui::SetTooltip("Off: bound only the selected label. All CT samples inside the box remain included.");
+    ImGui::TextUnformatted("ROI mode");
+    ImGui::RadioButton("Organ / segmentation", &draftRoiMode_, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("Full CT", &draftRoiMode_, 1);
+    ImGui::SameLine();
+    ImGui::RadioButton("Manual box", &draftRoiMode_, 2);
+    ImGui::Separator();
+
+    bool valid = true;
+    if (draftRoiMode_ == 0) {
+      // ── Organ / segmentation ROI ─────────────────────────────────────────
+      if (source_->organs.empty()) {
+        ImGui::TextWrapped("No segmentation labels found in this case. "
+                           "Load a case that includes a label file, or choose "
+                           "Full CT / Manual box.");
+        valid = false;
+      } else {
+        // Build a human-readable combo from the labels present in this CT.
+        const auto &organs = source_->organs;
+        ImGui::SetNextItemWidth(200);
+        if (ImGui::BeginCombo("Segmentation label",
+                              organName(*source_, draftLabel_))) {
+          for (int i = 0; i < static_cast<int>(organs.size()); ++i) {
+            const int lbl = organs[i];
+            char entry[64];
+            std::snprintf(entry, sizeof(entry), "%s (label %d)",
+                          organName(*source_, lbl), lbl);
+            if (ImGui::Selectable(entry, lbl == draftLabel_))
+              draftLabel_ = lbl;
+          }
+          ImGui::EndCombo();
+        }
+        ImGui::SliderFloat("Margin (mm)", &roiMarginMm_, 0.f, 60.f, "%.0f mm");
+        ImGui::Checkbox("Include related labels (liver + tumour)",
+                        &includeRelatedLabels_);
+        ImGui::TextWrapped("The ROI box will be derived automatically from the "
+                           "voxels annotated as \"%s\".",
+                           organName(*source_, draftLabel_));
       }
-    } else if (region == 1) {
-      ImGui::TextUnformatted("Start (x, y, z)");
-      ImGui::SetNextItemWidth(-1);
-      ImGui::InputInt3("##First sample", &customBounds_.low.x);
-      ImGui::TextUnformatted("End, exclusive (x, y, z)");
-      ImGui::SetNextItemWidth(-1);
-      ImGui::InputInt3("##End exclusive", &customBounds_.high.x);
+    } else if (draftRoiMode_ == 1) {
+      // ── Full CT ──────────────────────────────────────────────────────────
+      ImGui::TextWrapped("The entire CT volume will be used as the analysis domain.");
+    } else {
+      // ── Manual box ───────────────────────────────────────────────────────
+      ImGui::InputInt3("First voxel (x, y, z)", &draftBounds_.low.x);
+      ImGui::InputInt3("End, exclusive (x, y, z)", &draftBounds_.high.x);
+      for (int axis = 0; axis < 3; ++axis)
+        valid &= draftBounds_.low[axis] >= 0 &&
+                 draftBounds_.high[axis] <= source_->dimensions[axis] &&
+                 draftBounds_.low[axis] <= draftBounds_.high[axis] - 2LL;
+      ImGui::Text("CT size: %d x %d x %d", source_->dimensions.x,
+                  source_->dimensions.y, source_->dimensions.z);
+      ImGui::TextUnformatted("Use at least two voxels per axis.");
     }
-    bool validBox = true;
-    if (source_ && region == 1)
-      for (int a = 0; a < 3; ++a) {
-        const bool validAxis = customBounds_.low[a] >= 0 &&
-            customBounds_.low[a] <= source_->dimensions[a] - 2 &&
-            customBounds_.high[a] >= customBounds_.low[a] + 2 &&
-            customBounds_.high[a] <= source_->dimensions[a];
-        if (!validAxis && validBox)
-          ImGui::TextWrapped("%c: use 0 <= start < end <= %d, with at least 2 samples.",
-                             'X' + a, source_->dimensions[a]);
-        validBox &= validAxis;
-      }
-    if (region == 2) ImGui::TextDisabled("Analyzes the entire acquisition.");
-    ImGui::Spacing();
-    ImGui::BeginDisabled(!validBox);
-    if (ImGui::Button(mode_ == 5 ? "Preview domain" : "Apply domain")) {
+
+    ImGui::Separator();
+    ImGui::BeginDisabled(!valid);
+    if (ImGui::Button("Apply")) {
+      fullCT_    = (draftRoiMode_ == 1);
+      customBox_ = (draftRoiMode_ == 2);
+      if (draftRoiMode_ == 0) label_ = draftLabel_;
+      if (draftRoiMode_ == 2) customBounds_ = draftBounds_;
+      request(false, false);
       ImGui::CloseCurrentPopup();
-      request();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
-    if (ImGui::CollapsingHeader("Cache")) {
-      if (!treeCacheStatus_.empty()) ImGui::TextWrapped("%s", treeCacheStatus_.c_str());
-      ImGui::TextWrapped("Computed topology is reused for the same field, box and algorithm parameters. CT loading and GPU uploads are separate.");
-      ImGui::BeginDisabled(!validBox);
-      if (ImGui::Button(mode_ == 5 ? "Rebuild tree (ignore cache)" : "Rebuild analysis (ignore cache)")) {
-        ImGui::CloseCurrentPopup();
-        request(true, false);
-      }
-      ImGui::EndDisabled();
-    }
-    if (ImGui::CollapsingHeader("ROI help")) {
-      ImGui::TextWrapped("All samples inside the box are analyzed. Custom bounds use original CT indices, "
-                        "not millimeters. Changing the box can change the tree.");
-      ImGui::TextWrapped("Margins add context; they are not clinical safety margins.");
-    }
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
   ImGui::EndDisabled();
+  ImGui::EndDisabled();
+
   if (busy) {
-    ImGui::TextUnformatted(mode_ == 5 && !treePending_ ? "Loading CT preview..." : "Computing on a worker thread...");
+    ImGui::TextUnformatted(treePending_ || mode_ != 5 ? "Computing graph..." : "Loading CT...");
     if (treePending_ && buildState_) {
-      const char *stages[]{"Cells", "Exact ordering", "Join sweep", "Split sweep", "Combination", "Ownership", "Measures",
-                           "Cache fingerprint", "Reading cache", "Writing cache"};
-      const auto done = buildState_->completed.load(), total = buildState_->total.load();
-      ImGui::SameLine();
-      ImGui::Text("%s: %zu / %zu", stages[unsigned(buildState_->stage.load())], done, total);
+      const auto complete = buildState_->completed.load(), total = buildState_->total.load();
+      if (total) {
+        ImGui::SameLine();
+        ImGui::Text("%zu / %zu", complete, total);
+      }
       ImGui::SameLine();
       if (ImGui::SmallButton("Cancel")) buildState_->cancel = true;
     }
-  }
-  else if (!error_.empty()) {
+  } else if (!error_.empty()) {
     ImGui::TextWrapped("%s", error_.c_str());
-    if (ImGui::Button("Retry"))
-      request();
+    if (mode_ == 5 && fullCT_ && loaded_)
+      ImGui::TextUnformatted("Use Analysis box to compute the trilinear tree on a smaller region.");
   } else if (loaded_) {
-    ImGui::Text("%u samples | Box %d x %d x %d | %s", organ_.count,
-        organ_.dimensions.x, organ_.dimensions.y, organ_.dimensions.z,
-        mode_ == 5 && !trilinear_ ? "CT preview only" :
-        trilinear_ ? treeCacheHit_ ? "Tree: cached" : "Tree: computed" : "Graph ready");
-    if (ImGui::IsItemHovered()) {
-      ImGui::BeginTooltip();
-      ImGui::Text("Original index offset: %d, %d, %d", organ_.offset.x, organ_.offset.y, organ_.offset.z);
-      ImGui::Text("Full graph: %zu nodes / %zu edges / %d cycles", graph_.nodes.size(), graph_.edges.size(), graphCycles_);
-      ImGui::Text("Visible: %zu nodes / %zu edges | %.0f FPS", visible_.nodes.size(), visible_.edges.size(), io.Framerate);
-      if (!graph_.nodes.empty()) ImGui::Text("Analysis: %.0f ms", computeMs_);
-      ImGui::EndTooltip();
-    }
+    ImGui::Text("%d x %d x %d voxels | %s", organ_.dimensions.x, organ_.dimensions.y,
+        organ_.dimensions.z, graph_.nodes.empty() ? "CT ready" :
+        treeCacheHit_ ? "Graph loaded from cache" : "Graph computed");
   }
   ImGui::End();
-  if (!loaded_)
-    return back;
+  if (!loaded_) return back;
 
-  const float leftWidth = showGraph_ ? (size.x - 36) * 0.52f : size.x - 24;
-  const float contentHeight = std::max(120.f, size.y - 405);
+  const float leftWidth = (size.x - 36) * 0.52f;
+  const float contentHeight = std::max(120.f, size.y - 332);
   const ImVec2 volumePos(12, 174), volumeSize(leftWidth, contentHeight * 0.59f);
   const ImVec2 slicePos(12, volumePos.y + volumeSize.y + 8),
       sliceSize(leftWidth, contentHeight * 0.41f - 8);
   const ImVec2 graphTitlePos(leftWidth + 24, 174);
-  const bool hasGraph = mode_ != 5 || bool(trilinear_);
-  const float axisGutter = !hasGraph ? 0.f : 88.f;
-  const ImVec2 graphPos(leftWidth + 24 + axisGutter, 234);
-  const ImVec2 graphSize(std::max(1.f, size.x - leftWidth - 36 - axisGutter),
-                         contentHeight - 60);
-  const auto inside = [&](ImVec2 pos, ImVec2 sz) {
-    return io.MousePos.x >= pos.x && io.MousePos.x < pos.x + sz.x &&
-           io.MousePos.y >= pos.y && io.MousePos.y < pos.y + sz.y;
+  const ImVec2 graphPos(leftWidth + 24 + 76, 212);
+  const ImVec2 graphSize(std::max(1.f, size.x - graphPos.x - 12), contentHeight - 38);
+  const bool hasGraph = !visible_.nodes.empty();
+  const auto inside = [&](ImVec2 pos, ImVec2 extent) {
+    return io.MousePos.x >= pos.x && io.MousePos.x < pos.x + extent.x &&
+           io.MousePos.y >= pos.y && io.MousePos.y < pos.y + extent.y;
   };
-  const float range = std::max(1.f, organ_.maximum - organ_.minimum);
-  const bool viewMotion =
-      !io.WantCaptureMouse &&
-      (inside(volumePos, volumeSize) || (showGraph_ && inside(graphPos, graphSize)) ||
-       inside(slicePos, sliceSize)) &&
-      (ImGui::IsMouseDragging(ImGuiMouseButton_Left) || io.MouseWheel != 0);
-  const auto displaySettings = [&] {
-    if (viewMotion || ImGui::IsAnyItemActive() || playing_)
-      volumeInteractionUntil_ = ImGui::GetTime() + 0.15;
-    return ImGui::GetTime() < volumeInteractionUntil_
-               ? renderSettings_.forInteraction() : renderSettings_;
-  };
-  volumeRenderer_.topologyEnabled(trilinear_ && topologyRendering_ && !studyBaselineActive_);
-  volumeRenderer_.anatomicalContext(showLiverContext_, liverContextExtinction_);
-  const float sliceAspect = glm::length(glm::vec3(organ_.voxelToPatient[0])) * organ_.dimensions.x /
-      (glm::length(glm::vec3(organ_.voxelToPatient[1])) * organ_.dimensions.y);
-  const float sliceCorrection = (sliceSize.x / sliceSize.y) / sliceAspect;
-  const auto sliceUv = [&] {
-    return glm::vec2((io.MousePos.x - slicePos.x) / sliceSize.x,
-                     1 - (io.MousePos.y - slicePos.y) / sliceSize.y);
-  };
+  const auto graphExtent = glm::vec2(graphSize.x, graphSize.y);
   if (!io.WantCaptureMouse) {
-    if (hasGraph && regionalWorkflow_ && !io.KeyCtrl && !io.KeyShift &&
-        inside(slicePos, sliceSize) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      if (const auto p = sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection))
-        linkSlicePoint(*p);
-    }
-    if (hasGraph && io.KeyCtrl && !io.KeyShift && inside(slicePos, sliceSize) &&
-        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      if (const auto p = sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection))
-        linkGuidedSlice(*p);
-    }
-    if (hasGraph && io.KeyShift && !io.KeyCtrl && inside(slicePos, sliceSize) &&
-        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      if (const auto p = sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection)) {
-        sliceRegionStart_ = *p;
-        labelSlice_.reset();
-        labelLinkStatus_.clear();
-        sliceRegion_ = SliceRegion{glm::ivec3(*p, slice_), glm::ivec3(*p, slice_)};
-        sliceRegionDragging_ = true;
-        regionOwners_.clear();
-        updateRegionHighlights();
-      }
-    }
     if (inside(volumePos, volumeSize)) {
       if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
         camera_.yaw -= io.MouseDelta.x * 0.008f;
-        camera_.pitch =
-            std::clamp(camera_.pitch + io.MouseDelta.y * 0.008f, -1.4f, 1.4f);
+        camera_.pitch = std::clamp(camera_.pitch + io.MouseDelta.y * 0.008f, -1.4f, 1.4f);
       }
-      camera_.distance =
-          std::clamp(camera_.distance - io.MouseWheel * 0.35f, 3.8f, 12.f);
+      camera_.distance = std::clamp(camera_.distance - io.MouseWheel * 0.35f, 3.8f, 12.f);
     }
-    if (inside(slicePos, sliceSize) && !sliceRegionDragging_)
-      slice_ = std::clamp(slice_ + static_cast<int>(io.MouseWheel), 0,
-                          organ_.dimensions.z - 1);
-    if (hasGraph && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-      const bool inSlice = inside(slicePos, sliceSize);
-      if (inSlice && !branches_) {
-        if (const auto p = sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection))
-          linkSlicePoint(*p);
-      } else if (trilinear_ && topologyRendering_ &&
-                 (inSlice || inside(volumePos, volumeSize))) {
-        const auto pos = inSlice ? slicePos : volumePos;
-        const auto sz = inSlice ? sliceSize : volumeSize;
-        const glm::vec2 uv((io.MousePos.x - pos.x) / sz.x,
-                           1 - (io.MousePos.y - pos.y) / sz.y);
-        const float sx = fw / size.x, sy = fh / size.y;
-        const int originalSlice = slice_;
-        selectBranch(volumeRenderer_.pick(
-            uv,
-            {int(pos.x * sx), int((size.y - pos.y - sz.y) * sy), int(sz.x * sx),
-             int(sz.y * sy)},
-            camera_, topologyCenter_, topologyWidth_, opacity_,
-            inSlice ? slice_ : -1, displaySettings(),
-            glm::mix(organ_.minimum, organ_.maximum, sweep_),
-            range / intervals_ * 0.15f, band_));
-        if (inSlice)
-          slice_ = originalSlice;
-      }
-    }
-    if (showGraph_ && hasGraph && inside(graphPos, graphSize)) {
+    if (inside(slicePos, sliceSize))
+      slice_ = std::clamp(slice_ + static_cast<int>(io.MouseWheel), 0, organ_.dimensions.z - 1);
+    if (hasGraph && inside(graphPos, graphSize)) {
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         graphDragging_ = true;
         graphMoved_ = false;
       }
       if (io.MouseWheel != 0)
-        graphView_.zoomAt(
-            std::exp(io.MouseWheel * 0.2f),
-            {io.MousePos.x - graphPos.x, io.MousePos.y - graphPos.y},
-            {graphSize.x, graphSize.y});
+        graphView_.zoomAt(std::exp(io.MouseWheel * .2f),
+            {io.MousePos.x - graphPos.x, io.MousePos.y - graphPos.y}, graphExtent);
     }
-    if (showGraph_ && graphDragging_ && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+    if (graphDragging_ && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
       graphMoved_ = true;
-      graphView_.pan({io.MouseDelta.x, io.MouseDelta.y},
-                     {graphSize.x, graphSize.y});
+      graphView_.pan({io.MouseDelta.x, io.MouseDelta.y}, graphExtent);
     }
-    if (showGraph_ && graphDragging_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-      if (!graphMoved_ && inside(graphPos, graphSize)) {
-        const glm::vec2 pixel(io.MousePos.x - graphPos.x,
-                              io.MousePos.y - graphPos.y);
-        {
-          const auto p = graphView_.position(pixel, {graphSize.x, graphSize.y},
-                                             organ_.minimum, organ_.maximum);
-          const auto b = graphView_.bounds(organ_.minimum, organ_.maximum);
-          const glm::vec2 units((b.y - b.x) / graphSize.x,
-                                (b.w - b.z) / graphSize.y);
-          int closest = -1;
-          float distance = 12;
-          for (unsigned i = 0; i < visible_.nodes.size(); ++i) {
-            const float d =
-                glm::length((visible_.nodes[i].position - p) / units);
-            if (d < distance) {
-              distance = d;
-              closest = static_cast<int>(i);
-            }
-          }
-          if (branches_ && closest < 0) {
-            int branch = -1;
-            float best = 10;
-            for (unsigned i = 0; i < visible_.edges.size(); ++i) {
-              const auto &edge = visible_.edges[i];
-              const auto a = (visible_.nodes[edge.from].position - p) / units;
-              const auto d = (visible_.nodes[edge.to].position -
-                              visible_.nodes[edge.from].position) /
-                             units;
-              const float t = glm::clamp(
-                  -glm::dot(a, d) / std::max(1e-10f, glm::dot(d, d)), 0.f, 1.f);
-              const float distance = glm::length(a + t * d);
-              if (distance < best) {
-                best = distance;
-                branch = visibleBranches_[i];
-              }
-            }
-            selectBranch(branch);
-          } else
-            select(closest);
+    if (graphDragging_ && !graphMoved_ && inside(graphPos, graphSize) &&
+        ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+      const auto p = graphView_.position({io.MousePos.x - graphPos.x, io.MousePos.y - graphPos.y},
+          graphExtent, organ_.minimum, organ_.maximum);
+      const auto bounds = graphView_.bounds(organ_.minimum, organ_.maximum);
+      const glm::vec2 units((bounds.y - bounds.x) / graphSize.x, (bounds.w - bounds.z) / graphSize.y);
+      int closest = -1;
+      float distance = 12.f;
+      for (unsigned i = 0; i < visible_.nodes.size(); ++i) {
+        const float candidate = glm::length((visible_.nodes[i].position - p) / units);
+        if (candidate < distance) {
+          distance = candidate;
+          closest = static_cast<int>(i);
         }
       }
-      graphDragging_ = false;
+      select(closest);
     }
   }
-  if (sliceRegionDragging_) {
-    if (io.WantCaptureMouse || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-      sliceRegionDragging_ = false;
-      sliceRegion_.reset();
-      linkSliceRegion();
-    } else {
-      const auto p = *sliceNativeSample(sliceUv(), glm::ivec2(organ_.dimensions), sliceCorrection, true);
-      sliceRegion_->low = glm::ivec3(glm::min(sliceRegionStart_, p), slice_);
-      sliceRegion_->high = glm::ivec3(glm::max(sliceRegionStart_, p), slice_);
-      if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        sliceRegionDragging_ = false;
-        linkSliceRegion();
-        if (regionalWorkflow_) openExploration_ = true;
-      }
-    }
-  }
-  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
-    graphDragging_ = false;
-  panel("CT controls", {12, size.y - 219}, {size.x - 24, 207});
-  ImGui::Columns(2, "CT control columns", false);
-  analysisControls();
-  const float threshold = glm::mix(organ_.minimum, organ_.maximum, sweep_);
-  ImGui::NextColumn();
-  displayControls(range);
-  ImGui::Columns(1);
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) graphDragging_ = false;
+
+  panel("CT controls", {12, size.y - 146}, {size.x - 24, 134});
+  ImGui::BeginDisabled(busy);
+  displayControls();
+  ImGui::EndDisabled();
   ImGui::End();
 
-  if (branches_)
-    branchEditor();
-  studyEditor();
-
-  const auto vp = [&](ImVec2 p, ImVec2 s) {
+  const auto viewport = [&](ImVec2 p, ImVec2 extent) {
     const float sx = fw / size.x, sy = fh / size.y;
-    return Viewport{static_cast<int>(p.x * sx),
-                    static_cast<int>((size.y - p.y - s.y) * sy),
-                    std::max(1, static_cast<int>(s.x * sx)),
-                    std::max(1, static_cast<int>(s.y * sy))};
+    return Viewport{int(p.x * sx), int((size.y - p.y - extent.y) * sy),
+                    std::max(1, int(extent.x * sx)), std::max(1, int(extent.y * sy))};
   };
-  const float bandWidth = range / intervals_ * 0.15f;
+  volumeRenderer_.topologyEnabled(bool(trilinear_));
   volumeRenderer_.segmentationGuide(segmentationGuide_);
-  volumeRenderer_.hybridSettings(hybridSettings_);
-  try {
-  volumeRenderer_.draw(
-      vp(volumePos, volumeSize), camera_,
-       trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyCenter_ : center_,
-       trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyWidth_ : width_, opacity_,
-      threshold, bandWidth, band_, -1, false, displaySettings());
-  } catch (const std::exception &error) {
-    if (!hybridSettings_.enabled) throw;
-    hybridError_ = error.what();
-    hybridSettings_.enabled = false;
-    volumeRenderer_.hybridSettings(hybridSettings_);
-    volumeRenderer_.draw(vp(volumePos, volumeSize), camera_,
-         trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyCenter_ : center_,
-         trilinear_ && topologyRendering_ && !studyBaselineActive_ ? topologyWidth_ : width_, opacity_,
-        threshold, bandWidth, band_, -1, false, displaySettings());
-  }
-  volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, center_, width_,
-                       opacity_, threshold, bandWidth, band_, slice_);
+  if (!io.WantCaptureMouse && (inside(volumePos, volumeSize) || inside(graphPos, graphSize)) &&
+      (ImGui::IsMouseDragging(ImGuiMouseButton_Left) || io.MouseWheel != 0))
+    volumeInteractionUntil_ = ImGui::GetTime() + .15;
+  const auto settings = ImGui::GetTime() < volumeInteractionUntil_
+                      ? renderSettings_.forInteraction() : renderSettings_;
+  volumeRenderer_.draw(viewport(volumePos, volumeSize), camera_, center_, width_, opacity_,
+                       0, 0, false, -1, false, settings);
+  volumeRenderer_.draw(viewport(slicePos, sliceSize), camera_, center_, width_, opacity_,
+                       0, 0, false, slice_, false, settings);
   if (treePending_ && !previewFrameReported_) {
     std::cout << "CT preview rendered while topology pending\n";
     previewFrameReported_ = true;
   }
-  const bool materialTree = trilinear_ && topologyRendering_ && !studyBaselineActive_;
-  if (showGraph_ && hasGraph) {
-    auto edgeHighlights = regionEdgeHighlights_;
-    if (materialTree && selectedBranch_ >= 0)
-      for (unsigned e = 0; e < visibleBranches_.size(); ++e)
-        if (visibleBranches_[e] == unsigned(selectedBranch_)) edgeHighlights[e] = 2;
-    std::function<glm::vec4(unsigned, float)> material;
-    unsigned materialEdge = std::numeric_limits<unsigned>::max();
-    const TransferFunction *materialTf = nullptr;
-    if (materialTree) material = [&](unsigned edge, float hu) {
-      if (edge != materialEdge) {
-        const int source = branchTransfer_->source(visibleBranches_.at(edge), *branches_);
-        materialTf = source < 0 ? &transfer_ : &*branchTransfer_->overrides[source];
-        materialEdge = edge;
-      }
-      return materialTf->sampleScalar(hu, topologyCenter_, topologyWidth_);
-    };
-    graphRenderer_.drawGraph(vp(graphPos, graphSize), visible_, organ_.minimum,
-                             organ_.maximum, threshold, false, selected_,
-                              mode_ == 0, graphView_, regionNodeHighlights_, edgeHighlights, material);
-  }
-  // Scene annotations belong above the OpenGL image, but below every ImGui window.
+  if (hasGraph)
+    graphRenderer_.drawGraph(viewport(graphPos, graphSize), visible_, organ_.minimum, organ_.maximum,
+                             0, false, selected_, false, graphView_, {}, {}, {}, false);
+
   auto *text = ImGui::GetBackgroundDrawList();
-  if (showGraph_ && branches_ && selectedBranch_ >= 0 && !materialTree) {
-    const auto bounds = graphView_.bounds(organ_.minimum, organ_.maximum);
-    const auto screen = [&](unsigned node) {
-      const auto p = visible_.nodes[node].position;
-      const glm::vec2 uv((p.x - bounds.x) / (bounds.y - bounds.x),
-                         (p.y - bounds.z) / (bounds.w - bounds.z));
-      return ImVec2(graphPos.x + uv.x * graphSize.x,
-                    graphPos.y + (1 - uv.y) * graphSize.y);
-    };
-    text->PushClipRect(
-        graphPos, {graphPos.x + graphSize.x, graphPos.y + graphSize.y}, true);
-    for (unsigned i = 0; i < visible_.edges.size(); ++i)
-      if (visibleBranches_[i] == static_cast<unsigned>(selectedBranch_)) {
-        const auto &edge = visible_.edges[i];
-        text->AddLine(screen(edge.from), screen(edge.to),
-                      IM_COL32(255, 194, 76, 255), 3.f);
-      }
-    text->PopClipRect();
-  }
-  if (sliceRegion_ && sliceRegion_->low.z <= slice_ && slice_ <= sliceRegion_->high.z) {
-    const auto screen = [&](glm::vec2 p) {
-      const auto uv = sliceScreenUv(p / glm::vec2(organ_.dimensions), sliceCorrection);
-      return ImVec2(slicePos.x + uv.x * sliceSize.x, slicePos.y + (1 - uv.y) * sliceSize.y);
-    };
-    text->PushClipRect(slicePos, {slicePos.x + sliceSize.x, slicePos.y + sliceSize.y}, true);
-    if (labelSlice_) {
-      for (int y = sliceRegion_->low.y; y <= sliceRegion_->high.y; ++y)
-        for (int x = sliceRegion_->low.x; x <= sliceRegion_->high.x; ++x) {
-          if (!labelSlice_->contains({x, y, slice_})) continue;
-          for (int axis = 0; axis < 2; ++axis) for (int sign : {-1, 1}) {
-            glm::ivec3 neighbor(x, y, slice_); neighbor[axis] += sign;
-            if (labelSlice_->contains(neighbor)) continue;
-            glm::vec2 a(x, y), b(x, y);
-            a[axis] += sign > 0 ? 1 : 0;
-            b = a; b[1-axis] += 1;
-            text->AddLine(screen(a), screen(b), IM_COL32(100, 195, 255, 255), 2.f);
-          }
-        }
-    } else text->AddRect(screen({sliceRegion_->low.x, sliceRegion_->high.y + 1}),
-                  screen({sliceRegion_->high.x + 1, sliceRegion_->low.y}), IM_COL32(100, 195, 255, 255), 0.f, 2.f);
-    text->PopClipRect();
-  }
-  const auto caption = [&](ImVec2 p, const char *title) {
+  const auto caption = [&](ImVec2 pos, const char *title) {
     const auto extent = ImGui::CalcTextSize(title);
-    text->AddRectFilled({p.x + 8, p.y + 4},
-                        {p.x + extent.x + 16, p.y + extent.y + 12},
+    text->AddRectFilled({pos.x + 8, pos.y + 4}, {pos.x + extent.x + 16, pos.y + extent.y + 12},
                         IM_COL32(14, 20, 28, 225));
-    text->AddText({p.x + 12, p.y + 8}, IM_COL32(210, 225, 235, 255), title);
+    text->AddText({pos.x + 12, pos.y + 8}, IM_COL32(210, 225, 235, 255), title);
   };
-  caption(volumePos, studyBaselineActive_ ? studyConnected_ ? "Volume / HU + connected" : "Volume / HU interval"
-                    : branches_ && topologyRendering_ ? "Volume / branches" : "Volume");
-  caption({volumePos.x, volumePos.y + volumeSize.y - 26},
-          "Research only");
-  if (renderSettings_.adaptiveQuality &&
-      ImGui::GetTime() < volumeInteractionUntil_)
-    caption({volumePos.x, volumePos.y + volumeSize.y - 50},
-            "Interactive sampling");
-  if ((studyBaselineActive_ ? studyBaselineSamples_ > 0 :
-       selectedBranch_ >= 0 || (regionSelectionActive_ && !selectedRegionIds_.empty())) &&
-      (renderSettings_.revealFocus || renderSettings_.contextOpacity < 1.f))
-    caption({volumePos.x, volumePos.y + 24},
-            "Focus + context");
-  text->PushClipRect(slicePos, {slicePos.x + sliceSize.x, slicePos.y + sliceSize.y}, true);
-  caption(slicePos, regionalWorkflow_ ? "CT | Click: seed | Shift-drag: region | Ctrl-click: guide"
-                                     : "CT slice | Ctrl-click: guide | Shift-drag: region");
-  if (sliceRegion_) {
-    char sliceCaption[120];
-    if (labelSlice_)
-      std::snprintf(sliceCaption, sizeof(sliceCaption), "Label %u | %u samples at k=%d | %u %s linked",
-          unsigned(labelSlice_->label), labelSlice_->samples, sliceRegion_->low.z, regionMatched_, branches_ ? "branches" : "nodes");
-    else std::snprintf(sliceCaption, sizeof(sliceCaption), "Box k=%d..%d | %u visible %s linked",
-                   sliceRegion_->low.z, sliceRegion_->high.z, regionMatched_, branches_ ? "branches" : "nodes");
-    caption({slicePos.x, slicePos.y + 24}, sliceCaption);
-  }
-  if (!labelLinkStatus_.empty()) caption({slicePos.x, slicePos.y + sliceSize.y - 26}, labelLinkStatus_.c_str());
-  text->PopClipRect();
-  if (!showGraph_) return back;
-  caption(graphTitlePos, !hasGraph ? "Topology"
-                         : mode_ == 0 ? "Mapper"
-                         : mode_ == 1 ? "Merge tree"
-                         : mode_ == 2 ? "Split tree"
-                         : mode_ == 3 ? "Reeb preview / approximate"
-                                      : "Contour tree / trilinear");
-  char bounds[120];
-  std::snprintf(bounds, sizeof(bounds), "%.1f .. %.1f %s | %u components",
-                organ_.minimum, organ_.maximum, field_ == 0 ? "HU" : "mm",
-                graphComponents_);
-  caption({graphTitlePos.x, graphTitlePos.y + 22}, mode_ == 5 && !trilinear_
-      ? treePending_ ? "Computing tree..."
-                     : "Compute tree to explore branches."
-       : bounds);
-  if (materialTree)
-    caption({graphTitlePos.x, graphTitlePos.y + 44}, "TF colors | dashed: transparent");
+  caption(volumePos, "Direct volume rendering");
+  caption(slicePos, "Axial CT");
+  caption(graphTitlePos, hasGraph ? "Topology | Click a node" :
+                        busy ? "Computing graph..." : "Compute graph to select a node");
   if (hasGraph) {
-    const auto b = graphView_.bounds(organ_.minimum, organ_.maximum);
-    const int digits = std::clamp(static_cast<int>(std::ceil(-std::log10(
-                                      std::max(1e-6f, (b.w - b.z) / 8)))) +
-                                      1,
-                                  1, 5);
+    const auto bounds = graphView_.bounds(organ_.minimum, organ_.maximum);
     for (int i = 1; i < 8; ++i) {
-      const float value = b.z + (b.w - b.z) * i / 8;
-      if (value < organ_.minimum || value > organ_.maximum)
-        continue;
+      const float value = glm::mix(bounds.z, bounds.w, i / 8.f);
+      if (value < organ_.minimum || value > organ_.maximum) continue;
       char tick[48];
-      std::snprintf(tick, sizeof(tick), "%.*f", digits, value);
-      text->PushClipRect({graphTitlePos.x, graphPos.y},
-                         {graphPos.x - 4, graphPos.y + graphSize.y}, true);
-      text->AddText({graphTitlePos.x + 4, graphPos.y +
-                                              graphSize.y * (1.f - i / 8.f) -
-                                              ImGui::GetFontSize() * 0.5f},
-                    IM_COL32(210, 225, 235, 255), tick);
-      text->PopClipRect();
+      std::snprintf(tick, sizeof(tick), "%.1f %s", value, field_ == 0 ? "HU" : "mm");
+      text->AddText({graphTitlePos.x + 4, graphPos.y + graphSize.y * (1.f - i / 8.f) -
+                        ImGui::GetFontSize() * .5f}, IM_COL32(210, 225, 235, 255), tick);
     }
   }
   return back;

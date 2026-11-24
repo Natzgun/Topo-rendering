@@ -27,6 +27,7 @@ void MedicalView::applyStudyBaseline(bool connected) {
     throw std::invalid_argument("Study seed is outside the current box");
   auto mask = selectHuInterval(organ_, studyHuLow_, studyHuHigh_,
       connected ? std::optional<glm::ivec3>(seed) : std::nullopt);
+  clearPointFocus();
   std::vector<unsigned> members;
   for (unsigned i = 0; i < mask.size(); ++i) if (mask[i]) members.push_back(i);
   volumeRenderer_.selectBranch(-1);
@@ -48,7 +49,9 @@ void MedicalView::applyStudyBaseline(bool connected) {
 std::vector<uint8_t> MedicalView::studySelectionMask() const {
   if (studyBaselineActive_) return studyBaselineMask_;
   std::vector<uint8_t> mask(organ_.mask.size(), 0);
-  if (branches_) {
+  if (pointFocus_) {
+    for (auto member : pointFocus_->members) mask.at(member) = 1;
+  } else if (branches_) {
     if (!regionSelectionActive_ && selectedBranch_ < 0)
       throw std::invalid_argument("Select contour regions or an individual branch first");
     for (unsigned i = 0; i < mask.size(); ++i) {
@@ -76,7 +79,7 @@ void MedicalView::captureStudyRow() {
   if (!studyReference_ || !studySeed_) throw std::invalid_argument("Set a seed and build the 3D reference first");
   const auto mask = studySelectionMask();
   if (studyFingerprint_.empty()) studyFingerprint_ = medicalStudyFingerprint(*source_);
-  const char *algorithms[]{"mapper", "merge", "split", "band-preview"};
+  const char *algorithms[]{"mapper", "ttk-merge", "ttk-split", "ttk-reeb"};
   StudyProtocol p;
   p.trial = studyTrialName_; p.notes = studyNotes_;
   p.seed = studyBaselineActive_ ? appliedStudySeed_ : *studySeed_;
@@ -84,11 +87,29 @@ void MedicalView::captureStudyRow() {
   p.algorithm = studyBaselineActive_ ? p.method :
       mode_ == 5 ? "contour-trilinear" : algorithms[mode_];
   p.interpolant = studyBaselineActive_ ? "native-samples-6-neighbor" :
-      mode_ == 5 ? "native-trilinear" : "native-samples-6-neighbor";
+      mode_ == 5 ? "native-trilinear" : mode_ == 0 ? "native-samples-6-neighbor" : "ttk-piecewise-linear";
   p.field = field_; p.roiMode = computedRoiMode_; p.labelAssistedRoi = computedRoiMode_ == "organ";
   p.guideVisible = segmentationGuide_.enabled && (segmentationGuide_.slice || segmentationGuide_.volume);
   p.usedReferenceForTuning = studyUsedReference_;
   if (studyBaselineActive_) { p.huLow = appliedHuLow_; p.huHigh = appliedHuHigh_; }
+  if (pointFocus_) {
+    p.seed = pointFocus_->seed + organ_.offset;
+    if (pointFocus_->scope == PointScope::Local) {
+      p.method = "hu-local-6";
+      p.algorithm = p.method;
+      p.interpolant = "native-samples-6-neighbor";
+      p.huLow = pointFocus_->huLow; p.huHigh = pointFocus_->huHigh;
+      p.radiusMm = pointFocus_->radiusMm;
+    } else if (const auto point = inspectPoint(pointFocus_->seed)) {
+      if (pointFocus_->scope == PointScope::Branch) {
+        p.method = "original-branch";
+        p.regionIds = {point->branch};
+      } else {
+        p.method = point->region.kind == ContourRegion::Kind::Arc ? "original-arc" : "critical-node";
+        p.regionIds = {point->region.index};
+      }
+    }
+  }
   p.intervals = computedIntervals_; p.overlap = computedOverlap_;
   p.detailCriterion = trilinear_ ? trilinearCriterion_ : 0;
   p.detailThreshold = trilinear_ ? trilinearThreshold_ : persistence_;
@@ -131,7 +152,6 @@ void MedicalView::studyCaseEditor() {
     try { action(); } catch (const std::exception &e) { studyStatus_ = e.what(); }
   };
   ImGui::TextWrapped("Dataset: %s", directory_.c_str());
-  ImGui::Text("Current case: %d | %zu captured session rows retained", caseNumber_, studyRecords_.size());
   ImGui::BeginDisabled(pending_.valid());
   if (caseList_.empty()) run([&] { caseList_ = availableMedicalCases(directory_); });
   if (ImGui::Button("Refresh cases")) run([&] { caseList_ = availableMedicalCases(directory_); });
@@ -149,7 +169,6 @@ void MedicalView::studyCaseEditor() {
     loadStudyCase(caseInput_); ImGui::CloseCurrentPopup();
   });
   ImGui::EndDisabled();
-  ImGui::TextWrapped("Changing case resets seed/reference and the current selection. Captured rows stay in this session.");
   if (!studyStatus_.empty()) ImGui::TextWrapped("%s", studyStatus_.c_str());
   ImGui::EndPopup();
 }

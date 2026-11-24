@@ -21,6 +21,7 @@ VolumeRenderer::VolumeRenderer()
   glGenVertexArrays(1, &vao_);
   glGenTextures(3, textures_);
   glGenTextures(1, &transferTexture_);
+  glGenTextures(1, &nodeTransferTexture_);
   glGenTextures(1, &coverageTexture_);
   glGenTextures(1, &lightingFieldTexture_);
   glGenTextures(1, &anatomicalContextTexture_);
@@ -40,6 +41,7 @@ VolumeRenderer::~VolumeRenderer() {
   glDeleteBuffers(1, &branchSelectionBuffer_);
   glDeleteTextures(3, textures_);
   glDeleteTextures(1, &transferTexture_);
+  glDeleteTextures(1, &nodeTransferTexture_);
   glDeleteTextures(1, &coverageTexture_);
   glDeleteTextures(1, &lightingFieldTexture_);
   glDeleteTextures(1, &anatomicalContextTexture_);
@@ -53,6 +55,19 @@ void VolumeRenderer::transferFunction(const TransferFunction &transfer) {
   const auto table = transfer.table();
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_1D, transferTexture_);
+  glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexImage1D(GL_TEXTURE_1D, 0, GL_RGBA32F, static_cast<GLsizei>(table.size()),
+               0, GL_RGBA, GL_FLOAT, table.data());
+  glActiveTexture(GL_TEXTURE0);
+}
+void VolumeRenderer::nodeTransfer(const TransferFunction *transfer) {
+  hasNodeTransfer_ = transfer != nullptr;
+  if (!transfer) return;
+  const auto table = transfer->table();
+  glActiveTexture(GL_TEXTURE14);
+  glBindTexture(GL_TEXTURE_1D, nodeTransferTexture_);
   glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -168,9 +183,10 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
     throw std::runtime_error("Cannot allocate CT textures");
 }
 void VolumeRenderer::select(const OrganVolume &v,
-                            const std::vector<unsigned> *members) {
+                            const std::vector<unsigned> *members, bool tintVolume) {
   auto mask = v.mask;
   selected_ = members && !members->empty();
+  tintVolumeSelection_ = tintVolume;
   if (members)
     for (unsigned id : *members) {
       if (!mask.at(id))
@@ -297,6 +313,7 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   program.set("bandWidth", bandWidth);
   program.set("showBand", band);
   program.set("hasSelection", selected_);
+  program.set("tintVolumeSelection", tintVolumeSelection_);
   program.set("slice", slice);
   program.set("sublevelOnly", sublevel);
   program.set("aspectCorrection",
@@ -316,6 +333,8 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
 void VolumeRenderer::configureRendering(const Shader &program, const VolumeRenderSettings &settings) {
   program.set("shading", settings.shading);
   program.set("jitter", settings.jitter);
+  program.set("nodeHighlight", settings.nodeHighlight);
+  program.set("hasNodeTransfer", hasNodeTransfer_);
   program.set("smoothMask", settings.smoothMask);
   program.set("contextOpacity", std::clamp(settings.contextOpacity, 0.f, 1.f));
   program.set("desaturateContext", settings.desaturateContext && settings.contextOpacity < 1.f);
@@ -349,6 +368,8 @@ void VolumeRenderer::bindTextures(const Shader &program) {
   bindTexture(program, "maskTexture", 1, GL_TEXTURE_3D, textures_[1]);
   bindTexture(program, "scalarTexture", 2, GL_TEXTURE_3D, textures_[2]);
   bindTexture(program, "transferTexture", 3, GL_TEXTURE_1D, transferTexture_);
+  bindTexture(program, "nodeTransferTexture", 14, GL_TEXTURE_1D,
+              hasNodeTransfer_ ? nodeTransferTexture_ : transferTexture_);
   bindTexture(program, "coverageTexture", 4, GL_TEXTURE_3D, coverageTexture_);
   bindTexture(program, "centerVertices", 5, GL_TEXTURE_3D, topologyTextures_[0]);
   bindTexture(program, "branchRecords", 7, GL_TEXTURE_BUFFER, topologyTextures_[1]);

@@ -49,8 +49,8 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     preview = (root / "preview.ppm").read_bytes()
     magic, size, maximum, pixels = preview.split(b"\n", 3)
     width, height = map(int, size.split())
-    slice_top = int(174 + max(120, height - 405) * .59 + 8)
-    slice_bottom = int(174 + max(120, height - 405))
+    slice_top = int(174 + max(120, height - 332) * .59 + 8)
+    slice_bottom = int(174 + max(120, height - 332))
     colors = set()
     for y in range(slice_top + 10, slice_bottom - 10):
         for x in range(30, int((width - 36) * .52) - 10):
@@ -83,8 +83,8 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         raise AssertionError("Default tree construction still waits for optional continuous measures")
     image = (root / "frame.ppm").read_bytes()
     if not image.startswith(b"P6") or len(image) < 10000:
-        raise AssertionError("Trilinear branch UI did not produce a valid frame")
-    print("PASS full-CT trilinear UI, branch selection and an extremum outside organ labels")
+        raise AssertionError("Trilinear graph UI did not produce a valid frame")
+    print("PASS full-CT trilinear UI, node selection and an extremum outside organ labels")
     if "Tree cache: built and saved" not in result.stdout:
         raise AssertionError(f"Cold viewer did not save its tree: {result.stdout}")
     result = subprocess.run(
@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     )
     if result.returncode or "Continuous measures ready" not in result.stdout:
         raise AssertionError(f"Optional continuous bounds failed: {result.stdout}\n{result.stderr}")
-    print("PASS branch exploration without continuous bounds and explicit optional computation")
+    print("PASS node exploration without continuous bounds and explicit optional computation")
     for extra, expected in [
         (["--roi-margin-mm", "0"], "8 voxels, 2 nodes, 1 edges"),
         (["--roi-margin-mm", "0", "--organ", "2"], "8 voxels, 2 nodes, 1 edges"),
@@ -122,7 +122,16 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     )
     if removed.returncode == 0 or "Expected --medical-mode" not in removed.stderr:
         raise AssertionError("Removed PL medical mode was not rejected")
-    other_modes = ("mapper", "merge", "split", "reeb-preview")
+    write_volume(root / "volume-11.nii.gz", False)
+    unlabeled = subprocess.run(
+        [sys.argv[1], "--ct", "--ct-dir", directory, "--ct-case", "11",
+         "--frames", "3", "--select-node", "1"], capture_output=True, text=True, timeout=60,
+    )
+    if unlabeled.returncode or "45 voxels, 3 nodes, 2 edges" not in unlabeled.stdout:
+        raise AssertionError(f"Default native viewer requires annotations: {unlabeled.stdout}\n{unlabeled.stderr}")
+    print("PASS default native trilinear workflow works on a CT without labels")
+
+    other_modes = ("mapper", "merge", "split", "reeb")
     for mode in other_modes:
         for extra, voxels in [
             (["--roi-margin-mm", "0"], 8),
@@ -195,4 +204,4 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     print("PASS organ-box selection, full CT override and LiST liver/tumor union")
     print("PASS rectangular HU/height/full-CT domains across all medical modes")
     print("PASS persistent tree cache reused across independent viewer processes")
-    print("PASS persistent Mapper/merge/split/band caches for HU, height and full CT")
+    print("PASS persistent Mapper and TTK caches for HU, height and full CT")

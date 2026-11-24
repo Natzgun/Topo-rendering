@@ -59,7 +59,7 @@ int main() {
     const auto height = cropRectangularVolume(v, box, ScalarField::SuperiorHeight);
     require(height.minimum == 35 && height.maximum == 45,
             "Rectangular height field lost patient-space crop translation");
-    for (const auto &graph : {volumeMapper(rectangular, 4, .35f), volumeBandGraph(rectangular, 4),
+    for (const auto &graph : {volumeMapper(rectangular, 4, .35f), volumeReebGraph(rectangular),
                              volumeMergeTree(rectangular, false), volumeMergeTree(rectangular, true)}) {
       std::vector<bool> covered(rectangular.count);
       for (const auto &node : graph.nodes)

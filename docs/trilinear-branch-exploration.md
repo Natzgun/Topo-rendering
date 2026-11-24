@@ -4,7 +4,7 @@
 ordered branches with parent/child relations and native sample ownership.
 The existing branch pruner receives separate exact node-order and HU-persistence
 callbacks: rounded display ranks never decide ordering or HU persistence.
-The original PL constructor retains its behavior.
+The former PL constructor has been removed; the branch pruner remains shared.
 
 ## Defined measures
 

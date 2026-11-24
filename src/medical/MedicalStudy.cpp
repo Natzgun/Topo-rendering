@@ -110,6 +110,7 @@ std::vector<Field> fields(const StudyRecord &r) {
   boolean("guide_visible", r.protocol.guideVisible);
   boolean("reference_used_for_tuning", r.protocol.usedReferenceForTuning);
   real("hu_low", r.protocol.huLow); real("hu_high", r.protocol.huHigh);
+  optional("radius_mm", r.protocol.radiusMm);
   numeric("intervals", r.protocol.intervals); real("overlap", r.protocol.overlap);
   numeric("detail_criterion", r.protocol.detailCriterion); real("detail_threshold", r.protocol.detailThreshold);
   numeric("selection_edits", r.protocol.selectionEdits); optional("elapsed_seconds", r.protocol.elapsedSeconds);
@@ -133,23 +134,35 @@ std::vector<Field> fields(const StudyRecord &r) {
 } // namespace
 
 std::vector<uint8_t> selectHuInterval(const OrganVolume &v, float low, float high,
-                                     std::optional<glm::ivec3> seed) {
+                                     std::optional<glm::ivec3> seed, float radiusMm) {
   validate(v);
   require(std::isfinite(low) && std::isfinite(high) && low <= high, "Expected finite HU low <= high");
-  std::vector<uint8_t> allowed(v.density.size(), 0);
-  for (unsigned i = 0; i < allowed.size(); ++i) {
+  require(std::isfinite(radiusMm) && radiusMm >= 0 && (seed || radiusMm == 0),
+          "Expected a nonnegative HU selection radius with a seed");
+  const auto allowed = [&](unsigned i) {
     require(std::isfinite(v.density[i]), "Nonfinite HU sample");
-    allowed[i] = v.mask[i] && v.density[i] >= low && v.density[i] <= high;
+    return v.mask[i] && v.density[i] >= low && v.density[i] <= high;
+  };
+  std::vector<uint8_t> selected(v.density.size(), 0);
+  if (!seed) {
+    for (unsigned i = 0; i < selected.size(); ++i) selected[i] = allowed(i);
+    return selected;
   }
-  if (!seed) return allowed;
   require(inside(*seed, v.dimensions), "Connected HU seed outside analysis box");
-  std::vector<uint8_t> selected(allowed.size(), 0);
   const auto first = index(*seed, v.dimensions);
-  if (!allowed[first]) return selected;
+  if (!allowed(first)) return selected;
+  const glm::mat3 toPatient(v.voxelToPatient);
+  const float radiusSquared = radiusMm * radiusMm;
   std::vector<unsigned> queue{first}; selected[first] = 1;
   for (std::size_t head = 0; head < queue.size(); ++head)
     neighbors(queue[head], v.dimensions, [&](unsigned next) {
-      if (allowed[next] && !selected[next]) { selected[next] = 1; queue.push_back(next); }
+      if (selected[next] || !allowed(next)) return;
+      if (radiusMm > 0) {
+        const auto delta = toPatient * glm::vec3(coordinates(next, v.dimensions) - *seed);
+        if (glm::dot(delta, delta) > radiusSquared) return;
+      }
+      selected[next] = 1;
+      queue.push_back(next);
     });
   return selected;
 }

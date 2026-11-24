@@ -1,7 +1,8 @@
 # Certified local kernels; global production construction remains pending
 
 `TrilinearCellKernel` supplies local graph candidates for event-driven assembly.
-It does **not** construct the full CT tree or change the existing PL viewer.
+It does **not** construct the full CT tree by itself; global construction uses
+`trilinearProductionTree`.
 Unlike the older guarded diagnostic widget, its interior-stationary filter uses
 exact predicates and retains degenerate stationary sets.
 
