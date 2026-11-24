@@ -1,0 +1,29 @@
+{
+  "chosen": {
+    "gauss": "gauss2"
+  },
+  "fields": [
+    "raw",
+    "gauss2"
+  ],
+  "pending": {
+    "bm4d": {
+      "bm4d1": 1,
+      "bm4d1.5": 1
+    }
+  },
+  "criterion": "median over patients of mean ceiling at M=64; ties: milder",
+  "development_run": "results/dev-v1",
+  "development_cases": [
+    "s0011",
+    "s0591",
+    "s0965",
+    "s1029",
+    "s1123",
+    "s1361",
+    "s1371",
+    "s1372",
+    "s1395",
+    "s1400"
+  ]
+}

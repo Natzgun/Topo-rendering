@@ -16,3 +16,5 @@ out/
 /Visibility-Optimization-for-dvr.md
 /WeberDillardCarrPascucciHamann2006RevisionFinal07142006.md
 /hybrid-visualization.md
+results/
+__pycache__/

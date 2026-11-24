@@ -1,0 +1,17 @@
+{
+  "note": "Development cases only (never test cases). Replace 'field' by the frozen field of params-frozen.json before the final figures.",
+  "cases": [
+    {"name": "thorax-lung-rib", "case": "s1372", "field": "gauss1", "criterion": "volume", "M": 64,
+     "structures": ["lung_upper_lobe_left", "lung_lower_lobe_left", "rib_left_7"],
+     "why": "thorax: lobes separated by a thin fissure; a thin rib"},
+    {"name": "abdomen-kidney-liver-spleen", "case": "s0965", "field": "gauss1", "criterion": "volume", "M": 64,
+     "structures": ["kidney_left", "liver", "spleen"],
+     "why": "abdomen: compact organs with similar HU in projection"},
+    {"name": "lesion-kidney-cyst", "case": "s1400", "field": "gauss1", "criterion": "volume", "M": 64,
+     "structures": ["kidney_cyst_left", "kidney_left"],
+     "why": "lesion: a 30k-voxel renal cyst inside an enhanced kidney"},
+    {"name": "failure-pancreas", "case": "s0965", "field": "gauss1", "criterion": "volume", "M": 64,
+     "structures": ["pancreas", "stomach"],
+     "why": "expected failure: pancreas touches bowel and vessels with no barrier"}
+  ]
+}

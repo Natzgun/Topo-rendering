@@ -1,0 +1,12 @@
+{
+  "dataset": "TotalSegmentator v2.0.1 (small subset, 102 cases)",
+  "note": "Names are exact mask file stems. Polarity is never written here: topology_eval computes it per field and records it.",
+  "groups": {
+    "compact": ["liver", "spleen", "kidney_left", "kidney_right", "pancreas", "gallbladder", "stomach", "heart",
+                "autochthon_left", "autochthon_right"],
+    "vessel": ["aorta", "inferior_vena_cava", "portal_vein_and_splenic_vein"],
+    "thin": ["esophagus", "trachea", "adrenal_gland_right"],
+    "bone": ["rib_left_7", "rib_right_7", "vertebrae_T12", "vertebrae_L1", "sternum"],
+    "lung": ["lung_upper_lobe_left", "lung_lower_lobe_left", "lung_upper_lobe_right", "lung_lower_lobe_right"]
+  }
+}
