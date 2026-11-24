@@ -38,7 +38,7 @@ void MedicalView::applyStudyBaseline(bool connected) {
   studyBaselineActive_ = true; studyConnected_ = connected;
   appliedHuLow_ = studyHuLow_; appliedHuHigh_ = studyHuHigh_;
   appliedStudySeed_ = *studySeed_;
-  selected_ = selectedBranch_ = -1;
+  selected_ = selectedBranch_ = graphSelectionAnchor_ = -1;
   playing_ = false;
   studySelectionChanged();
   updateRegionHighlights();
@@ -76,6 +76,7 @@ void MedicalView::buildStudyReference() {
   studyStatus_ = "Full 3D six-connected annotation component set as evaluation reference. Selection unchanged.";
 }
 void MedicalView::captureStudyRow() {
+  if (comparisonDvr_ != 0) throw std::invalid_argument("Restore the current graph DVR before capturing its selection.");
   if (!studyReference_ || !studySeed_) throw std::invalid_argument("Set a seed and build the 3D reference first");
   const auto mask = studySelectionMask();
   if (studyFingerprint_.empty()) studyFingerprint_ = medicalStudyFingerprint(*source_);
@@ -112,7 +113,7 @@ void MedicalView::captureStudyRow() {
   }
   p.intervals = computedIntervals_; p.overlap = computedOverlap_;
   p.detailCriterion = trilinear_ ? trilinearCriterion_ : 0;
-  p.detailThreshold = trilinear_ ? trilinearThreshold_ : persistence_;
+  p.detailThreshold = trilinear_ ? trilinearThreshold_ : static_cast<float>(computedPlPersistence_);
   if (!studyBaselineActive_) {
     if (regionSelectionActive_) p.regionIds = selectedRegionIds_;
     else if (selectedBranch_ >= 0) p.regionIds = {unsigned(selectedBranch_)};

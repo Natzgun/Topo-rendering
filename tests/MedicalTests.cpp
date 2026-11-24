@@ -1,4 +1,5 @@
 #include "topology/medical/VolumeTopology.hpp"
+#include "topology/medical/ResearchSeries.hpp"
 #include "topology/topology/GraphLayout.hpp"
 #include <zlib.h>
 #include <algorithm>
@@ -77,13 +78,15 @@ void checkMapper(const OrganVolume &v, int bands, float overlap) {
     }
 }
 void writeFixture(const std::filesystem::path &path, bool labels,
-                  bool shifted = false, bool truncated = false, int labelValue = 1) {
+                  bool shifted = false, bool truncated = false, int labelValue = 1,
+                  bool multiChannel = false) {
   std::array<unsigned char, 352> h{};
   const auto put = [&](auto value, unsigned offset) {
     std::memcpy(h.data() + offset, &value, sizeof(value));
   };
   put(int32_t{348}, 0);
-  put(int16_t{3}, 40);
+  put(int16_t(multiChannel ? 4 : 3), 40);
+  if (multiChannel) put(int16_t{2}, 48);
   for (int a = 0; a < 3; ++a)
     put(int16_t{3}, 42 + a * 2);
   put(int16_t{4}, 70);
@@ -104,7 +107,7 @@ void writeFixture(const std::filesystem::path &path, bool labels,
   require(file, "Cannot create fixture");
   gzwrite(file, h.data(), h.size());
   if (!truncated)
-    for (int i = 0; i < 27; ++i) {
+    for (int i = 0; i < (multiChannel ? 54 : 27); ++i) {
       const int16_t value = labels ? (i == 13 ? 32767 : -32768) : 1024 + i;
       gzwrite(file, &value, sizeof(value));
     }
@@ -182,6 +185,37 @@ void niftiTests() {
   uncompressFixture(dir / "volume-0.nii.gz", list / "volume/volume-8.nii");
   uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-8.nii");
   const auto tumor = loadMedicalVolume(list.string());
+  const auto ctorg = dir / "CT-ORG";
+  std::filesystem::create_directories(ctorg / "volume");
+  std::filesystem::create_directories(ctorg / "segmentations");
+  uncompressFixture(dir / "volume-0.nii.gz", ctorg / "volume/volume-0.nii");
+  uncompressFixture(dir / "labels-0.nii.gz", ctorg / "segmentations/labels-0.nii");
+  const auto control = loadMedicalVolume(ctorg.string(), 0);
+  require(!control.listSegmentation && control.density == source.density &&
+          control.voxelToPatient == source.voxelToPatient && control.labels[13] == 2,
+          "Nested CT-ORG layout did not preserve HU, affine and label class");
+
+  const auto flairPath = dir / "flair.nii.gz";
+  writeFixture(flairPath, false, false, false, 1, true);
+  rejected = false;
+  try { loadResearchSeries(flairPath, ResearchSequence::Flair); }
+  catch (const std::exception &) { rejected = true; }
+  require(rejected, "Ambiguous FLAIR channel accepted");
+  auto flair = loadResearchSeries(flairPath, ResearchSequence::Flair, 1);
+  require(flair.original.size() == 27 && flair.original.front() == 27 && flair.original.back() == 53 &&
+          flair.voxelToPatient == source.voxelToPatient, "Channel selection changed indexing, scaling or affine");
+  flair.original.front() = 0;
+  const auto norm = calibrateResearchSeries(flair, {}, true);
+  require(norm.samples == 26 && norm.median == 40 && norm.iqr == 13, "Incorrect nearest-rank quantiles");
+  auto transformed = flair;
+  for (auto &value : transformed.original) if (value) value = 2 * value + 5;
+  const auto transformedNorm = calibrateResearchSeries(transformed, {}, true);
+  const VolumeBox box{{1, 1, 1}, {3, 3, 3}};
+  const auto crop = researchAnalysisBox(flair, box, norm);
+  const auto cropTransformed = researchAnalysisBox(transformed, box, transformedNorm);
+  require(crop.scalar == cropTransformed.scalar && crop.density.front() == 40 && crop.sourceIds.front() == 13 &&
+          crop.voxelToPatient[3] == flair.voxelToPatient * glm::vec4(1, 1, 1, 1),
+          "FLAIR normalization changed the native grid or original slice signal");
   uncompressFixture(dir / "volume-0.nii.gz", list / "volume/volume-9.nii");
   uncompressFixture(dir / "labels-0.nii.gz", list / "segmentations/segmentation-9.nii");
   const auto caseNine = loadMedicalVolume(list.string(), 9);

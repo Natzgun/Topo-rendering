@@ -13,6 +13,9 @@ uniform float segmentationOpacity;
 uniform bool anatomicalContextEnabled, anatomicalContextAvailable;
 uniform float anatomicalContextExtinction;
 uniform sampler1D transferTexture, nodeTransferTexture;
+uniform usampler3D discreteGroups;
+uniform samplerBuffer discreteMaterials;
+uniform bool hasDiscreteMaterials;
 uniform bool nodeHighlight, hasNodeTransfer;
 uniform mat4 inverseView, sceneToVoxel, voxelToPatient, gradientToPatient;
 uniform vec3 dimensions;
@@ -20,6 +23,7 @@ uniform float windowCenter, windowWidth, opacity, threshold, bandWidth,
     aspectCorrection;
 uniform bool showBand, hasSelection, tintVolumeSelection, sublevelOnly;
 uniform int slice;
+uniform bool referenceSlice;
 uniform bool shading, jitter, smoothMask;
 uniform float sampleStepMm;
 uniform bool topologyEnabled;
@@ -33,7 +37,7 @@ uniform bool nativeUniformMaterial;
 uniform bool cancellationEnabled;
 uniform samplerBuffer cancellationRecords;
 uniform vec3 queryPosition, pickUv, pickPixel;
-uniform bool revealFocus, shadows;
+uniform bool revealFocus, focusAtMaskEntry, shadows;
 uniform bool desaturateContext;
 uniform float contextOpacity, focusTransmittance, shadowDistanceMm,
     shadowStrength, ambient;
@@ -415,7 +419,7 @@ vec4 nodeMaterial(float value) {
   return texture(nodeTransferTexture, (normalized * (count - 1.0) + 0.5) / count);
 }
 vec4 optical(float value, int branch) {
-  float normalized = clamp((value - windowCenter) / max(windowWidth, 1.0) + 0.5, 0.0, 1.0);
+  float normalized = clamp((value - windowCenter) / max(windowWidth, 1e-12) + 0.5, 0.0, 1.0);
   int offset = branch < 0 ? -1 : int(texelFetch(branchRecords, 2 * branch + 1).x);
   if (offset < 0) {
     float count = float(textureSize(transferTexture, 0));
@@ -492,6 +496,13 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
       ? cancellationValue(p*dimensions - 0.5, scalarSample.x, branch).x
       : texture(densityTexture, p).r;
   vec4 m = optical(displayValue, branch == -3 ? 0 : branch);
+  uint group = hasDiscreteMaterials ? texelFetch(discreteGroups,
+      clamp(ivec3(p * dimensions), ivec3(0), ivec3(dimensions) - 1), 0).r : 0u;
+  if (group != 0u) {
+    m = texelFetch(discreteMaterials, int(group - 1u));
+    float x = clamp((displayValue - windowCenter) / max(windowWidth, 1e-12) + 0.5, 0.0, 1.0);
+    m.a *= mix(0.20, 1.0, x);
+  }
   if (anatomicalContextAvailable) {
     m.rgb = tumorColor;
     m.a = max(m.a, 0.12);
@@ -500,7 +511,7 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
     m = nodeMaterial(displayValue);
   } else if (!nodeHighlight) {
     if (focus(branch)) m.rgb = mix(m.rgb, gold, 0.7);
-    if (hasSelection && tintVolumeSelection && mask > 1.5) {
+    if (hasSelection && tintVolumeSelection && mask > 1.5 && group == 0u) {
       m.rgb = gold;
       m.a = max(m.a, 0.25);
     }
@@ -652,6 +663,7 @@ void main() {
     }
     float mask = round(texture(maskTexture, t).r * 255.0);
     vec3 c = vec3(intensity(t));
+    if (referenceSlice) { color = vec4(c, 1); return; }
     bool included = !sublevelOnly || texture(scalarTexture, t).r <= threshold;
     if (sublevelOnly && mask < 0.5)
       c = background;
@@ -743,7 +755,7 @@ void main() {
       int branch; vec3 gradient;
       vec3 p = (a + direction * distance + 0.5) / dimensions;
       vec4 m = materialAt(p, branch, gradient);
-      if (selectedAt(p, branch) && m.a > 0.0) {
+      if (selectedAt(p, branch) && (focusAtMaskEntry || m.a > 0.0)) {
         focusDistance = distance;
         foregroundScale = min(1.0, -log(focusTransmittance) / max(tau, 1e-8));
         break;
@@ -791,6 +803,8 @@ void main() {
     if (linearCompositing) c = linearColor(c);
     // An independent display material, never used by picking or classification.
     float extinction = max(classified.a, guide.a * 0.08);
+    if (queryMode == 3 && focusAtMaskEntry && firstFocusTransmission < 0.0 && selectedAt(t, branch))
+      firstFocusTransmission = 1.0 - result.a;
     if (extinction <= 0.0) {
 #ifdef HYBRID_PPLL
       blendSurfacesThrough(result, partEnd);

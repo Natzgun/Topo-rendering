@@ -179,6 +179,14 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         )
         if result.returncode or "8 voxels," not in result.stdout:
             raise AssertionError(f"Local tumor {mode} failed: {result.stdout}\n{result.stderr}")
+    for mode in ("merge", "split", "reeb"):
+        contrast = subprocess.run(
+            [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", mode,
+             "--field", "contrast", "--full-ct", "--frames", "2"],
+            capture_output=True, text=True, timeout=60,
+        )
+        if contrast.returncode or "HU relative to surroundings" not in contrast.stdout:
+            raise AssertionError(f"Local contrast {mode} failed: {contrast.stdout}\n{contrast.stderr}")
     # UI interaction now builds a tree for linked CT selection. Run it after the
     # independent preview/cold-cache checks so it cannot prepopulate their cache.
     write_volume(root / "volume" / "volume-9.nii", False, False)

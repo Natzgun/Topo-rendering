@@ -4,6 +4,7 @@
 #include "topology/topology/Mapper.hpp"
 #include "topology/app/MedicalView.hpp"
 #include "topology/app/IntensityView.hpp"
+#include "topology/app/BasinView.hpp"
 #include <string>
 
 namespace topology {
@@ -26,6 +27,7 @@ struct RunOptions {
   bool includeRelatedLabels = true;
   bool ctPreview = false, ctAnalyze = false;
   bool ctContinuousMeasures = false;
+  BasinViewOptions basin;
 };
 
 class Application {
@@ -77,6 +79,7 @@ private:
   std::unique_ptr<MedicalView> medical_;
   bool intensityMode_ = false;
   std::unique_ptr<IntensityView> intensity_;
+  std::unique_ptr<BasinView> basin_;
   bool showPlane_ = true;
   bool wireframe_ = false;
   bool progressive_ = true;

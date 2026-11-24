@@ -10,9 +10,11 @@
 #include <array>
 #include <future>
 #include <memory>
+#include <map>
 #include <unordered_map>
 
 namespace topology {
+class BasinView;
 class MedicalView {
 public:
   MedicalView(std::string directory, int organ, int field, int mode,
@@ -45,6 +47,8 @@ private:
     std::shared_ptr<ContourBranches> branches;
     std::shared_ptr<TrilinearContourTree> trilinear;
     std::shared_ptr<TrilinearExploration> exploration;
+    double persistence = 0;
+    std::vector<int> criticalSlices, branchSlices;
     bool treeCacheHit = false;
     std::string treeCacheStatus;
     std::string error;
@@ -60,6 +64,9 @@ private:
   void receiveResult();
   void analysisControls();
   void displayControls();
+  void basinControls();
+  void openBasinReview(VolumeBox box, bool compareGraph = false);
+  void receiveBasinReview();
   void updateNodeAppearance();
   void transferEditor(bool heightDisplay, float &center, float &width);
   void hybridEditor();
@@ -122,7 +129,28 @@ private:
   bool fullCT_ = false;
   float roiMarginMm_ = 20.f;
   bool includeRelatedLabels_ = true, customBox_ = false;
-  VolumeBox customBounds_, draftBounds_;
+  VolumeBox customBounds_, draftBounds_, basinDraft_;
+  std::unique_ptr<BasinView> seriesView_, basinReview_;
+  std::future<std::unique_ptr<BasinView>> seriesLoad_;
+  bool seriesActive_ = false;
+  char seriesPath_[1024]{};
+  int collection_ = 0;
+  std::vector<std::filesystem::path> catalog_;
+  int seriesType_ = 1;
+  VolumeBox seriesBox_{{0,0,0},{32,32,16}}, calibrationBox_{{0,0,0},{64,64,32}};
+  std::future<std::unique_ptr<BasinView>> basinPending_;
+  std::string basinSource_, basinError_;
+  bool basinActive_ = false;
+  int comparisonDvr_ = 0;
+  unsigned graphRevision_ = 0, comparisonRevision_ = 0;
+  bool comparisonAvailable() const;
+  void previewComparison(int choice);
+  float plPersistence_ = 20;
+  bool autoPlDetail_ = true;
+  std::vector<int> criticalSlices_, branchSlices_;
+  double computedPlPersistence_ = 0;
+  bool groupedGraph_ = false;
+  int graphSelectionAnchor_ = -1; // Original critical node across display grouping.
   bool draftFullCT_ = true;
   // 0 = organ ROI, 1 = full CT, 2 = manual box
   int draftRoiMode_ = 0;
@@ -205,6 +233,8 @@ private:
   char studyExportDirectory_[512] = "out/studies";
   TransferFunction transfer_;
   std::unordered_map<int, TransferFunction> nodeTransfers_;
+  std::map<int, glm::vec4> plMaterials_;
+  void uploadPlMaterials();
   VolumeRenderSettings renderSettings_;
   Renderer graphRenderer_;
   Camera camera_;

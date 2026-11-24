@@ -18,12 +18,15 @@ struct VolumeRenderSettings {
        linearCompositing = false;
   float normalRadiusMm = 1.5f, aoDistanceMm = 4.f, aoStrength = 0.35f;
   bool adaptiveQuality = true;
+  bool referenceSlice = false; // Render original grayscale without selection or annotations.
+  bool focusAtMaskEntry = false; // Categorical support, even if its first sample is transparent.
 
   VolumeRenderSettings withSelectionFrom(const VolumeRenderSettings &other) const {
     auto settings = *this;
     settings.contextOpacity = other.contextOpacity;
     settings.desaturateContext = other.desaturateContext;
     settings.revealFocus = other.revealFocus;
+    settings.focusAtMaskEntry = other.focusAtMaskEntry;
     settings.focusTransmittance = other.focusTransmittance;
     return settings;
   }

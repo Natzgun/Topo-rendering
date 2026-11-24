@@ -1,4 +1,5 @@
 #include "topology/medical/MedicalTopologyCache.hpp"
+#include "topology/medical/BasinPartition.hpp"
 #include <algorithm>
 #include <openssl/evp.h>
 #include <filesystem>
@@ -112,6 +113,46 @@ int main() {
         const auto disabled = cachedMedicalTopology(input, field, algorithm, 8, .35f);
         require(!disabled.hit && disabled.status == "Analysis cache: disabled", "Cache not disabled");
         equal(cold, disabled);
+      }
+    }
+    if (basinBackendAvailable()) {
+      for (const bool split : {false, true}) {
+        OrganVolume input;
+        input.dimensions = {15, 4, 4};
+        const float wells[]{15, 10, 0, 10, 40, 30, 12, 3, 10, 100, 98, 99, 100, 101, 102};
+        for (unsigned i = 0; i < 240; ++i) input.density.push_back((split ? -1 : 1) * wells[i % 15]);
+        input.count = input.density.size();
+        input.mask.assign(input.count, 1);
+        input.setField(ScalarField::Hounsfield);
+        const auto rawSignal = input.density;
+        const auto algorithm = split ? MedicalTopologyMode::Split : MedicalTopologyMode::Merge;
+        const auto directory = root.path / (split ? "split-simplified" : "merge-simplified");
+        const auto calculate = [&](double threshold) {
+          return cachedMedicalTopology(input, ScalarField::Hounsfield, algorithm, 8, .35f, directory, false, threshold);
+        };
+        const auto original = calculate(0);
+        const auto simplified = calculate(5);
+        require(!simplified.hit && simplified.graph.nodes.size() + 4 == original.graph.nodes.size(),
+                "PL persistence must remove the shallow pair and its superarcs only");
+        std::vector<unsigned> owner(input.count, unsigned(-1));
+        for (unsigned i = 0; i < simplified.graph.nodes.size(); ++i)
+          for (const auto j : simplified.graph.nodes[i].members) {
+            require(owner.at(j) == unsigned(-1), "Simplified PL support overlaps");
+            owner[j] = i;
+          }
+        require(std::none_of(owner.begin(), owner.end(), [](unsigned id) { return id == unsigned(-1); }) &&
+                owner[input.index({2,1,1})] != owner[input.index({7,1,1})] &&
+                input.scalar == rawSignal && input.density == rawSignal,
+                "Simplification lost native ownership, deep separation or original HU");
+        const auto warm = calculate(5);
+        const auto restored = calculate(0);
+        require(warm.hit && restored.hit && !calculate(6).hit, "PL threshold did not key the cache");
+        equal(warm, simplified); equal(restored, original);
+        const auto below = calculate(1.999), exact = calculate(2), above = calculate(2.001);
+        require(below.graph.nodes.size() == original.graph.nodes.size() &&
+                exact.graph.nodes.size() == simplified.graph.nodes.size() &&
+                above.graph.nodes.size() == simplified.graph.nodes.size(),
+                "The tested PL backend must remove the shallow pair at equality, not below");
       }
     }
     bool removedModeRejected = false;

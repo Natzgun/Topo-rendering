@@ -192,7 +192,9 @@ void MedicalView::trilinearBranchEditor() {
   ImGui::TextWrapped("3. Group detail or rebuild the hierarchy");
   ImGui::TextWrapped("Display grouping preserves native HU and saved TF edits. "
       "Small branches remain available; support estimates are not continuous volume.");
-  if (ImGui::CollapsingHeader("Group detail (keeps TFs)")) {
+  if (ImGui::CollapsingHeader("Group detail (keeps TFs)", ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (ImGui::Checkbox("Draw grouped branches", &groupedGraph_)) filterGraph();
+  ImGui::Text("%zu / %zu graph points shown", visible_.nodes.size(), graph_.nodes.size());
   const char *criteria[]{"Persistence (HU)", "Native support (mm^3, estimate)",
       "Native hypervolume (HU*mm^3, estimate)", "Continuous volume upper bound (mm^3)",
       "Continuous hypervolume upper bound (HU*mm^3)"};
@@ -209,7 +211,7 @@ void MedicalView::trilinearBranchEditor() {
     ImGui::EndCombo();
   }
   changed |= ImGui::InputFloat("Minimum detail", &trilinearThreshold_, 0, 0, "%.4g");
-  if (ImGui::Button("Show all branches")) { trilinearThreshold_ = 0; changed = true; }
+  if (ImGui::Button("Show all branches")) { trilinearThreshold_ = 0; groupedGraph_ = false; changed = true; }
   if (changed) {
     if (!std::isfinite(trilinearThreshold_)) trilinearThreshold_ = 0;
     trilinearThreshold_ = std::max(0.f, trilinearThreshold_);

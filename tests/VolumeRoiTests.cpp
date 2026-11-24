@@ -60,7 +60,7 @@ int main() {
     require(height.minimum == 35 && height.maximum == 45,
             "Rectangular height field lost patient-space crop translation");
     for (const auto &graph : {volumeMapper(rectangular, 4, .35f), volumeReebGraph(rectangular),
-                             volumeMergeTree(rectangular, false), volumeMergeTree(rectangular, true)}) {
+                             volumeContourTreePL(rectangular), volumeMergeTree(rectangular, false), volumeMergeTree(rectangular, true)}) {
       std::vector<bool> covered(rectangular.count);
       for (const auto &node : graph.nodes)
         for (auto voxel : node.members) {
@@ -100,6 +100,28 @@ int main() {
     const auto sheared = organVolumeBox(v, 1, 1);
     require(sheared.low.x == 1 && sheared.high.x == 9,
             "Physical padding ignored affine shear");
+    const VolumeBox full{{0,0,0}, v.dimensions};
+    const auto contrast = cropRectangularVolume(v, box, ScalarField::LocalContrast);
+    const auto fullContrast = cropRectangularVolume(v, full, ScalarField::LocalContrast);
+    auto flat = v;
+    flat.density.assign(v.density.size(), -75.f);
+    const auto flatContrast = cropRectangularVolume(flat, full, ScalarField::LocalContrast);
+    require(flatContrast.minimum == 0 && flatContrast.maximum == 0, "Constant CT gained a contrast boundary");
+    for (unsigned i = 0; i < contrast.count; ++i) {
+      const auto p = contrast.coordinates(i) + box.low;
+      double sum = 0, weight = 0;
+      for (unsigned j = 0; j < fullContrast.count; ++j) {
+        const auto delta = glm::dmat3(v.voxelToPatient) * glm::dvec3(fullContrast.coordinates(j) - p);
+        const double d2 = glm::dot(delta, delta);
+        if (d2 > 225) continue;
+        const auto w = std::exp(-d2 / 50.);
+        sum += w * native[j]; weight += w;
+      }
+      const auto src = contrast.sourceIds[i];
+      require(contrast.scalar[i] == fullContrast.scalar[src] && contrast.density[i] == native[src] &&
+              std::abs(contrast.scalar[i] - (native[src] - sum / weight)) < 1e-5,
+              "Local contrast ignored source halo, the sheared metric or changed original HU");
+    }
     rejects([&] { organVolumeBox(v, 3, 1); });
     rejects([&] { organVolumeBox(v, 0, 1); });
     rejects([&] { organVolumeBox(v, 1, -1); });

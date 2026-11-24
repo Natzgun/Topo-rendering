@@ -1,4 +1,5 @@
 #include "topology/app/MedicalView.hpp"
+#include "topology/medical/BasinPartition.hpp"
 #include "topology/medical/TrilinearCache.hpp"
 #include "topology/medical/MedicalTopologyCache.hpp"
 #include "topology/topology/GraphLayout.hpp"
@@ -17,6 +18,8 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
   if (mode_ == 5) field_ = 0;
   error_.clear();
   loaded_ = false;
+  comparisonDvr_ = 0;
+  ++graphRevision_;
   selected_ = -1;
   analyzeAfterPreview_ = mode_ == 5 && !previewOnly;
   rebuildAfterPreview_ = rebuildTree;
@@ -27,6 +30,9 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
   const int label = label_, field = field_, mode = mode_,
             intervals = intervals_;
   const float overlap = overlap_;
+  const bool plTree = mode == 1 || mode == 2;
+  const bool autoDetail = plTree && autoPlDetail_ && field != 1 && basinBackendAvailable();
+  const double persistence = plTree && !autoPlDetail_ ? plPersistence_ : 0;
   const bool fullCT = fullCT_;
   const float roiMarginMm = roiMarginMm_;
   const bool includeRelatedLabels = includeRelatedLabels_, customBox = customBox_;
@@ -71,9 +77,19 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
     result.preview = previewOnly;
     if (result.preview) return result;
     try {
-      auto cached = cachedMedicalTopology(result.organ, static_cast<ScalarField>(field),
-          static_cast<MedicalTopologyMode>(mode), intervals, overlap,
-          std::filesystem::path(directory) / ".cache" / "medical-v1", rebuildTree);
+      const auto calculate = [&](double threshold) {
+        result.persistence = threshold;
+        return cachedMedicalTopology(result.organ, static_cast<ScalarField>(field),
+            static_cast<MedicalTopologyMode>(mode), intervals, overlap,
+            std::filesystem::path(directory) / ".cache" / "medical-v1", rebuildTree, threshold);
+      };
+      auto cached = calculate(autoDetail && result.organ.count >= 65536 ? 20 : persistence);
+      if (autoDetail && cached.graph.nodes.size() > 256) {
+        for (double threshold : {80., 320.}) {
+          cached = calculate(threshold);
+          if (cached.graph.nodes.size() <= 256) break;
+        }
+      }
       result.graph = std::move(cached.graph);
       result.treeCacheHit = cached.hit;
       result.treeCacheStatus = std::move(cached.status);
@@ -84,13 +100,14 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       return result;
     }
     const auto positions = graphLayout2D(result.graph, mode == 2);
+    if (result.persistence > 0) std::cout << "PL persistence threshold: " << result.persistence << '\n';
     for (unsigned i = 0; i < positions.size(); ++i)
       result.graph.nodes[i].position = positions[i];
     for (auto &edge : result.graph.edges)
       edge.path = {result.graph.nodes[edge.from].position,
                    result.graph.nodes[edge.to].position};
     std::cout << "CT " << (fullCT ? "full CT box" : "rectangular organ ROI") << " / "
-              << (field == 0 ? "HU" : "superior mm") << " / mode " << mode
+              << scalarFieldUnit(static_cast<ScalarField>(field)) << " / mode " << mode
               << ": " << result.organ.count << " voxels, "
               << result.graph.nodes.size() << " nodes, "
               << result.graph.edges.size() << " edges, "
@@ -107,6 +124,8 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
 
 void MedicalView::requestTree(bool rebuildTree) {
   if (pending_.valid() || !analysisSource_) return;
+  comparisonDvr_ = 0;
+  ++graphRevision_;
   const auto source = source_, analysisSource = analysisSource_;
   const auto directory = directory_;
   const auto construction = static_cast<TrilinearBranchCriterion>(trilinearConstruction_);
@@ -141,6 +160,33 @@ void MedicalView::requestTree(bool rebuildTree) {
       result.graph.nodes[i].position.y = float(v.a.convert_to<long double>() +
           v.b.convert_to<long double>()*std::sqrt(v.d.convert_to<long double>()));
     }
+    // Count native ownership once, off the UI thread. Each click can then
+    // jump to a supported slice without scanning the entire CT.
+    const auto bestSlices = [&](std::size_t n, auto owner) {
+      std::vector<int> best(n, -1);
+      std::vector<unsigned> peak(n), counts(n), touched;
+      const auto plane = std::size_t(analysis.dimensions.x) * analysis.dimensions.y;
+      for (int k = 0; k < analysis.dimensions.z; ++k) {
+        for (auto i = plane * k; i < plane * (k + 1); ++i) {
+          const auto id = owner(i);
+          if (id >= n) continue;
+          if (counts[id]++ == 0) touched.push_back(id);
+        }
+        for (auto id : touched) {
+          if (counts[id] > peak[id]) { peak[id] = counts[id]; best[id] = k; }
+          counts[id] = 0;
+        }
+        touched.clear();
+      }
+      return best;
+    };
+    result.criticalSlices = bestSlices(result.graph.nodes.size(), [&](std::size_t i) {
+      const auto region = result.trilinear->vertexRegions[i];
+      return region.kind == ContourRegion::Kind::Node ? region.index : unsigned(-1);
+    });
+    result.branchSlices = bestSlices(result.branches->branches.size(), [&](std::size_t i) {
+      return result.exploration->nativeBranch[i];
+    });
     const auto positions = graphLayout2D(result.graph);
     for (unsigned i = 0; i < positions.size(); ++i) result.graph.nodes[i].position = positions[i];
     for (auto &edge : result.graph.edges)
@@ -188,7 +234,14 @@ void MedicalView::receiveResult() {
     treeCacheHit_ = result.treeCacheHit;
     treeCacheStatus_ = std::move(result.treeCacheStatus);
     graph_ = std::move(result.graph);
+    computedPlPersistence_ = result.persistence;
+    criticalSlices_ = std::move(result.criticalSlices);
+    branchSlices_ = std::move(result.branchSlices);
+    groupedGraph_ = false;
+    graphSelectionAnchor_ = -1;
     nodeTransfers_.clear();
+    plMaterials_.clear();
+    volumeRenderer_.discreteMaterials({}, {});
     volumeRenderer_.nodeTransfer(nullptr);
     segmentationGuide_.volume = false;
     inspectionPoints_ = {};
@@ -233,11 +286,13 @@ void MedicalView::receiveResult() {
                                         std::numeric_limits<float>::infinity());
         }
       }
+      if (initialSelection_ >= 0) persistence_ = 0; // Explicit CLI IDs refer to the original graph.
+      groupedGraph_ = persistence_ > 0;
       branchTransfer_->representative = branches_->representatives(persistence_);
       volumeRenderer_.topology(*trilinear_, *exploration_, *branchTransfer_);
       trilinearConstruction_ = static_cast<int>(exploration_->constructionCriterion);
       trilinearCriterion_ = 0; trilinearThreshold_ = persistence_;
-      showBranches_ = true;
+      showBranches_ = false;
       topologyCenter_ =
           field_ == 0 ? center_ : (organ_.maximum + organ_.minimum) * 0.5f;
       topologyWidth_ = field_ == 0
@@ -247,6 +302,8 @@ void MedicalView::receiveResult() {
     loaded_ = true;
     if (!trilinear_) slice_ = organ_.dimensions.z / 2;
     filterGraph();
+    if (groupedGraph_) std::cout << "Grouped contour tree: " << visible_.nodes.size() << " of "
+                                  << graph_.nodes.size() << " graph points shown\n";
     if (initialSelection_ >= 0 && !result.preview) {
       const auto node = std::find(visibleNodes_.begin(), visibleNodes_.end(), unsigned(initialSelection_));
       if (node == visibleNodes_.end())

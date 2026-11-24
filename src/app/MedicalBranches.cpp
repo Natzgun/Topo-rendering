@@ -134,12 +134,13 @@ void MedicalView::selectBranch(int branch) {
   if (branch >= 0) studySelectionChanged();
   clearRegionSelection();
   updateRegionHighlights();
-  selectedBranch_ = branch;
+  selectedBranch_ = branch >= 0 && groupedGraph_ ? int(branchTransfer_->representative.at(branch)) : branch;
   selected_ = -1;
-  volumeRenderer_.selectBranch(branch);
+  graphSelectionAnchor_ = branch >= 0 ? int(branches_->branches.at(branch).extremum) : -1;
+  volumeRenderer_.selectBranch(selectedBranch_);
   if (branch >= 0) {
     editingTransferBranch_ = branch;
-    const auto extremum = branches_->branches.at(branch).extremum;
+    const auto extremum = branches_->branches.at(selectedBranch_).extremum;
     for (unsigned i = 0; i < visibleNodes_.size(); ++i)
       if (visibleNodes_[i] == extremum) selected_ = int(i);
   }

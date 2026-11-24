@@ -1,5 +1,8 @@
 #include "topology/app/Gui.hpp"
 #include "topology/app/MedicalView.hpp"
+#include "topology/app/BasinView.hpp"
+#include <thread>
+#include <cstring>
 #include "topology/graphics/Window.hpp"
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -12,7 +15,249 @@
 #include <stdexcept>
 
 namespace topology {
+struct BasinViewChecks {
+  static void run(const char *image, const char *dest, ResearchSequence sequence, Gui &gui) {
+    const auto check = [](bool ok, const char *message) { if (!ok) throw std::runtime_error(message); };
+    BasinViewOptions options;
+    options.image = image;
+    options.sequence = sequence;
+    const bool flair = sequence == ResearchSequence::Flair;
+    if (flair) {
+      // BraTS 2021 case 00495; selected from the original FLAIR alone.
+      options.roi = VolumeBox{{64,124,72},{124,202,116}};
+      options.zeroBackground = true;
+    } else if (sequence == ResearchSequence::Mra) {
+      options.roi = VolumeBox{{100,150,14},{132,182,24}};
+      options.calibration = VolumeBox{{100,100,0},{215,285,100}};
+    } else options.roi = VolumeBox{{230,200,30},{254,224,42}};
+    BasinView view(options, true);
+    view.pending_.wait();
+    const auto frame = [&](bool dvr, bool seedPanel = false) {
+      glfwPollEvents();
+      gui.beginFrame();
+      if (dvr) { ImGui::SetNextWindowSize({570,420}); ImGui::Begin("DVR QA"); view.drawDvr(); ImGui::End(); }
+      else if (seedPanel) { ImGui::SetNextWindowSize({570,420}); ImGui::Begin("Seed QA"); view.drawSlice(); ImGui::End(); }
+      else view.frame();
+      gui.render();
+      check(glGetError() == GL_NO_ERROR, "Basin viewer produced an OpenGL error");
+    };
+    frame(false);
+    check(view.ready() && view.error().empty() && view.partition_ && !view.partition_->contacts.empty(), "Could not build basin viewer fixture");
+    unsigned focus = view.partition_->contacts.front().a;
+    if (flair) {
+      view.seedInput_ = {94, 178};
+      view.goTo(85);
+      const auto expected = view.navigation_->ownerAt({94,178,85});
+      check(expected.has_value(), "FLAIR seed is outside the analysis box");
+      frame(false, true);
+      auto *panel = ImGui::FindWindowByName("Seed QA");
+      check(panel, "Original slice panel was not rendered");
+      ImGui::ActivateItemByID(panel->GetID("Select from coordinates"));
+      frame(false, true);
+      check(view.navigation_->selection() == std::vector<unsigned>{*expected}, "FLAIR seed did not select its native owner");
+      focus = *expected;
+    }
+    const auto contact = view.navigation_->contacts(focus).at(0);
+    const auto &edge = view.partition_->contacts[contact];
+    const auto neighbor = edge.a == focus ? edge.b : edge.a;
+    if (flair) {
+      const auto mark = [&](BasinView::Mark mode, glm::ivec3 p) {
+        view.markMode_ = mode;
+        view.seedInput_ = glm::ivec2(p);
+        view.goTo(p.z);
+        frame(false, true);
+        auto *panel = ImGui::FindWindowByName("Seed QA");
+        ImGui::ActivateItemByID(panel->GetID("Mark from coordinates"));
+        frame(false, true);
+        check(view.markMode_ == BasinView::Mark::None, "Mark was not committed by the slice button");
+      };
+      const glm::ivec3 seed{94,178,85};
+      const auto pointIn = [&](unsigned basin, bool notSeed = false) {
+        const auto &region = view.partition_->regions.at(basin);
+        for (auto i = region.begin; i < region.end; ++i) {
+          const auto p = view.renderVolume_.coordinates(view.partition_->members.at(i)) + view.roi_.low;
+          if (!notSeed || p != seed) return p;
+        }
+        throw std::runtime_error("Expected another point in the BraTS region");
+      };
+      mark(BasinView::Mark::Target, seed);
+      mark(BasinView::Mark::Neighbor, pointIn(neighbor));
+      check(!view.vetoed() && view.vetoed(neighbor), "Negative mark did not veto the proposed neighbor");
+      mark(BasinView::Mark::Neighbor, pointIn(focus, true));
+      check(view.vetoed(), "Shared mark did not veto the current basin");
+      const auto q = view.partition_->q;
+      view.reviewed_ = view.navigation_->selection();
+      check(std::strlen(dest) < view.exportParent_.size(), "Export path is too long for fixture");
+      std::strcpy(view.exportParent_.data(), dest);
+      view.exportReview();
+      check(std::filesystem::is_empty(dest), "Vetoed selection was exported");
+      view.goTo(85);
+      view.startLeakSweep();
+      check(view.pendingSweep_.valid(), "FLAIR sweep did not start");
+      view.pendingSweep_.wait();
+      frame(false);
+      check(view.leakSweep_ && view.leakSweep_->first && view.leakSweep_->first->step == 0 &&
+            view.slice_ == view.negative_->z && view.partition_->q == q &&
+            view.navigation_->selection() == std::vector<unsigned>{focus},
+            "Sweep did not detect the initial FLAIR mixture without changing the active partition");
+      view.positive_.reset(); view.negative_.reset(); view.leakSweep_.reset(); view.reviewed_.clear();
+    }
+    view.selectRegion(focus);
+    view.confirmMaterial(false);
+    view.selectRegion(neighbor);
+    view.confirmMaterial(false);
+    check(view.materials_.basinGroups[focus] == 1 && view.materials_.basinGroups[neighbor] == 2, "Confirmed groups did not stay independent");
+    view.selectRegion(focus);
+    view.navigation_->previewContact(contact);
+    view.goTo(edge.bestSourceSlice);
+    frame(false);
+    check(view.navigation_->neighbor() == neighbor && view.slice_ == edge.bestSourceSlice &&
+          view.navigation_->selection() == std::vector<unsigned>{focus}, "Contact preview changed support or lost the contact slice");
+    view.navigation_->accept();
+    view.confirmMaterial(false);
+    check(view.conflict_.size() == 2 && view.materials_.rows.size() == 2, "Overlapping assignments were not blocked");
+    view.confirmMaterial(true);
+    check(view.materials_.basinGroups[edge.a] == 3 && view.materials_.basinGroups[edge.b] == 3, "Explicit reassignment did not take effect");
+    view.contextMode_ = 2;
+    frame(true);
+    check(view.renderSize_.x > 0 && view.renderSize_.y > 0, "DVR did not render to its framebuffer");
+    check(std::strlen(dest) < view.exportParent_.size(), "Export path is too long for fixture");
+    std::strcpy(view.exportParent_.data(), dest);
+    view.exportReview();
+    check(std::filesystem::is_empty(dest), "Unreviewed selection was exported");
+    view.reviewed_ = view.navigation_->selection();
+    view.contextMode_ = 3;
+    frame(true);
+    view.contextMode_ = 0;
+    frame(true);
+    view.exportReview();
+    const auto it = std::filesystem::directory_iterator(dest);
+    check(it != std::filesystem::directory_iterator{}, "Reviewed selection did not export");
+    const auto folder = it->path();
+    const auto mask = loadResearchLabels(*view.series_, folder / "reviewed.nii.gz");
+    const auto proposal = loadResearchLabels(*view.series_, folder / "proposal.nii.gz");
+    std::vector<uint8_t> expected(mask.size(), 0), first(mask.size(), 0);
+    for (auto member : view.selectedMembers()) expected.at(view.renderVolume_.sourceIds.at(member)) = 1;
+    const auto &initial = view.partition_->regions.at(focus);
+    for (auto j = initial.begin; j < initial.end; ++j)
+      first.at(view.renderVolume_.sourceIds.at(view.partition_->members.at(j))) = 1;
+    check(mask == expected && proposal == first && first != expected, "Export lost native IDs or confused proposal with review");
+    const auto reloaded = loadResearchSeries(folder / "reviewed.nii.gz", ResearchSequence::Ct);
+    check(reloaded.dimensions == view.series_->dimensions && reloaded.voxelToPatient == view.series_->voxelToPatient,
+          "Reviewed export changed the native dimensions or affine");
+    std::cout << "Basin material, DVR and reviewed export passed; contact k=" << edge.bestSourceSlice
+              << ", initial voxels=" << initial.end - initial.begin
+              << ", union voxels=" << view.selectedMembers().size() << '\n';
+  }
+};
 struct MedicalExplorationChecks {
+  template <typename Draw>
+  static void visitBasins(MedicalView &view, const Draw &draw, bool compute = false) {
+    const auto expect = [](bool ok, const char *message) { if (!ok) throw std::runtime_error(message); };
+    const auto tree = view.trilinear_.get();
+    const auto selected = view.selectedElement();
+    const auto slice = view.currentSlice();
+    auto *header = ImGui::FindWindowByName("CT header");
+    expect(header, "CT header was not drawn");
+    const auto open = [&] {
+      ImGui::ActivateItemByID(header->GetID("Basin review..."));
+      draw();
+      const auto &stack = ImGui::GetCurrentContext()->OpenPopupStack;
+      expect(!stack.empty() && stack.back().Window, "Could not open the basin box editor from CT");
+      return stack.back().Window;
+    };
+    auto *popup = open();
+    ImGui::ActivateItemByID(popup->GetID("Open basin box"));
+    draw();
+    expect(view.basinPending_.valid() || view.basinActive_, "Did not start opening the basin box");
+    if (view.basinPending_.valid()) view.basinPending_.wait();
+    draw();
+    expect(view.basinActive_ && view.basinReview_ && view.basinReview_->ready() && view.basinSource_ == view.source_->ctFile,
+           "CT did not open the on-demand review for the active native image");
+    auto *basinWindow = ImGui::FindWindowByName("Basin research viewer");
+    expect(basinWindow, "Basin viewer was not drawn");
+    const auto back = [&] {
+      ImGui::ActivateItemByID(basinWindow->GetID("Back to CT viewer"));
+      draw();
+      expect(!view.basinActive_ && view.trilinear_.get() == tree && view.selectedElement() == selected && view.currentSlice() == slice,
+             "Returning from basin review changed the trilinear state");
+      draw();
+    };
+    const auto *review = view.basinReview_.get();
+    if (compute) {
+      ImGui::ActivateItemByID(basinWindow->GetID("Compute basins"));
+      draw();
+      expect(!review->ready(), "The CT bridge did not start basin computation on demand");
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      while (!review->ready() && std::chrono::steady_clock::now() < deadline) draw();
+      expect(review->ready() && review->error().empty(), "Could not compute basins in the CT case");
+    }
+    back();
+    popup = open();
+    ImGui::ActivateItemByID(popup->GetID("Resume basin review"));
+    draw();
+    draw();
+    expect(view.basinActive_ && view.basinReview_.get() == review && !view.basinPending_.valid(), "Basin review was not retained");
+    back();
+    if (!tree || !basinBackendAvailable()) return;
+    const glm::ivec3 local{1, 1, 1};
+    view.setStudySeed(local);
+    popup = open();
+    ImGui::ActivateItemByID(popup->GetID("Compare graph with basins"));
+    draw();
+    if (view.basinPending_.valid()) view.basinPending_.wait();
+    draw();
+    auto *comparison = view.basinReview_.get();
+    expect(view.basinActive_ && comparison && comparison->graphSupport_ &&
+           comparison->graphSupport_->seed == local + view.organ_.offset &&
+           comparison->roi_.low == view.organ_.offset && comparison->roi_.high == view.organ_.offset + view.organ_.dimensions,
+           "Graph comparison did not share the exact native seed and box");
+    ImGui::ActivateItemByID(basinWindow->GetID("Compute basins"));
+    draw();
+    expect(comparison->pending_.valid(), "Comparison did not start basin computation");
+    comparison->pending_.wait();
+    draw();
+    const auto owner = comparison->navigation_->ownerAt(comparison->graphSupport_->seed).value();
+    const auto branch = view.exploration_->nativeBranch.at(view.organ_.index(local));
+    std::vector<unsigned> different(view.organ_.dimensions.z);
+    for (unsigned i = 0; i < view.organ_.mask.size(); ++i) {
+      const bool graph = view.exploration_->nativeBranch.at(i) == branch;
+      const bool basin = comparison->partition_->owner.at(i) == owner;
+      expect(comparison->comparison_.at(i) == unsigned(graph) + 2 * unsigned(basin), "Comparison mislabeled a native voxel");
+      if (graph != basin) ++different[view.organ_.coordinates(i).z];
+    }
+    const auto best = std::max_element(different.begin(), different.end());
+    expect(*best && comparison->disagreementSlice_ == view.organ_.offset.z + int(best - different.begin()) &&
+           comparison->slice_ == *comparison->disagreementSlice_, "Comparison did not navigate to the first maximum disagreement cut");
+    back();
+    expect(view.comparisonAvailable(), "The main DVR could not access the computed comparison");
+    const auto camera = view.camera_;
+    const auto snapshot = comparison->comparison_;
+    const auto originalSettings = view.renderSettings_;
+    view.renderSettings_.contextOpacity = 0;
+    view.previewComparison(1); draw();
+    expect(comparison->comparisonFocus_ == 1, "Main DVR did not render the graph proposal");
+    view.previewComparison(2); draw();
+    expect(comparison->comparisonFocus_ == 2 && comparison->comparison_ == snapshot &&
+           view.camera_.yaw == camera.yaw && view.camera_.pitch == camera.pitch && view.camera_.distance == camera.distance,
+           "DVR proposal switching changed the camera or native comparison");
+    view.previewComparison(0); view.renderSettings_ = originalSettings; draw();
+    expect(view.selectedElement() == selected && view.currentSlice() == slice,
+           "DVR preview overwrote the original graph selection or slice");
+
+    const auto n = view.graph_.nodes.size();
+    const auto saved = view.branchTransfer_->representative;
+    const auto localTransfers = view.nodeTransfers_.size();
+    view.branchTransfer_->representative = view.branches_->representatives(1e9f);
+    view.groupedGraph_ = true; view.filterGraph();
+    expect(view.visible_.nodes.size() < n && view.trilinear_.get() == tree &&
+           view.nodeTransfers_.size() == localTransfers, "Grouped drawing did not reduce points without replacing the tree or materials");
+    view.branchTransfer_->representative = saved;
+    view.groupedGraph_ = false; view.filterGraph();
+    expect(view.visible_.nodes.size() == n && view.selectedElement() == selected && view.currentSlice() == slice,
+           "Original graph detail, selected node or slice was not restored");
+    draw();
+  }
   static glm::vec2 nodePixel(const MedicalView &view, glm::ivec3 sample) {
     const auto region = view.trilinear_->vertexRegions.at(view.organ_.index(sample));
     if (region.kind != ContourRegion::Kind::Node)
@@ -172,6 +417,39 @@ void allBranchGeometryTest(unsigned leaves) {
 
 int main(int argc, char **argv) {
   try {
+    if (argc == 5 && std::string(argv[1]) == "--basin-workflow") {
+      const std::string sequence = argv[2];
+      require(sequence == "ct" || sequence == "mra" || sequence == "flair", "Basin fixture sequence must be ct, mra or flair");
+      using topology::ResearchSequence;
+      topology::Window window(true);
+      topology::Gui gui(window.handle());
+      topology::BasinViewChecks::run(argv[3], argv[4], sequence == "flair" ? ResearchSequence::Flair :
+                                                       sequence == "mra" ? ResearchSequence::Mra : ResearchSequence::Ct, gui);
+      return 0;
+    }
+    if (argc == 3 && std::string(argv[1]) == "--basin-from-ct") {
+      topology::Window window(true);
+      topology::Gui gui(window.handle());
+      topology::MedicalView view(argv[2], 2, 0, 5, -1, false, 20, true, false, false, 1);
+      const auto draw = [&] {
+        glfwPollEvents();
+        gui.beginFrame();
+        int width, height;
+        glfwGetFramebufferSize(window.handle(), &width, &height);
+        view.frame(width, height);
+        gui.render();
+        require(glGetError() == GL_NO_ERROR, "CT/basin transition caused an OpenGL error");
+      };
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+      while (!view.ready() && std::chrono::steady_clock::now() < deadline) {
+        draw();
+        require(view.error().empty(), view.error().c_str());
+      }
+      require(view.ready(), "CT preview was not ready");
+      topology::MedicalExplorationChecks::visitBasins(view, draw, true);
+      std::cout << "CT/basin transition and computation passed\n";
+      return 0;
+    }
     require(argc == 2 || argc == 3, "Expected a CT fixture directory and optional graph stress size");
     topology::Window window(true);
     topology::Gui gui(window.handle());
@@ -276,7 +554,9 @@ int main(int argc, char **argv) {
     checkPixels(leftPeak, rightPeak, true);
     require(!ImGui::FindWindowByName("Trilinear branches / analysis box"),
             "Selecting a node opened the retired branch editor");
-    std::cout << "PASS exact graph node selection, DVR and CT slice highlighting, and node-local transfer persistence\n";
+    topology::MedicalExplorationChecks::visitBasins(view, draw);
+    checkPixels(leftPeak, rightPeak, true);
+    std::cout << "PASS exact graph selection, DVR and CT slice highlighting, and material persistence across basin review\n";
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

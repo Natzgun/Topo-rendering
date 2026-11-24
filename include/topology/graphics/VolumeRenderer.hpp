@@ -34,6 +34,9 @@ public:
   }
   void select(const OrganVolume &volume, const std::vector<unsigned> *members,
               bool tintVolume = true);
+  // Categorical groups at native centres: 0 is global material; 1..N name
+  // rows with RGB and peak extinction (mm^-1) over the original signal.
+  void discreteMaterials(const std::vector<unsigned> &groups, const std::vector<glm::vec4> &materials);
   void selectBranch(int branch) {
     selectedBranch_ = branch;
     branchSelectionActive_ = false;
@@ -97,6 +100,8 @@ private:
   float sliceAspect_ = 1, minimumSpacing_ = 1;
   bool selected_ = false, tintVolumeSelection_ = true;
   GLuint topologyTextures_[3]{}, topologyBuffers_[2]{};
+  GLuint discreteGroups_ = 0, discreteMaterials_ = 0, discreteBuffer_ = 0;
+  bool hasDiscreteMaterials_ = false;
   const TrilinearContourTree *trilinearTree_ = nullptr;
   const TrilinearExploration *trilinearExploration_ = nullptr;
   const BranchTransfer *trilinearTransfer_ = nullptr;

@@ -20,6 +20,7 @@ find_package(TTKVTK CONFIG REQUIRED)
 add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/topology/Mapper.cpp src/topology/LevelSet.cpp src/topology/GraphLayout.cpp
     src/medical/Volume.cpp src/medical/VolumeRoi.cpp src/medical/VolumeTopology.cpp
+    src/medical/ResearchSeries.cpp src/medical/BasinNavigation.cpp
     src/medical/TtkVolumeTopology.cpp
     src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp src/medical/MedicalTopologyCache.cpp
     src/medical/MedicalStudy.cpp
@@ -52,6 +53,13 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/graphics/VolumeLighting.cpp src/medical/LabelSurface.cpp)
 target_link_libraries(topology_core PUBLIC ZLIB::ZLIB Threads::Threads OpenSSL::Crypto)
 target_link_libraries(topology_core PRIVATE ttk::vtk::ttkMergeTree ttk::vtk::ttkReebGraph)
+if(TARGET ttk::vtk::ttkMorseSmaleComplex AND TARGET ttk::vtk::ttkTopologicalSimplificationByPersistence)
+    target_link_libraries(topology_core PRIVATE
+        ttk::vtk::ttkMorseSmaleComplex ttk::vtk::ttkTopologicalSimplificationByPersistence)
+    target_compile_definitions(topology_core PRIVATE TOPOLOGY_HAVE_TTK_BASINS)
+else()
+    message(STATUS "TTK basin research backend disabled (required TTK modules missing)")
+endif()
 target_compile_definitions(topology_core PRIVATE TOPOLOGY_VTK_VERSION="${VTK_VERSION}")
 target_include_directories(topology_core PUBLIC include ${GLM_INCLUDE_DIR})
 target_include_directories(topology_core PUBLIC ${BOOST_MULTIPRECISION_INCLUDE_DIR})
@@ -65,6 +73,14 @@ add_executable(trilinear_production tools/TrilinearProduction.cpp)
 target_link_libraries(trilinear_production PRIVATE topology_core)
 add_executable(topology_audit tools/TopologyAudit.cpp)
 target_link_libraries(topology_audit PRIVATE topology_core)
+add_executable(research_ingest tools/ResearchIngest.cpp)
+target_link_libraries(research_ingest PRIVATE topology_core)
+target_compile_options(research_ingest PRIVATE -Wall -Wextra -Wpedantic)
+set(TOPOLOGY_TTK_BUILD_ID "unrecorded" CACHE STRING "TTK version/build identifier for offline basin manifests")
+set_source_files_properties(src/medical/MedicalTopologyCache.cpp PROPERTIES COMPILE_DEFINITIONS
+    "TOPOLOGY_BASIN_BUILD=\"TTK:${TOPOLOGY_TTK_BUILD_ID}/VTK:${VTK_VERSION}\"")
+target_compile_definitions(research_ingest PRIVATE
+    TOPOLOGY_BASIN_BUILD="TTK:${TOPOLOGY_TTK_BUILD_ID}/VTK:${VTK_VERSION}")
 
 if(TOPOLOGY_BUILD_VIEWER)
     find_package(OpenGL REQUIRED)
@@ -80,10 +96,12 @@ if(TOPOLOGY_BUILD_VIEWER)
     add_executable(topology_lab src/main.cpp src/app/Application.cpp src/app/Gui.cpp
         src/graphics/Window.cpp src/graphics/Shader.cpp src/graphics/Buffer.cpp
         src/graphics/Renderer.cpp src/graphics/VolumeRenderer.cpp src/app/MedicalView.cpp
-        src/app/IntensityView.cpp src/app/MedicalBranches.cpp
+        src/app/IntensityView.cpp src/app/BasinView.cpp src/app/BasinPresentation.cpp src/app/MedicalBranches.cpp
         src/app/MedicalAnalysis.cpp src/app/MedicalDisplay.cpp src/app/MedicalTrilinear.cpp
         src/app/MedicalHybrid.cpp src/app/MedicalRegions.cpp src/app/MedicalStudy.cpp
         src/graphics/VolumeTrilinear.cpp src/graphics/HybridSurfaceRenderer.cpp)
+    set_source_files_properties(src/app/BasinPresentation.cpp PROPERTIES COMPILE_DEFINITIONS
+        "TOPOLOGY_BASIN_BUILD=\"TTK:${TOPOLOGY_TTK_BUILD_ID}/VTK:${VTK_VERSION}\"")
     target_link_libraries(topology_lab PRIVATE topology_core imgui Threads::Threads)
     target_compile_definitions(topology_lab PRIVATE
         TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
@@ -140,6 +158,10 @@ if(BUILD_TESTING)
     add_executable(volume_roi_tests tests/VolumeRoiTests.cpp)
     target_link_libraries(volume_roi_tests PRIVATE topology_core)
     add_test(NAME volume_roi_invariants COMMAND volume_roi_tests)
+    add_executable(basin_partition_tests tests/BasinPartitionTests.cpp)
+    target_link_libraries(basin_partition_tests PRIVATE topology_core)
+    add_test(NAME basin_partition_invariants COMMAND basin_partition_tests)
+    set_tests_properties(basin_partition_invariants PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME topology_audit_example COMMAND topology_audit)
     add_executable(trilinear_field_tests tests/TrilinearFieldTests.cpp)
     target_link_libraries(trilinear_field_tests PRIVATE topology_core)
@@ -249,6 +271,7 @@ if(BUILD_TESTING)
         target_compile_definitions(transfer_rendering_tests PRIVATE
             TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
         add_test(NAME transfer_rendering COMMAND transfer_rendering_tests)
+        add_test(NAME discrete_material_rendering COMMAND transfer_rendering_tests --discrete-materials)
         # Exercise the real medical UI and ImGui draw ordering, not a mock layout.
         get_target_property(VIEWER_TEST_SOURCES topology_lab SOURCES)
         list(REMOVE_ITEM VIEWER_TEST_SOURCES src/main.cpp)

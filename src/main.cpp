@@ -2,6 +2,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <cmath>
+#include <charconv>
 
 int main(int argc, char **argv) {
   try {
@@ -14,7 +15,38 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("Missing value for " + argument);
         return argv[++i];
       };
-      if (argument == "--smoke-test")
+      const auto integer = [&] {
+        const auto s = value();
+        int n = 0;
+        const auto end = s.data() + s.size();
+        const auto parsed = std::from_chars(s.data(), end, n);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+          throw std::invalid_argument("Expected integer for " + argument);
+        return n;
+      };
+      if (argument == "--basin-view" && options.basin.image.empty()) {
+        options.basin.image = value();
+        if (options.basin.image.empty()) throw std::invalid_argument("Basin image path cannot be empty");
+      } else if (argument == "--basin-sequence" && !options.basin.sequence) {
+        const auto sequence = value();
+        using Sequence = topology::ResearchSequence;
+        if (sequence == "ct") options.basin.sequence = Sequence::Ct;
+        else if (sequence == "flair") options.basin.sequence = Sequence::Flair;
+        else if (sequence == "mra") options.basin.sequence = Sequence::Mra;
+        else throw std::invalid_argument("Expected --basin-sequence ct|flair|mra");
+      } else if ((argument == "--basin-box" && !options.basin.roi) ||
+                 (argument == "--calibration-box" && !options.basin.calibration)) {
+        topology::VolumeBox box;
+        for (int a = 0; a < 3; ++a) box.low[a] = integer();
+        for (int a = 0; a < 3; ++a) box.high[a] = integer();
+        (argument == "--basin-box" ? options.basin.roi : options.basin.calibration) = box;
+      } else if (argument == "--channel" && !options.basin.channel) {
+        const int n = integer();
+        if (n < 0) throw std::invalid_argument("Channel cannot be negative");
+        options.basin.channel = static_cast<unsigned>(n);
+      } else if (argument == "--zero-background" && !options.basin.zeroBackground)
+        options.basin.zeroBackground = true;
+      else if (argument == "--smoke-test")
         options.smokeTest = true;
       else if (argument == "--ct")
         options.medical = true;
@@ -63,9 +95,9 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("Expected a nonnegative node ID");
       } else if (argument == "--field") {
         const auto field = value();
-        if (field != "hu" && field != "height")
-          throw std::invalid_argument("Expected --field hu|height");
-        options.field = field == "height";
+        if (field != "hu" && field != "height" && field != "contrast")
+          throw std::invalid_argument("Expected --field hu|height|contrast");
+        options.field = field == "contrast" ? 2 : field == "height" ? 1 : 0;
       } else if (argument == "--medical-mode") {
         explicitMedicalMode = true;
         const auto mode = value();
@@ -116,9 +148,13 @@ int main(int argc, char **argv) {
                "torus|sphere|horizontal|branched|twin-peaks\n  --mode "
                "reeb|mapper|contour\n"
                "  --ct [--ct-dir directory]   Preview a full CT (native trilinear default)\n"
+               "  --basin-view IMAGE --basin-sequence ct|flair|mra\n"
+               "    --basin-box x0 y0 z0 x1 y1 z1  Native ROI, upper bounds exclusive\n"
+               "    MRA: --calibration-box x0 y0 z0 x1 y1 z1\n"
+               "    FLAIR: --zero-background [--channel N] (zero-based for 4D)\n"
                "  --hu-example [--hu-threshold 19..90]  Synthetic intensity "
                "lesson\n"
-               "  --field hu|height --medical-mode "
+               "  --field hu|height|contrast --medical-mode "
                  "mapper|merge|split|reeb|trilinear\n"
                 "  --select-node N           Select a visible CT graph node\n"
                 "  --ct-case N               Load a specific case (auto prefers 8, then first available)\n"
@@ -139,8 +175,20 @@ int main(int argc, char **argv) {
       } else
         throw std::invalid_argument("Unknown option: " + argument);
     }
+    const auto &basin = options.basin;
+    if (!basin.image.empty()) {
+      if (options.medical || options.intensityExample || options.smokeTest || options.contour ||
+          options.mapper || explicitMedicalMode || annotationBox || explicitFullCT || options.field ||
+          options.selectedNode >= 0 || options.ctCase >= 0)
+        throw std::invalid_argument("Use basin view separately from CT, surface and HU example modes");
+      if (!basin.roi || !basin.sequence)
+        throw std::invalid_argument("--basin-view requires --basin-sequence and --basin-box");
+    } else if (basin.roi || basin.sequence || basin.calibration || basin.channel || basin.zeroBackground)
+      throw std::invalid_argument("Basin options require --basin-view IMAGE");
     options.fullCT = explicitFullCT || !annotationBox;
-    if (options.field == 1 && !explicitMedicalMode) options.medicalMode = 1;
+    if (options.field != 0 && !explicitMedicalMode) options.medicalMode = 1;
+    if (options.field == 2 && (!options.medical || options.medicalMode < 1 || options.medicalMode > 3))
+      throw std::invalid_argument("Local contrast requires --ct with merge, split or reeb");
     if (options.contour && options.shape != topology::Shape::Sphere &&
         options.shape != topology::Shape::TwinPeaks)
       throw std::invalid_argument(

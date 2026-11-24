@@ -35,6 +35,9 @@ VolumeRenderer::VolumeRenderer()
   transferFunction(TransferFunction{});
 }
 VolumeRenderer::~VolumeRenderer() {
+  glDeleteTextures(1, &discreteGroups_);
+  glDeleteTextures(1, &discreteMaterials_);
+  glDeleteBuffers(1, &discreteBuffer_);
   glDeleteTextures(1, &cancellationTexture_);
   glDeleteBuffers(1, &cancellationBuffer_);
   glDeleteTextures(1, &branchSelectionTexture_);
@@ -77,6 +80,7 @@ void VolumeRenderer::nodeTransfer(const TransferFunction *transfer) {
 }
 void VolumeRenderer::upload(const OrganVolume &volume) {
   if (cancellation_) cancellation(nullptr);
+  hasDiscreteMaterials_ = false;
   surfaceLabels_.clear();
   surfacesUploaded_ = false;
   hasSegmentation_ = false;
@@ -199,6 +203,36 @@ void VolumeRenderer::select(const OrganVolume &v,
   glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, dimensions_.x, dimensions_.y,
                   dimensions_.z, GL_RED, GL_UNSIGNED_BYTE, mask.data());
 }
+void VolumeRenderer::discreteMaterials(const std::vector<unsigned> &groups,
+                                      const std::vector<glm::vec4> &materials) {
+  hasDiscreteMaterials_ = false;
+  if (materials.empty()) return;
+  GLint limit = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &limit);
+  if (materials.size() > std::size_t(limit) ||
+      groups.size() != std::size_t(dimensions_.x) * dimensions_.y * dimensions_.z ||
+      std::any_of(groups.begin(), groups.end(), [&](unsigned id) { return id > materials.size(); }))
+    throw std::invalid_argument("Invalid categorical material grid or table");
+  if (!discreteGroups_) {
+    glGenTextures(1, &discreteGroups_);
+    glGenTextures(1, &discreteMaterials_);
+    glGenBuffers(1, &discreteBuffer_);
+  }
+  glActiveTexture(GL_TEXTURE15);
+  glBindTexture(GL_TEXTURE_3D, discreteGroups_);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_R32UI, dimensions_.x, dimensions_.y, dimensions_.z,
+               0, GL_RED_INTEGER, GL_UNSIGNED_INT, groups.data());
+  glActiveTexture(GL_TEXTURE11);
+  glBindTexture(GL_TEXTURE_BUFFER, discreteMaterials_);
+  glBindBuffer(GL_TEXTURE_BUFFER, discreteBuffer_);
+  glBufferData(GL_TEXTURE_BUFFER, materials.size() * sizeof(glm::vec4), materials.data(), GL_DYNAMIC_DRAW);
+  glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, discreteBuffer_);
+  glActiveTexture(GL_TEXTURE0);
+  hasDiscreteMaterials_ = true;
+}
 void VolumeRenderer::selectBranches(const std::vector<uint8_t> &mask) {
   if (!mask.empty() && mask.size() != std::size_t(branchCount_))
     throw std::invalid_argument("Branch selection does not match uploaded topology");
@@ -313,8 +347,10 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   program.set("bandWidth", bandWidth);
   program.set("showBand", band);
   program.set("hasSelection", selected_);
+  program.set("hasDiscreteMaterials", hasDiscreteMaterials_ && !topologyEnabled_);
   program.set("tintVolumeSelection", tintVolumeSelection_);
   program.set("slice", slice);
+  program.set("referenceSlice", settings.referenceSlice);
   program.set("sublevelOnly", sublevel);
   program.set("aspectCorrection",
               static_cast<float>(vp.width) / vp.height / sliceAspect_);
@@ -339,6 +375,7 @@ void VolumeRenderer::configureRendering(const Shader &program, const VolumeRende
   program.set("contextOpacity", std::clamp(settings.contextOpacity, 0.f, 1.f));
   program.set("desaturateContext", settings.desaturateContext && settings.contextOpacity < 1.f);
   program.set("revealFocus", settings.revealFocus);
+  program.set("focusAtMaskEntry", settings.focusAtMaskEntry && !topologyEnabled_);
   program.set("focusTransmittance",
               std::clamp(settings.focusTransmittance, 0.05f, 0.95f));
   program.set("shadows",
@@ -360,6 +397,8 @@ void VolumeRenderer::configureRendering(const Shader &program, const VolumeRende
 }
 
 void VolumeRenderer::bindTextures(const Shader &program) {
+  bindTexture(program, "discreteGroups", 15, GL_TEXTURE_3D, discreteGroups_);
+  bindTexture(program, "discreteMaterials", 11, GL_TEXTURE_BUFFER, discreteMaterials_);
   bindTexture(program, "cancellationRecords", 6, GL_TEXTURE_BUFFER, cancellationTexture_);
   bindTexture(program, "branchSelection", 10, GL_TEXTURE_BUFFER, branchSelectionTexture_);
   bindTexture(program, "segmentationTexture", 13, GL_TEXTURE_3D, segmentationTexture_);
@@ -502,8 +541,8 @@ glm::vec4 VolumeRenderer::visibility(glm::vec2 uv, Viewport vp,
                                      const Camera &camera, float center,
                                      float width, float opacity,
                                      const VolumeRenderSettings &settings) {
-  if (!topologyEnabled_ || (selectedBranch_ < 0 && !branchSelectionActive_) || vp.width <= 0 ||
-      vp.height <= 0)
+  const bool hasFocus = selected_ || (topologyEnabled_ && (selectedBranch_ >= 0 || branchSelectionActive_));
+  if (!hasFocus || vp.width <= 0 || vp.height <= 0)
     return {-1, 0, 1, 0};
   prepareRayQuery(uv, vp, 3);
   vp.x = vp.y = 0;

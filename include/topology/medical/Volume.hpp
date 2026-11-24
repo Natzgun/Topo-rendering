@@ -6,7 +6,10 @@
 
 namespace topology {
 
-enum class ScalarField { Hounsfield, SuperiorHeight };
+enum class ScalarField { Hounsfield, SuperiorHeight, LocalContrast };
+inline const char *scalarFieldUnit(ScalarField field) {
+  return field == ScalarField::SuperiorHeight ? "mm" : field == ScalarField::LocalContrast ? "HU relative to surroundings" : "HU";
+}
 
 struct MedicalVolume {
   glm::ivec3 dimensions{};

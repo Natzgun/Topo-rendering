@@ -1,4 +1,5 @@
 #include "topology/app/MedicalView.hpp"
+#include "topology/app/BasinView.hpp"
 #include "topology/topology/GraphLayout.hpp"
 #include <imgui.h>
 #include <algorithm>
@@ -28,20 +29,41 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
   caseNumber_ = caseNumber;
   caseInput_ = caseNumber >= 0 ? caseNumber : 8;
   camera_.distance = 5.0f;
-  if (field_ == 0)
+  if (field_ != 1)
     anatomicalAppearance();
-  renderSettings_.contextOpacity = .12f;
+  autoPlDetail_ = selected < 0;
+  if (!autoPlDetail_) plPersistence_ = 0;
+  renderSettings_.contextOpacity = .10f;
   renderSettings_.nodeHighlight = true;
-  renderSettings_.revealFocus = true;
+  renderSettings_.revealFocus = false;
   request(false, !(autoAnalyze || selected >= 0));
 }
 MedicalView::~MedicalView() {
   if (buildState_) buildState_->cancel = true;
 }
 void MedicalView::filterGraph() {
+  const int previousNode = graphSelectionAnchor_;
   visible_ = {};
   visibleNodes_.clear();
   visibleBranches_.clear();
+  if (groupedGraph_ && branches_ && branchTransfer_) {
+    const int original = previousNode >= 0 ? int(branches_->nodeBranch.at(previousNode)) : selectedBranch_;
+    visible_ = branches_->display(graph_, branchTransfer_->representative, visibleNodes_, visibleBranches_);
+    const auto positions = graphLayout2D(visible_);
+    for (unsigned i = 0; i < positions.size(); ++i) visible_.nodes[i].position = positions[i];
+    for (auto &edge : visible_.edges)
+      edge.path = {visible_.nodes[edge.from].position, visible_.nodes[edge.to].position};
+    if (original >= 0) {
+      selectedBranch_ = static_cast<int>(branchTransfer_->representative.at(original));
+      const auto extremum = branches_->branches.at(selectedBranch_).extremum;
+      const auto node = std::find(visibleNodes_.begin(), visibleNodes_.end(), extremum);
+      selected_ = node == visibleNodes_.end() ? -1 : int(node - visibleNodes_.begin());
+      if (!regionSelectionActive_) volumeRenderer_.selectBranch(selectedBranch_);
+      updateNodeAppearance();
+    }
+    updateRegionHighlights();
+    return;
+  }
   std::vector<int> map(graph_.nodes.size(), -1);
   for (unsigned i = 0; i < graph_.nodes.size(); ++i) {
     if (mode_ == 0 && graph_.nodes[i].members.size() < static_cast<unsigned>(minimumSize_))
@@ -58,7 +80,11 @@ void MedicalView::filterGraph() {
                                 edge.path});
     }
   }
-  if (!regionSelectionActive_ && !studyBaselineActive_ && !pointFocus_) select(-1);
+  if (!regionSelectionActive_ && !studyBaselineActive_ && !pointFocus_) {
+    const int oldSlice = slice_;
+    select(trilinear_ && previousNode >= 0 && std::size_t(previousNode) < map.size() ? map[previousNode] : -1);
+    if (trilinear_ && previousNode >= 0) slice_ = oldSlice;
+  }
   updateRegionHighlights();
 }
 void MedicalView::linkSliceRegion() {
@@ -153,6 +179,7 @@ void MedicalView::linkSlicePoint(glm::ivec2 sample) {
 }
 void MedicalView::select(int node) {
   selected_ = node;
+  graphSelectionAnchor_ = selectedElement();
   selectedBranch_ = -1;
   volumeRenderer_.selectBranch(-1);
   const auto *members = node >= 0 && !trilinear_ ? &visible_.nodes.at(node).members : nullptr;
@@ -160,27 +187,21 @@ void MedicalView::select(int node) {
   updateNodeAppearance();
   if (node < 0) return;
 
-  std::vector<unsigned> perSlice(organ_.dimensions.z, 0);
-  const auto slab = unsigned(organ_.dimensions.x) * unsigned(organ_.dimensions.y);
   if (trilinear_) {
     // The clicked critical node remains the selection. Its owning branch
     // supplies the spatial support for the continuous renderer.
     const auto id = visibleNodes_.at(node);
     selectedBranch_ = static_cast<int>(branches_->nodeBranch.at(id));
+    if (groupedGraph_) selectedBranch_ = static_cast<int>(branchTransfer_->representative.at(selectedBranch_));
     volumeRenderer_.selectBranch(selectedBranch_);
-    std::vector<unsigned> criticalPerSlice(perSlice.size(), 0);
-    for (std::size_t i = 0; i < exploration_->nativeBranch.size(); ++i) {
-      if (exploration_->nativeBranch[i] != unsigned(selectedBranch_)) continue;
-      ++perSlice[i / slab];
-      const auto region = trilinear_->vertexRegions[i];
-      if (region.kind == ContourRegion::Kind::Node && region.index == id)
-        ++criticalPerSlice[i / slab];
-    }
-    if (std::any_of(criticalPerSlice.begin(), criticalPerSlice.end(), [](unsigned n) { return n != 0; }))
-      perSlice = std::move(criticalPerSlice);
-  } else {
-    for (auto member : *members) ++perSlice[member / slab];
+    const int critical = criticalSlices_.at(id);
+    const int support = critical >= 0 ? critical : branchSlices_.at(selectedBranch_);
+    if (support >= 0) slice_ = support;
+    return;
   }
+  std::vector<unsigned> perSlice(organ_.dimensions.z, 0);
+  const auto slab = unsigned(organ_.dimensions.x) * unsigned(organ_.dimensions.y);
+  for (auto member : *members) ++perSlice[member / slab];
   const auto mostSamples = std::max_element(perSlice.begin(), perSlice.end());
   if (*mostSamples) slice_ = static_cast<int>(mostSamples - perSlice.begin());
 }
@@ -190,12 +211,148 @@ void MedicalView::updateNodeAppearance() {
   volumeRenderer_.nodeTransfer(appearance == nodeTransfers_.end() ? nullptr : &appearance->second);
 }
 
+void MedicalView::openBasinReview(VolumeBox box, bool compareGraph) {
+  if (!source_ || basinPending_.valid()) return;
+  BasinViewOptions options;
+  options.image = source_->ctFile;
+  options.sequence = ResearchSequence::Ct;
+  options.roi = box;
+  basinError_.clear();
+  if (compareGraph) {
+    try {
+      if (!studySeed_ || box.low != organ_.offset || box.high != organ_.offset + organ_.dimensions ||
+          field_ == 1 || mode_ == 0 || (mode_ == 5 ? !exploration_ : graph_.nodes.empty()))
+        throw std::invalid_argument("Compute an intensity or local contrast graph and mark its seed first.");
+      const auto local = *studySeed_ - box.low;
+      if (glm::any(glm::lessThan(local, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(local, organ_.dimensions)))
+        throw std::invalid_argument("The marked seed is outside the active graph box.");
+      const auto seed = organ_.index(local);
+      if (organ_.count != organ_.mask.size())
+        throw std::invalid_argument("Comparison requires a rectangular analysis box with all samples present.");
+      GraphSupportSnapshot snapshot{*studySeed_, {}, std::vector<uint8_t>(organ_.mask.size())};
+      if (mode_ == 5) {
+        if (!inspectPoint(local)) throw std::invalid_argument("No contour tree owner at the marked seed.");
+        const auto owner = exploration_->nativeBranch.at(seed);
+        snapshot.method = "Contour tree (exclusive branch " + std::to_string(owner) + ")";
+        for (unsigned i = 0; i < snapshot.mask.size(); ++i) snapshot.mask[i] = exploration_->nativeBranch.at(i) == owner;
+      } else {
+        const GraphNode *owner = nullptr;
+        for (const auto &node : graph_.nodes) {
+          if (!std::binary_search(node.members.begin(), node.members.end(), seed)) continue;
+          if (owner) throw std::runtime_error("More than one graph block owns the marked seed.");
+          owner = &node;
+        }
+        if (!owner) throw std::invalid_argument("No graph block owns the marked seed.");
+        const char *method = mode_ == 1 ? "Merge tree" : mode_ == 2 ? "Split tree" : "Reeb graph";
+        snapshot.method = std::string(method) + " (" + owner->label + ")";
+        for (const auto i : owner->members) snapshot.mask.at(i) = 1;
+      }
+      options.graphSupport = std::move(snapshot);
+    } catch (const std::exception &e) {
+      basinError_ = e.what();
+      return;
+    }
+  }
+  basinPending_ = std::async(std::launch::async, [options = std::move(options)] {
+    // No OpenGL objects are created until the first frame on the UI thread.
+    return std::make_unique<BasinView>(options, false);
+  });
+  basinSource_ = source_->ctFile;
+  comparisonRevision_ = graphRevision_;
+  comparisonDvr_ = 0;
+  basinReview_.reset();
+}
+void MedicalView::receiveBasinReview() {
+  if (pending_.valid() || !basinPending_.valid() ||
+      basinPending_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  try {
+    auto review = basinPending_.get();
+    if (loaded_ && source_ && source_->ctFile == basinSource_) {
+      basinReview_ = std::move(review);
+      basinActive_ = true;
+    }
+  } catch (const std::exception &e) {
+    if (source_ && source_->ctFile == basinSource_) basinError_ = e.what();
+  }
+}
+void MedicalView::basinControls() {
+  const bool hasReview = source_ && basinReview_ && source_->ctFile == basinSource_;
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!loaded_ || !source_ || pending_.valid() || basinPending_.valid());
+  if (ImGui::Button("Basin review...")) {
+    auto center = organ_.offset + organ_.dimensions / 2;
+    center.z = organ_.offset.z + slice_;
+    if (pointFocus_) center = organ_.offset + pointFocus_->seed;
+    const glm::ivec3 extent = glm::min(source_->dimensions, glm::ivec3{24, 24, 12});
+    basinDraft_.low = glm::clamp(center - extent / 2, glm::ivec3(0), source_->dimensions - extent);
+    basinDraft_.high = basinDraft_.low + extent;
+    ImGui::OpenPopup("Basin analysis box");
+  }
+  ImGui::EndDisabled();
+  if (basinPending_.valid()) { ImGui::SameLine(); ImGui::TextUnformatted("Opening CT for basin review..."); }
+  if (source_ && source_->ctFile == basinSource_ && !basinError_.empty()) {
+    ImGui::SameLine();
+    if (ImGui::Button("Basin load error")) ImGui::OpenPopup("Basin error");
+    if (ImGui::BeginPopup("Basin error")) { ImGui::TextWrapped("%s", basinError_.c_str()); ImGui::EndPopup(); }
+  }
+  if (ImGui::BeginPopup("Basin analysis box")) {
+    if (hasReview && ImGui::Button("Resume basin review")) {
+      basinActive_ = true;
+      ImGui::CloseCurrentPopup();
+    }
+    const bool graphReady = field_ != 1 && mode_ != 0 && (mode_ == 5 ? bool(exploration_) : !graph_.nodes.empty());
+    ImGui::TextWrapped("Compare the original graph support at a marked CT point with a basin in the same analysis box.");
+    if (!graphReady || !studySeed_) ImGui::TextWrapped("Compute an intensity or local contrast graph and Ctrl+click an interior point in the CT slice first.");
+    if (studySeed_) ImGui::Text("Marked point: (%d, %d, %d)", studySeed_->x, studySeed_->y, studySeed_->z);
+    ImGui::BeginDisabled(!graphReady || !studySeed_ || pending_.valid() || basinPending_.valid());
+    if (ImGui::Button("Compare graph with basins")) {
+      openBasinReview({organ_.offset, organ_.offset + organ_.dimensions}, true);
+      if (basinPending_.valid()) ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    if (!basinError_.empty()) ImGui::TextWrapped("%s", basinError_.c_str());
+    ImGui::SeparatorText("Independent basin box");
+    ImGui::TextUnformatted("Native CT indices (x, y, z). No segmentation is used.");
+    ImGui::InputInt3("Lower bound", &basinDraft_.low.x);
+    ImGui::InputInt3("Upper bound (exclusive)", &basinDraft_.high.x);
+    bool valid = loaded_ && source_ && !pending_.valid() && !basinPending_.valid();
+    for (int a = 0; valid && a < 3; ++a)
+      valid = basinDraft_.low[a] >= 0 && basinDraft_.high[a] >= 2 &&
+              basinDraft_.high[a] <= source_->dimensions[a] && basinDraft_.low[a] <= basinDraft_.high[a] - 2;
+    if (!valid) ImGui::TextUnformatted("Each axis needs at least two samples inside the CT.");
+    if (hasReview) ImGui::TextUnformatted("Opening another box replaces the current basin review.");
+    ImGui::BeginDisabled(!valid);
+    if (ImGui::Button("Open basin box")) {
+      openBasinReview(basinDraft_);
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
+  }
+}
+bool MedicalView::comparisonAvailable() const {
+  return source_ && basinReview_ && source_->ctFile == basinSource_ &&
+         comparisonRevision_ == graphRevision_ && basinReview_->comparisonReady();
+}
+void MedicalView::previewComparison(int choice) {
+  comparisonDvr_ = comparisonAvailable() ? choice : 0;
+}
 bool MedicalView::frame(int fw, int fh) {
   const auto &io = ImGui::GetIO();
   capturesEscape_ = io.WantCaptureKeyboard ||
       ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
   receiveContinuousMeasures();
   receiveResult();
+  receiveBasinReview();
+  if (seriesLoad_.valid() && seriesLoad_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    try { seriesView_ = seriesLoad_.get(); seriesActive_ = true; } catch (const std::exception &e) { error_ = e.what(); }
+  }
+  if (seriesActive_) { capturesEscape_ = true; if (seriesView_->frame(true)) seriesActive_ = false; return false; }
+  if (basinActive_) {
+    capturesEscape_ = true;
+    if (basinReview_->frame(true)) basinActive_ = false;
+    return false;
+  }
 
   const auto size = io.DisplaySize;
   const bool busy = pending_.valid();
@@ -207,6 +364,54 @@ bool MedicalView::frame(int fw, int fh) {
     ImGui::SameLine();
     ImGui::Text("Case %d", caseNumber_);
   }
+  ImGui::SameLine();
+  if (ImGui::Button("Open CT / MR series...")) ImGui::OpenPopup("Native NIfTI series");
+  if (ImGui::BeginPopup("Native NIfTI series")) {
+    namespace fs = std::filesystem;
+    constexpr const char *collections[]{"BRaTS2021", "CT-ORG", "LiST", "MRA_IXI_HH"};
+    const bool changed = ImGui::Combo("Dataset", &collection_, collections, 4);
+    if (changed || ImGui::IsWindowAppearing() || ImGui::SmallButton("Refresh list")) {
+      catalog_.clear(); seriesPath_[0] = '\0';
+      auto root = fs::path(TOPOLOGY_CT_DIR).parent_path() / "dataset" / collections[collection_];
+      if (collection_ != 0) root /= collection_ == 3 ? "imagesTr" : "volume";
+      std::error_code ec;
+      auto scan = [&](const fs::path &folder, bool subjects) {
+        for (fs::directory_iterator it(folder,ec), end; !ec && it!=end; it.increment(ec)) {
+          auto path=it->path(); auto name=path.filename().string();
+          if (subjects) path /= name + "_flair.nii.gz";
+          else if ((collection_ != 3 && name.rfind("volume-",0)!=0) ||
+                   !(path.extension()==".nii" || (path.extension()==".gz" && path.stem().extension()==".nii"))) continue;
+          std::error_code status;
+          if (fs::is_regular_file(path,status)) catalog_.push_back(path);
+        }
+      };
+      scan(root, collection_ == 0); std::sort(catalog_.begin(),catalog_.end());
+    }
+    if (catalog_.empty()) ImGui::TextUnformatted("No source images found in this collection.");
+    if (ImGui::BeginCombo("Case / image", seriesPath_[0] ? fs::path(seriesPath_).filename().string().c_str() : "Choose a case")) {
+      for (const auto &path : catalog_) if (ImGui::Selectable(path.filename().string().c_str())) {
+        std::snprintf(seriesPath_,sizeof(seriesPath_),"%s",path.c_str());
+        seriesType_ = collection_ == 0 ? 1 : collection_ == 3 ? 2 : 0;
+        if (path.filename()=="BraTS2021_00495_flair.nii.gz") seriesBox_={{64,124,72},{124,202,116}};
+        else if (collection_==3 && path.filename().string().rfind("IXI012",0)==0) { seriesBox_={{100,150,14},{132,182,24}}; calibrationBox_={{100,100,0},{215,285,100}}; }
+        else seriesBox_={{0,0,0},{32,32,16}};
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::InputText("Image (.nii / .nii.gz)", seriesPath_, sizeof(seriesPath_));
+    ImGui::Combo("Sequence", &seriesType_, "CT (HU)\0FLAIR (zero background)\0TOF MRA\0");
+    ImGui::InputInt3("Box start", &seriesBox_.low.x); ImGui::InputInt3("Box end (exclusive)", &seriesBox_.high.x);
+    if (seriesType_ == 2) { ImGui::InputInt3("Calibration start", &calibrationBox_.low.x); ImGui::InputInt3("Calibration end", &calibrationBox_.high.x); }
+    ImGui::BeginDisabled(seriesLoad_.valid() || !seriesPath_[0]);
+    if (ImGui::Button("Open series")) {
+      BasinViewOptions o; o.image = seriesPath_; o.roi = seriesBox_; o.sequence = static_cast<ResearchSequence>(seriesType_);
+      o.zeroBackground = seriesType_ == 1; if (seriesType_ == 2) o.calibration = calibrationBox_;
+      seriesLoad_ = std::async(std::launch::async,[o]{ return std::make_unique<BasinView>(o,false); }); ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled(); ImGui::EndPopup();
+  }
+  if (seriesView_) { ImGui::SameLine(); if (ImGui::Button("Resume series")) seriesActive_ = true; }
+  basinControls();
   studyCaseEditor();
 
   ImGui::BeginDisabled(busy);
@@ -315,6 +520,39 @@ bool MedicalView::frame(int fw, int fh) {
     ImGui::EndPopup();
   }
   ImGui::EndDisabled();
+  if ((mode_ >= 1 && mode_ <= 3) || branches_) {
+    ImGui::SameLine();
+    if (ImGui::Button("Graph detail...")) ImGui::OpenPopup("Graph detail settings");
+    if (ImGui::BeginPopup("Graph detail settings")) {
+      if (mode_ >= 1 && mode_ <= 3) {
+        const char *fields[] = {"Original HU", "Superior height (mm)", "Local contrast (5 mm)"};
+        if (ImGui::Combo("Analysis field", &field_, fields, 3)) {
+          plPersistence_ = 0;
+          request(false, false);
+          ImGui::CloseCurrentPopup();
+        }
+      }
+      if (mode_ == 1 || mode_ == 2) {
+        ImGui::BeginDisabled(!basinBackendAvailable());
+        ImGui::SetNextItemWidth(115);
+        if (ImGui::InputFloat(field_ == 1 ? "Persistence (mm)" : "Persistence (HU)", &plPersistence_))
+          plPersistence_ = std::isfinite(plPersistence_) ? std::max(0.f, plPersistence_) : 0.f;
+        if (ImGui::Button("Apply and compute")) { autoPlDetail_ = false; request(false, false); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if (ImGui::Button("Compute original")) { autoPlDetail_ = false; plPersistence_ = 0; request(false, false); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Automatic detail")) { autoPlDetail_ = true; request(false, false); ImGui::CloseCurrentPopup(); }
+        ImGui::TextWrapped("Automatic detail tries a bounded set of thresholds; it can merge small features.");
+        ImGui::EndDisabled();
+        if (!basinBackendAvailable()) ImGui::TextUnformatted("TTK simplification unavailable in this build.");
+        ImGui::TextWrapped("0 bypasses simplification. Recomputing changes graph IDs and clears local materials; the CT signal is unchanged.");
+      } else if (branches_) {
+        if (ImGui::Checkbox("Draw grouped branches", &groupedGraph_)) filterGraph();
+        ImGui::Text("%zu / %zu graph points shown", visible_.nodes.size(), graph_.nodes.size());
+        if (ImGui::Button("Adjust branch detail...")) { showBranches_ = true; ImGui::CloseCurrentPopup(); }
+      }
+      ImGui::EndPopup();
+    }
+  }
   ImGui::EndDisabled();
 
   if (busy) {
@@ -336,6 +574,22 @@ bool MedicalView::frame(int fw, int fh) {
     ImGui::Text("%d x %d x %d voxels | %s", organ_.dimensions.x, organ_.dimensions.y,
         organ_.dimensions.z, graph_.nodes.empty() ? "CT ready" :
         treeCacheHit_ ? "Graph loaded from cache" : "Graph computed");
+    if ((mode_ == 1 || mode_ == 2) && !graph_.nodes.empty()) {
+      const auto arcs = std::count_if(graph_.nodes.begin(), graph_.nodes.end(), [](const auto &node) {
+        return node.interval == GraphNode::superarcRegionInterval;
+      });
+      ImGui::Text("%zu critical | %zu superarcs | %zu drawn | tau %.3g %s", graph_.nodes.size() - arcs,
+                  std::size_t(arcs), visible_.nodes.size(), computedPlPersistence_, scalarFieldUnit(static_cast<ScalarField>(field_)));
+    }
+    if (comparisonAvailable()) {
+      int choice = comparisonDvr_;
+      ImGui::SetNextItemWidth(195);
+      if (ImGui::Combo("DVR support", &choice, "Current graph view\0Graph seed proposal\0Basin seed proposal\0")) previewComparison(choice);
+      if (const auto k = basinReview_->disagreementSlice()) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Go to disagreement slice")) slice_ = *k - organ_.offset.z;
+      }
+    }
   }
   ImGui::End();
   if (!loaded_) return back;
@@ -353,6 +607,11 @@ bool MedicalView::frame(int fw, int fh) {
     return io.MousePos.x >= pos.x && io.MousePos.x < pos.x + extent.x &&
            io.MousePos.y >= pos.y && io.MousePos.y < pos.y + extent.y;
   };
+  const auto viewport = [&](ImVec2 p, ImVec2 extent) {
+    const float sx = fw / size.x, sy = fh / size.y;
+    return Viewport{int(p.x * sx), int((size.y - p.y - extent.y) * sy),
+                    std::max(1, int(extent.x * sx)), std::max(1, int(extent.y * sy))};
+  };
   const auto graphExtent = glm::vec2(graphSize.x, graphSize.y);
   if (!io.WantCaptureMouse) {
     if (inside(volumePos, volumeSize)) {
@@ -362,8 +621,19 @@ bool MedicalView::frame(int fw, int fh) {
       }
       camera_.distance = std::clamp(camera_.distance - io.MouseWheel * 0.35f, 3.8f, 12.f);
     }
-    if (inside(slicePos, sliceSize))
+    if (inside(slicePos, sliceSize)) {
       slice_ = std::clamp(slice_ + static_cast<int>(io.MouseWheel), 0, organ_.dimensions.z - 1);
+      if (io.KeyCtrl && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        const float nativeAspect = glm::length(glm::vec3(organ_.voxelToPatient[0])) * organ_.dimensions.x /
+                                   (glm::length(glm::vec3(organ_.voxelToPatient[1])) * organ_.dimensions.y);
+        const auto vp = viewport(slicePos, sliceSize);
+        if (vp.width > 0 && vp.height > 0) {
+          const glm::vec2 uv{(io.MousePos.x - slicePos.x) / sliceSize.x, 1.f - (io.MousePos.y - slicePos.y) / sliceSize.y};
+          if (const auto sample = sliceNativeSample(uv, glm::ivec2(organ_.dimensions), float(vp.width) / vp.height / nativeAspect))
+            setStudySeed(glm::ivec3(*sample, slice_));
+        }
+      }
+    }
     if (hasGraph && inside(graphPos, graphSize)) {
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         graphDragging_ = true;
@@ -392,7 +662,25 @@ bool MedicalView::frame(int fw, int fh) {
           closest = static_cast<int>(i);
         }
       }
-      select(closest);
+      // PL edges connect a critical point to the marker for its superarc.
+      // Clicking the line is easier than finding that marker in a dense tree.
+      if (closest < 0 && mode_ >= 1 && mode_ <= 3) {
+        distance = 7.f;
+        for (const auto &edge : visible_.edges) {
+          const auto a = (visible_.nodes[edge.from].position - p) / units;
+          const auto b = (visible_.nodes[edge.to].position - p) / units;
+          const auto ab = b - a;
+          const auto t = std::clamp(-glm::dot(a, ab) / std::max(1e-6f, glm::dot(ab, ab)), 0.f, 1.f);
+          const float candidate = glm::length(a + t * ab);
+          if (candidate < distance) {
+            distance = candidate;
+            closest = int(visible_.nodes[edge.from].interval == GraphNode::superarcRegionInterval ? edge.from : edge.to);
+          }
+        }
+      }
+      if (closest != selected_) select(closest);
+      comparisonDvr_ = 0;
+      volumeInteractionUntil_ = ImGui::GetTime() + .15;
     }
   }
   if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) graphDragging_ = false;
@@ -402,12 +690,8 @@ bool MedicalView::frame(int fw, int fh) {
   displayControls();
   ImGui::EndDisabled();
   ImGui::End();
+  branchEditor();
 
-  const auto viewport = [&](ImVec2 p, ImVec2 extent) {
-    const float sx = fw / size.x, sy = fh / size.y;
-    return Viewport{int(p.x * sx), int((size.y - p.y - extent.y) * sy),
-                    std::max(1, int(extent.x * sx)), std::max(1, int(extent.y * sy))};
-  };
   volumeRenderer_.topologyEnabled(bool(trilinear_));
   volumeRenderer_.segmentationGuide(segmentationGuide_);
   if (!io.WantCaptureMouse && (inside(volumePos, volumeSize) || inside(graphPos, graphSize)) &&
@@ -415,10 +699,27 @@ bool MedicalView::frame(int fw, int fh) {
     volumeInteractionUntil_ = ImGui::GetTime() + .15;
   const auto settings = ImGui::GetTime() < volumeInteractionUntil_
                       ? renderSettings_.forInteraction() : renderSettings_;
-  volumeRenderer_.draw(viewport(volumePos, volumeSize), camera_, center_, width_, opacity_,
-                       0, 0, false, -1, false, settings);
-  volumeRenderer_.draw(viewport(slicePos, sliceSize), camera_, center_, width_, opacity_,
-                       0, 0, false, slice_, false, settings);
+  const bool preview = comparisonDvr_ != 0 && comparisonAvailable();
+  if (preview)
+    basinReview_->drawComparisonDvr(viewport(volumePos, volumeSize), camera_, transfer_,
+                                    center_, width_, opacity_, comparisonDvr_ == 2, settings);
+  else {
+    auto dvrSettings = settings;
+    dvrSettings.focusAtMaskEntry = mode_ >= 1 && mode_ <= 3;
+    if (plMaterials_.count(selectedElement())) dvrSettings.nodeHighlight = false;
+    volumeRenderer_.draw(viewport(volumePos, volumeSize), camera_, center_, width_, opacity_,
+                         0, 0, false, -1, false, dvrSettings);
+  }
+  const auto sliceViewport = viewport(slicePos, sliceSize);
+  auto sliceSettings = settings;
+  sliceSettings.referenceSlice = preview;
+  volumeRenderer_.draw(sliceViewport, camera_, center_, width_, opacity_, 0, 0, false, slice_, false, sliceSettings);
+  if (preview) {
+    const float nativeAspect = glm::length(glm::vec3(organ_.voxelToPatient[0])) * organ_.dimensions.x /
+                               (glm::length(glm::vec3(organ_.voxelToPatient[1])) * organ_.dimensions.y);
+    basinReview_->drawComparisonContours(slice_, {slicePos.x, slicePos.y}, {sliceSize.x, sliceSize.y},
+                                         float(sliceViewport.width) / sliceViewport.height / nativeAspect);
+  }
   if (treePending_ && !previewFrameReported_) {
     std::cout << "CT preview rendered while topology pending\n";
     previewFrameReported_ = true;
@@ -434,17 +735,22 @@ bool MedicalView::frame(int fw, int fh) {
                         IM_COL32(14, 20, 28, 225));
     text->AddText({pos.x + 12, pos.y + 8}, IM_COL32(210, 225, 235, 255), title);
   };
-  caption(volumePos, "Direct volume rendering");
-  caption(slicePos, "Axial CT");
-  caption(graphTitlePos, hasGraph ? "Topology | Click a node" :
-                        busy ? "Computing graph..." : "Compute graph to select a node");
+  caption(volumePos, !preview ? "Direct volume rendering" :
+                    comparisonDvr_ == 1 ? "Comparison | graph seed support" : "Comparison | basin seed support");
+  caption(slicePos, preview ? "Axial CT | Magenta: graph | Amber: basin | Cyan: both" :
+                             "Axial CT | Ctrl+click to mark comparison seed");
+  char graphTitle[120];
+  std::snprintf(graphTitle, sizeof(graphTitle), "%s | %zu points | %s",
+                groupedGraph_ ? "Grouped contour tree" : "Topology", visible_.nodes.size(),
+                field_ == 2 ? "Local contrast" : mode_ >= 1 && mode_ <= 3 ? "Click a node or arc" : "Click a node");
+  caption(graphTitlePos, hasGraph ? graphTitle : busy ? "Computing graph..." : "Compute graph to select a node");
   if (hasGraph) {
     const auto bounds = graphView_.bounds(organ_.minimum, organ_.maximum);
     for (int i = 1; i < 8; ++i) {
       const float value = glm::mix(bounds.z, bounds.w, i / 8.f);
       if (value < organ_.minimum || value > organ_.maximum) continue;
       char tick[48];
-      std::snprintf(tick, sizeof(tick), "%.1f %s", value, field_ == 0 ? "HU" : "mm");
+      std::snprintf(tick, sizeof(tick), "%.1f %s", value, field_ == 1 ? "mm" : "HU");
       text->AddText({graphTitlePos.x + 4, graphPos.y + graphSize.y * (1.f - i / 8.f) -
                         ImGui::GetFontSize() * .5f}, IM_COL32(210, 225, 235, 255), tick);
     }

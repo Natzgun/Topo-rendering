@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 namespace topology {
+void applyLocalContrast(OrganVolume &crop, const MedicalVolume &source, const VolumeBox &box);
 namespace {
 void validate(const MedicalVolume &v) {
   std::size_t count = 1;
@@ -108,7 +109,8 @@ OrganVolume cropRectangularVolume(const MedicalVolume &volume, const VolumeBox &
     const auto p = result.coordinates(i) + box.low;
     result.sourceIds[i] = (std::size_t(p.z) * volume.dimensions.y + p.y) * volume.dimensions.x + p.x;
   }
-  result.setField(field);
+  if (field == ScalarField::LocalContrast) applyLocalContrast(result, volume, box);
+  else result.setField(field);
   return result;
 }
 } // namespace topology

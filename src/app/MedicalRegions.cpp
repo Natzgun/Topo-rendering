@@ -77,7 +77,7 @@ void MedicalView::applyRegionSelection() {
   clearPointFocus();
   deactivateStudyBaseline();
   studySelectionChanged();
-  selected_ = selectedBranch_ = -1;
+  selected_ = selectedBranch_ = graphSelectionAnchor_ = -1;
   playing_ = false;
   regionSelectionActive_ = true;
   selectedRegionIds_ = regionSelection_.ids();

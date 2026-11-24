@@ -38,7 +38,10 @@ Application::Application(RunOptions options)
         options_.includeRelatedLabels,
         options_.ctAnalyze || options_.ctContinuousMeasures || (options_.frames > 0 && !options_.ctPreview),
         options_.ctContinuousMeasures, options_.ctCase);
-  rebuildSurface();
+  if (!options_.basin.image.empty())
+    basin_ = std::make_unique<BasinView>(options_.basin, options_.frames > 0);
+  else
+    rebuildSurface();
 }
 
 void Application::rebuildSurface() {
@@ -425,6 +428,26 @@ int Application::run() {
         playing_ = false;
     }
     gui_.beginFrame();
+    if (basin_) {
+      glViewport(0, 0, framebufferWidth, framebufferHeight);
+      glDisable(GL_SCISSOR_TEST);
+      glClearColor(0.035f, 0.047f, 0.067f, 1);
+      glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+      basin_->frame();
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape)) glfwSetWindowShouldClose(window_.handle(), true);
+      gui_.render();
+      if (basin_->ready()) ++frame;
+      if (frameLimit && !basin_->error().empty()) throw std::runtime_error(basin_->error());
+      if (!options_.screenshot.empty() && basin_->ready() && (!frameLimit || frame == frameLimit)) {
+        capture(options_.screenshot, framebufferWidth, framebufferHeight);
+        options_.screenshot.clear();
+      }
+      if (const auto error = glGetError(); error != GL_NO_ERROR)
+        throw std::runtime_error("Basin view OpenGL error: " + std::to_string(error));
+      glfwSwapBuffers(window_.handle());
+      if (frameLimit && frame >= frameLimit) break;
+      continue;
+    }
     if (intensityMode_) {
       glViewport(0, 0, framebufferWidth, framebufferHeight);
       glDisable(GL_SCISSOR_TEST);

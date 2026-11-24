@@ -19,5 +19,5 @@ struct CachedMedicalTopology {
 // persistence. Invalid/unwritable cache entries never prevent fresh computation.
 CachedMedicalTopology cachedMedicalTopology(const OrganVolume &volume,
     ScalarField field, MedicalTopologyMode mode, int intervals, float overlap,
-    const std::filesystem::path &directory = {}, bool rebuild = false);
+    const std::filesystem::path &directory = {}, bool rebuild = false, double threshold = 0);
 } // namespace topology

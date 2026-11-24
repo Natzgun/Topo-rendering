@@ -1,5 +1,6 @@
 #include "topology/medical/MedicalTopologyCache.hpp"
 #include "topology/medical/VolumeTopology.hpp"
+#include "topology/medical/BasinPartition.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
@@ -44,7 +45,7 @@ struct Hash {
 };
 
 Digest keyFor(const OrganVolume &v, ScalarField field, MedicalTopologyMode mode,
-              int intervals, float overlap) {
+              int intervals, float overlap, double threshold) {
   Hash h;
   h.add(schema, sizeof(schema));
   // Native representation is deliberate. Different endian/ABI builds miss
@@ -67,6 +68,11 @@ Digest keyFor(const OrganVolume &v, ScalarField field, MedicalTopologyMode mode,
     for (int r = 0; r < 4; ++r) h.scalar(v.voxelToPatient[c][r]);
   h.scalar(v.minimum); h.scalar(v.maximum);
   h.vector(v.scalar); h.vector(v.mask);
+  if (threshold > 0) {
+    constexpr char simplifier[] = "TTK-PL-extremum-saddle-v1/" TOPOLOGY_BASIN_BUILD;
+    h.add(simplifier, sizeof(simplifier));
+    h.scalar(threshold);
+  }
   return h.finish();
 }
 std::string hex(const Digest &digest) {
@@ -235,10 +241,14 @@ CachedMedicalTopology read(const std::filesystem::path &path, const Digest &key,
 
 CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField field,
     MedicalTopologyMode mode, int intervals, float overlap,
-    const std::filesystem::path &directory, bool rebuild) {
+    const std::filesystem::path &directory, bool rebuild, double threshold) {
   require(mode >= MedicalTopologyMode::Mapper && mode <= MedicalTopologyMode::Reeb,
           "Unsupported medical cache mode");
-  require(field == ScalarField::Hounsfield || field == ScalarField::SuperiorHeight, "Invalid scalar field");
+  require(std::isfinite(threshold) && threshold >= 0 && (threshold == 0 ||
+          ((mode == MedicalTopologyMode::Merge || mode == MedicalTopologyMode::Split) && basinBackendAvailable())),
+          "Persistence requires a supported PL merge/split backend and a finite nonnegative threshold");
+  require(field == ScalarField::Hounsfield || field == ScalarField::SuperiorHeight ||
+          (field == ScalarField::LocalContrast && mode != MedicalTopologyMode::Mapper), "Invalid scalar field for this motor");
   std::uint64_t count = 1;
   for (int a = 0; a < 3; ++a) {
     require(v.dimensions[a] > 0 && std::uint64_t(v.dimensions[a]) <=
@@ -259,7 +269,7 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
   std::filesystem::path path;
   try {
     if (!directory.empty()) {
-      key = keyFor(v, field, mode, intervals, overlap);
+      key = keyFor(v, field, mode, intervals, overlap, threshold);
       path = directory / (hex(key) + ".topology");
       if (!rebuild && std::filesystem::exists(path)) return read(path, key, v);
     }
@@ -267,8 +277,8 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
 
   switch (mode) {
   case MedicalTopologyMode::Mapper: result.graph = volumeMapper(v, intervals, overlap); break;
-  case MedicalTopologyMode::Merge: result.graph = volumeMergeTree(v, false); break;
-  case MedicalTopologyMode::Split: result.graph = volumeMergeTree(v, true); break;
+  case MedicalTopologyMode::Merge: result.graph = volumeMergeTree(v, false, threshold); break;
+  case MedicalTopologyMode::Split: result.graph = volumeMergeTree(v, true, threshold); break;
   case MedicalTopologyMode::Reeb: result.graph = volumeReebGraph(v); break;
   }
   if (path.empty()) {

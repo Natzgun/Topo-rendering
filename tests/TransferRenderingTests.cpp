@@ -126,6 +126,117 @@ void segmentationGuideTests(VolumeRenderer &renderer) {
   catch (const std::invalid_argument &) { rejected = true; }
   require(rejected, "Misaligned segmentation labels accepted");
 }
+void discreteMaterialTests(VolumeRenderer &renderer) {
+  OrganVolume v;
+  v.dimensions = {18, 16, 16};
+  v.count = 18 * 16 * 16;
+  v.density.assign(v.count, 40.f);
+  v.mask.assign(v.count, 1);
+  std::vector<unsigned> owners(v.count), third;
+  for (unsigned i = 0; i < v.count; ++i) {
+    const int x = v.coordinates(i).x;
+    if (x < 6) owners[i] = 1;
+    else if (x >= 12) owners[i] = 2;
+    else third.push_back(i);
+  }
+  renderer.upload(v);
+  renderer.segmentationGuide({});
+  Camera camera; camera.yaw = camera.pitch = 0;
+  VolumeRenderSettings settings{false, false, false, .5f};
+  settings.desaturateContext = false;
+  renderer.discreteMaterials(owners, {{1, 0, 0, 1}, {0, 0, 1, 1}});
+  const auto original = image(renderer, camera, settings, -1, 1);
+  unsigned red = 0, blue = 0;
+  for (const auto &pixel : original) {
+    red += pixel.r > .5f && pixel.b < .1f;
+    blue += pixel.b > .5f && pixel.r < .1f;
+  }
+  require(red > 100 && blue > 100, "Both categorical materials must appear with identical original HU");
+  std::vector<unsigned> first;
+  for (unsigned i = 0; i < owners.size(); ++i) if (owners[i] == 1) first.push_back(i);
+  renderer.select(v, &first, true);
+  require(image(renderer, camera, settings, -1, 1) == original,
+          "Selecting an assigned PL region must not replace its material with the selection tint");
+  renderer.select(v, &third, false);
+  require(image(renderer, camera, settings, -1, 1) == original,
+          "Selecting a third support changed the original-context materials");
+  settings.contextOpacity = 0;
+  require(difference(image(renderer, camera, settings, -1, 1), original) > .05f,
+          "Isolation did not remove unselected categorical context");
+  settings.contextOpacity = 1;
+  require(image(renderer, camera, settings, -1, 1) == original,
+          "Restoring context changed either confirmed material");
+  renderer.discreteMaterials(owners, {{0, 1, 0, 1}, {0, 0, 1, 1}});
+  const auto edited = image(renderer, camera, settings, -1, 1);
+  unsigned preserved = 0, green = 0;
+  for (unsigned i = 0; i < original.size(); ++i) {
+    if (original[i].b > .5f && original[i].r < .1f && original[i] == edited[i]) ++preserved;
+    green += edited[i].g > .5f && edited[i].r < .1f;
+  }
+  require(preserved > 100 && green > 100, "Editing material A changed material B or did not affect A");
+  renderer.discreteMaterials({}, {});
+}
+void basinRevealTests(VolumeRenderer &renderer) {
+  // Full-width foreground and rear slabs, with a smaller mask between them.
+  OrganVolume v;
+  v.dimensions = {17, 13, 11};
+  v.count = 17 * 13 * 11;
+  v.density.assign(v.count, 40.f);
+  v.mask.assign(v.count, 1);
+  std::vector<unsigned> groups(v.count), focus;
+  for (unsigned i = 0; i < v.count; ++i) {
+    const auto p = v.coordinates(i);
+    if (p.y < 4) groups[i] = 1;
+    else if (p.y >= 9) groups[i] = 3;
+    else if (p.y >= 5 && p.y <= 7 && p.x >= 6 && p.x <= 10 && p.z >= 3 && p.z <= 7) {
+      groups[i] = 2;
+      focus.push_back(i);
+    }
+  }
+  renderer.upload(v);
+  TransferFunction clear;
+  clear.points.fill({0, 0, 0, 0});
+  renderer.transferFunction(clear);
+  const std::vector<glm::vec4> rows{{1, 0, 0, .75f}, {0, 1, 0, .4f}, {0, 0, 1, .3f}};
+  renderer.discreteMaterials(groups, rows);
+  renderer.select(v, &focus, false);
+  Camera camera; camera.yaw = camera.pitch = 0;
+  const Viewport vp{0, 0, imageSize, imageSize};
+  VolumeRenderSettings normal{false, false, false, .5f};
+  normal.focusAtMaskEntry = true;
+  auto reveal = normal;
+  reveal.revealFocus = true;
+  reveal.focusTransmittance = .7f;
+  const auto measure = [&](const auto &s, glm::vec2 uv = {.5f, .5f}) {
+    return renderer.visibility(uv, vp, camera, 40, 400, 1, s);
+  };
+  const auto before = measure(normal), after = measure(reveal);
+  std::cerr << "T before " << before.x << " alpha " << before.y << " scale " << before.z << " hit " << before.w
+            << "; after " << after.x << " alpha " << after.y << " scale " << after.z << " hit " << after.w << '\n';
+  require(before.w == 1 && before.x < .4f && after.w == 1 && std::abs(after.x - .7f) < 1e-4f,
+          "Ray intervention did not reach the requested transmittance at the basin entry");
+  require(std::abs((1 - before.y) / before.x - (1 - after.y) / after.x) < 1e-4f,
+          "Ray intervention changed focus or rear extinction");
+  const auto original = image(renderer, camera, normal, -1, 1);
+  const auto revealed = image(renderer, camera, reveal, -1, 1);
+  unsigned testedMisses = 0;
+  for (const int x : {24, 44, 64, 192, 212, 232}) {
+    const auto miss = measure(reveal, {(x + .5f) / imageSize, .5f});
+    const auto i = (imageSize / 2) * imageSize + x;
+    if (miss.w == 0 && original[i].r > .2f) {
+      require(miss.z == 1 && original[i] == revealed[i], "A ray missing the basin lost foreground context");
+      ++testedMisses;
+    }
+  }
+  require(testedMisses > 0 && original != revealed && image(renderer, camera, normal, -1, 1) == original,
+          "Fixture needs unchanged context rays and an immediate return to the original view");
+  auto transparent = rows;
+  transparent[1].w = 0;
+  renderer.discreteMaterials(groups, transparent);
+  const auto transparentEntry = measure(reveal);
+  require(transparentEntry.w == 1 && std::abs(transparentEntry.x - .7f) < 1e-4f,
+          "Zero material extinction must not move the first categorical focus sample");
+}
 void anatomicalContextTests(VolumeRenderer &renderer) {
   OrganVolume v;
   v.dimensions = {16, 16, 16};
@@ -552,6 +663,12 @@ int main(int argc, char **argv) {
   VolumeRenderer renderer;
   if (argc == 4 && std::string(argv[1]) == "--benchmark") {
     topology::tests::benchmarkVolume(renderer, argv[2], std::stoi(argv[3]));
+    return 0;
+  }
+  if (argc == 2 && std::string(argv[1]) == "--discrete-materials") {
+    discreteMaterialTests(renderer);
+    basinRevealTests(renderer);
+    std::cout << "GPU categorical material and mask-entry visibility invariants passed\n";
     return 0;
   }
   segmentationGuideTests(renderer);

@@ -10,5 +10,6 @@ Graph volumeMapper(const OrganVolume &volume, int intervals, float overlap);
 // selectable region nodes; their members are crop indices.
 Graph volumeReebGraph(const OrganVolume &volume);
 // TTK join (sublevels) or split (superlevels) on the same PL grid.
-Graph volumeMergeTree(const OrganVolume &volume, bool descending = false);
+Graph volumeContourTreePL(const OrganVolume &volume);
+Graph volumeMergeTree(const OrganVolume &volume, bool descending = false, double threshold = 0);
 } // namespace topology
