@@ -1,4 +1,5 @@
 #pragma once
+#include "topology/medical/BranchNavigation.hpp"
 #include "topology/graphics/VolumeRenderer.hpp"
 #include "topology/medical/VolumeTopology.hpp"
 #include "topology/medical/TrilinearContinuousMeasures.hpp"
@@ -20,7 +21,8 @@ public:
   MedicalView(std::string directory, int organ, int field, int mode,
               int selected, bool fullCT = false, float roiMarginMm = 20.f,
               bool includeRelatedLabels = true, bool autoAnalyze = false,
-              bool autoContinuousMeasures = false, int caseNumber = -1);
+              bool autoContinuousMeasures = false, int caseNumber = -1,
+              std::string ctFile = {}, std::string analysisField = {});
   ~MedicalView();
   bool frame(int framebufferWidth, int framebufferHeight);
   bool ready() const { return loaded_ && !pending_.valid() && !pendingMeasures_.valid(); }
@@ -34,6 +36,11 @@ public:
   int linkedSliceLabel() const { return labelSlice_ ? labelSlice_->label : 0; }
   unsigned linkedSliceSamples() const { return labelSlice_ ? labelSlice_->samples : 0; }
   bool hybridEnabled() const { return hybridSettings_.enabled; }
+  // CLI navigation applied once the tree is ready: select the K-th suggested
+  // branch (1-based, subtree volume) and optionally export its subtree.
+  void scheduleNavigation(int suggestion, bool exportSubtree) {
+    pendingSuggestion_ = suggestion, pendingExport_ = exportSubtree;
+  }
   std::size_t hybridTriangles() const { return volumeRenderer_.hybridTriangles(); }
 
 private:
@@ -123,6 +130,8 @@ private:
   void captureStudyRow();
   void studySelectionChanged();
   std::string directory_, error_;
+  // Loose CT file (e.g. TotalSegmentator) and analysis field replacing HU.
+  std::string ctFile_, analysisField_;
   std::shared_ptr<const MedicalVolume> source_;
   // The trilinear tree borrows this field; keep it separate from the full CT.
   std::shared_ptr<const MedicalVolume> analysisSource_;
@@ -183,6 +192,47 @@ private:
   std::unique_ptr<BranchTransfer> branchTransfer_;
   std::vector<unsigned> visibleNodes_, visibleBranches_;
   int selectedBranch_ = -1;
+  // WP5 navigation: the trunk is context unless selected explicitly.
+  bool trunkSelectable_ = false;
+  bool trunkOnClick_ = false; // User option "Select trunk on click" (persistent).
+  int visibleBudget_ = 64; // Visible non-trunk branches (user slider), ranked by subtree measure.
+  void applyRepresentatives(std::vector<unsigned> representative);
+  void expandSelected(unsigned branch, unsigned k);
+  std::vector<uint8_t> graphTrunk_; // TTK graphs: graph_ nodes on the min..max path.
+  // TTK graphs as a branch hierarchy (same display model as the trilinear tree).
+  std::optional<GraphBranchModel> ttkModel_;
+  std::vector<unsigned> ttkRepresentative_, selectionMembers_;
+  void applyTtkRepresentatives(std::vector<unsigned> representative);
+  // Branch colours (nodeTransfers_) are persistent: trilinear branches get a local TF,
+  // TTK branches a persistent region material. They stay visible when others are selected.
+  void applyNodeColors();
+  void coloredBranchList(float columnRight);
+  void branchColorPopup(int id);
+  std::vector<unsigned> coloredTrilinearBranches_;
+  bool ttkTrunkNode(unsigned graphNode) const;
+  // Screen layout (ImGui units). The bottom panel grows to fit its controls, so the
+  // DVR, slice and graph share whatever height remains.
+  struct Layout {
+    glm::vec2 volumePos, volumeSize, slicePos, sliceSize, graphTitlePos, graphPos, graphSize,
+        controlsPos, controlsSize;
+  };
+  Layout layout(glm::vec2 size) const;
+  float controlsHeight_ = 134;
+  // Assigned branch colours per visible edge and node (alpha 0 = none).
+  std::pair<std::vector<glm::vec4>, std::vector<glm::vec4>> graphColors() const;
+  // Contrast-weighted size, as the trilinear default (volume alone favours noisy sponges).
+  const std::vector<double> &ttkMeasure() const {
+    return ttkModel_->subtreeHypervolume.empty() ? ttkModel_->subtreeVolume : ttkModel_->subtreeHypervolume;
+  }
+  int pendingSuggestion_ = 0;
+  bool pendingExport_ = false;
+  std::string navigationMessage_, subtreeExportStatus_;
+  int suggestionRanking_ = 1, suggestionCount_ = 10; // 0 persistence, 1 subtree volume, 2 hypervolume.
+  void reportTrunkClick();
+  void suggestionPanel();
+  void exportSelectedSubtree();
+  std::vector<float> edgeRibbonWidths() const;
+  std::vector<uint8_t> contextEdges() const;
   int editingTransferBranch_ = -1; // Original ID; independent of the selection union.
   bool listGroupedBranches_ = false;
   float persistence_ = 0, topologyCenter_ = 0, topologyWidth_ = 1;
@@ -232,7 +282,7 @@ private:
   char studyNotes_[512] = "";
   char studyExportDirectory_[512] = "out/studies";
   TransferFunction transfer_;
-  std::unordered_map<int, TransferFunction> nodeTransfers_;
+  std::map<int, TransferFunction> nodeTransfers_; // Ordered: stable "Colored branches" list.
   std::map<int, glm::vec4> plMaterials_;
   void uploadPlMaterials();
   VolumeRenderSettings renderSettings_;

@@ -26,6 +26,7 @@ VolumeRenderer::VolumeRenderer()
   glGenTextures(1, &lightingFieldTexture_);
   glGenTextures(1, &anatomicalContextTexture_);
   glGenTextures(1, &segmentationTexture_);
+  glGenTextures(1, &renderTexture_);
   glGenTextures(3, topologyTextures_);
   glGenBuffers(2, topologyBuffers_);
   glGenTextures(1, &branchSelectionTexture_);
@@ -36,6 +37,7 @@ VolumeRenderer::VolumeRenderer()
 }
 VolumeRenderer::~VolumeRenderer() {
   glDeleteTextures(1, &discreteGroups_);
+  glDeleteTextures(1, &renderTexture_);
   glDeleteTextures(1, &discreteMaterials_);
   glDeleteBuffers(1, &discreteBuffer_);
   glDeleteTextures(1, &cancellationTexture_);
@@ -145,6 +147,19 @@ void VolumeRenderer::upload(const OrganVolume &volume) {
                : static_cast<const void *>(i == 0 ? volume.density.data()
                                                    : (volume.scalar.empty() ? volume.density.data() : volume.scalar.data())));
   }
+  // Displayed HU: the original CT when density holds an analysis field. The
+  // trilinear classification keeps sampling densityTexture (the field).
+  if (!volume.renderDensity.empty() && volume.renderDensity.size() != volume.density.size())
+    throw std::invalid_argument("Render HU and analysis field dimensions differ");
+  separateRenderField_ = !volume.renderDensity.empty();
+  glActiveTexture(GL_TEXTURE16);
+  glBindTexture(GL_TEXTURE_3D, renderTexture_);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+    glTexParameteri(GL_TEXTURE_3D, axis, GL_CLAMP_TO_EDGE);
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_R32F, dimensions_.x, dimensions_.y, dimensions_.z, 0, GL_RED, GL_FLOAT,
+               volume.renderDensity.empty() ? volume.density.data() : volume.renderDensity.data());
   // Rendering coverage is independent of the discrete organ/ROI codes.
   std::vector<uint8_t> coverage(volume.mask.size());
   std::transform(volume.mask.begin(), volume.mask.end(), coverage.begin(),
@@ -323,6 +338,7 @@ void VolumeRenderer::draw(Viewport vp, const Camera &camera, float center,
   program.set("anatomicalContextAvailable", hasAnatomicalContext_);
   program.set("anatomicalContextExtinction", std::clamp(contextExtinction_, 0.f, .1f));
   program.set("trilinearMode", trilinearTree_ != nullptr);
+  program.set("separateRenderField", separateRenderField_);
   program.set("nativeUniformMaterial", nativeUniformMaterial_ && !cancellation_);
   program.set("cancellationEnabled", cancellation_ != nullptr);
   program.set("branchCount", branchCount_);
@@ -374,6 +390,7 @@ void VolumeRenderer::configureRendering(const Shader &program, const VolumeRende
   program.set("smoothMask", settings.smoothMask);
   program.set("contextOpacity", std::clamp(settings.contextOpacity, 0.f, 1.f));
   program.set("desaturateContext", settings.desaturateContext && settings.contextOpacity < 1.f);
+  program.set("coloredOnly", settings.coloredOnly);
   program.set("revealFocus", settings.revealFocus);
   program.set("focusAtMaskEntry", settings.focusAtMaskEntry && !topologyEnabled_);
   program.set("focusTransmittance",
@@ -415,6 +432,7 @@ void VolumeRenderer::bindTextures(const Shader &program) {
   bindTexture(program, "branchTables", 8, GL_TEXTURE_BUFFER, topologyTextures_[2]);
   bindTexture(program, "lightingFieldTexture", 9, GL_TEXTURE_3D,
               lightingFieldTexture_);
+  bindTexture(program, "renderTexture", 16, GL_TEXTURE_3D, renderTexture_);
 }
 
 void VolumeRenderer::uploadBranchTransfer(const ContourBranches &b, const BranchTransfer &tf,

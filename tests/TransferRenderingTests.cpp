@@ -160,12 +160,45 @@ void discreteMaterialTests(VolumeRenderer &renderer) {
   renderer.select(v, &third, false);
   require(image(renderer, camera, settings, -1, 1) == original,
           "Selecting a third support changed the original-context materials");
+  // Attenuated context: user-coloured regions stay as assigned while another region is selected.
+  settings.contextOpacity = .15f;
+  require(image(renderer, camera, settings, -1, 1) == original,
+          "Attenuating the context must not fade or desaturate user-coloured regions");
   settings.contextOpacity = 0;
   require(difference(image(renderer, camera, settings, -1, 1), original) > .05f,
           "Isolation did not remove unselected categorical context");
   settings.contextOpacity = 1;
   require(image(renderer, camera, settings, -1, 1) == original,
           "Restoring context changed either confirmed material");
+  {
+    // "Only colored branches": uncoloured supports vanish, coloured ones are unchanged.
+    renderer.select(v, nullptr, false);
+    TransferFunction grey;
+    grey.points.fill({.6f, .6f, .6f, .8f});
+    renderer.transferFunction(grey);
+    const auto withContext = image(renderer, camera, settings, -1, 1);
+    const auto greys = [](const std::vector<glm::vec3> &pixels) {
+      unsigned n = 0;
+      for (const auto &p : pixels) n += p.g > .2f && std::abs(p.r - p.g) < .05f && std::abs(p.b - p.g) < .05f;
+      return n;
+    };
+    const auto colours = [](const std::vector<glm::vec3> &pixels) {
+      unsigned n = 0;
+      for (const auto &p : pixels) n += (p.r > .5f && p.b < .1f) || (p.b > .5f && p.r < .1f);
+      return n;
+    };
+    require(greys(withContext) > 100, "The uncoloured support must be visible with its global TF");
+    settings.coloredOnly = true;
+    const auto onlyColoured = image(renderer, camera, settings, -1, 1);
+    require(greys(onlyColoured) < 10, "Only colored branches still showed an uncoloured support");
+    require(colours(onlyColoured) * 10 >= colours(withContext) * 9, "Only colored branches hid a coloured support");
+    renderer.select(v, &third, false);
+    require(greys(image(renderer, camera, settings, -1, 1)) > 100,
+            "The current selection must stay visible with only colored branches");
+    settings.coloredOnly = false;
+    renderer.select(v, nullptr, false);
+    renderer.transferFunction(TransferFunction{});
+  }
   renderer.discreteMaterials(owners, {{0, 1, 0, 1}, {0, 0, 1, 1}});
   const auto edited = image(renderer, camera, settings, -1, 1);
   unsigned preserved = 0, green = 0;
@@ -291,6 +324,108 @@ void anatomicalContextTests(VolumeRenderer &renderer) {
           "Isolating a branch must also hide anatomical liver context");
   renderer.selectBranch(-1);
   renderer.anatomicalContext(true, .008f);
+}
+// Render the original HU, classify branches on the analysis field.
+void renderFieldTests(VolumeRenderer &renderer) {
+  OrganVolume v;
+  v.dimensions = {16, 16, 16};
+  v.density.assign(4096, 40);       // Analysis field: a mild bump.
+  v.renderDensity.assign(4096, -1000); // Original HU: air around bright bone.
+  v.mask.assign(4096, 1);
+  v.count = 4096;
+  for (int z = 5; z < 11; ++z) for (int y = 5; y < 11; ++y) for (int x = 5; x < 11; ++x) {
+    v.density[v.index({x, y, z})] = 60;
+    v.renderDensity[v.index({x, y, z})] = 1000;
+  }
+  v.scalar = v.density;
+  renderer.upload(v);
+  Camera camera; camera.yaw = camera.pitch = 0;
+  VolumeRenderSettings plain{false, false, false, .5f};
+  // Field contrast (40 vs 60 HU) is ~0.05 in the 400 HU window; original HU (-1000 vs 1000) saturates.
+  const auto contrast = [&](const std::vector<glm::vec3> &pixels) {
+    const auto luminance = [&](int x, int y) { return glm::dot(pixels[y * imageSize + x], glm::vec3(1.f / 3)); };
+    return luminance(imageSize / 2, imageSize / 2) - luminance(10, 10);
+  };
+  require(contrast(image(renderer, camera, plain, 8, 1)) > .5f,
+          "The slice must show the original HU (bright bone on dark air), not the flat analysis field");
+  MedicalVolume source;
+  source.dimensions = v.dimensions;
+  source.density = v.density;
+  const auto tree = trilinearProductionTree(source);
+  const TrilinearExploration exploration(tree, source);
+  const BranchTransfer transfer(exploration.hierarchy);
+  renderer.topology(tree, exploration, transfer);
+  const auto inside = renderer.classify({8, 8, 8}), outside = renderer.classify({1, 1, 1});
+  require(inside.x >= 0 && outside.x >= 0 && inside.y == 60 && outside.y == 40,
+          "Branch classification samples the analysis field (60/40), never the displayed HU (1000/-1000)");
+  require(contrast(image(renderer, camera, plain, 8, 1)) > .5f,
+          "Contour-tree rendering must also display the original HU");
+}
+// A branch with its own TF keeps its colour while another branch is selected
+// (attenuated context); isolation still shows only the selection.
+void customBranchTfTests(VolumeRenderer &renderer) {
+  OrganVolume v;
+  v.dimensions = {20, 12, 12};
+  v.count = 20 * 12 * 12;
+  v.density.assign(v.count, 0);
+  for (int z = 3; z < 9; ++z) for (int y = 3; y < 9; ++y) {
+    for (int x = 3; x < 9; ++x) v.density[v.index({x, y, z})] = 100;  // Root branch (global maximum).
+    for (int x = 12; x < 18; ++x) v.density[v.index({x, y, z})] = 60; // Side branch.
+  }
+  v.scalar = v.density;
+  v.mask.assign(v.count, 1);
+  renderer.upload(v);
+  MedicalVolume source;
+  source.dimensions = v.dimensions;
+  source.density = v.density;
+  const auto tree = trilinearProductionTree(source);
+  const TrilinearExploration exploration(tree, source);
+  BranchTransfer transfer(exploration.hierarchy);
+  renderer.topology(tree, exploration, transfer);
+  const auto sideBranch = unsigned(renderer.classify({15, 6, 6}).x), rootBranch = unsigned(renderer.classify({6, 6, 6}).x);
+  require(sideBranch != rootBranch, "The phantom must have a side branch");
+  TransferFunction red;
+  red.points.fill({1, 0, 0, .8f});
+  transfer.overrides[sideBranch] = red;
+  renderer.branchTransfer(exploration, transfer);
+  Camera camera; camera.yaw = camera.pitch = 0;
+  VolumeRenderSettings settings{false, false, false, .5f};
+  const auto reds = [&](const std::vector<glm::vec3> &pixels) {
+    unsigned n = 0;
+    for (const auto &p : pixels) n += p.r > .4f && p.r > 2 * p.g && p.r > 2 * p.b;
+    return n;
+  };
+  const unsigned before = reds(image(renderer, camera, settings, -1, 1));
+  require(before > 100, "The custom red TF must be visible");
+  renderer.selectBranch(int(rootBranch));
+  settings.contextOpacity = .15f;
+  require(reds(image(renderer, camera, settings, -1, 1)) * 10 >= before * 9,
+          "Selecting another branch must not fade a branch with its own TF");
+  settings.contextOpacity = 0;
+  require(reds(image(renderer, camera, settings, -1, 1)) < before / 4, "Isolation must still hide unselected branches");
+  settings.coloredOnly = true;
+  require(reds(image(renderer, camera, settings, -1, 1)) * 10 >= before * 9,
+          "Only colored branches must show a coloured branch even when another is selected");
+  renderer.selectBranch(-1);
+  {
+    TransferFunction grey;
+    grey.points.fill({.6f, .6f, .6f, .8f});
+    renderer.transferFunction(grey);
+    const auto greys = [](const std::vector<glm::vec3> &pixels) {
+      unsigned n = 0;
+      for (const auto &p : pixels) n += p.g > .2f && std::abs(p.r - p.g) < .05f && std::abs(p.b - p.g) < .05f;
+      return n;
+    };
+    settings.contextOpacity = 1;
+    settings.coloredOnly = false;
+    const unsigned context = greys(image(renderer, camera, settings, -1, 1));
+    require(context > 100, "The uncoloured root branch must be visible with its global TF");
+    settings.coloredOnly = true;
+    const auto only = image(renderer, camera, settings, -1, 1);
+    require(greys(only) < context / 10, "Only colored branches still showed an uncoloured branch");
+    require(reds(only) * 10 >= before * 9, "Only colored branches hid the coloured branch");
+    renderer.transferFunction(TransferFunction{});
+  }
 }
 void selectionTests(VolumeRenderer &renderer) {
   OrganVolume v;
@@ -673,6 +808,8 @@ int main(int argc, char **argv) {
   }
   segmentationGuideTests(renderer);
   anatomicalContextTests(renderer);
+  renderFieldTests(renderer);
+  customBranchTfTests(renderer);
   selectionTests(renderer);
   transferTests(renderer);
   qualityTests(renderer);

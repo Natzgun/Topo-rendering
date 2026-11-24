@@ -22,8 +22,10 @@ struct ResearchNormalization {
   float apply(float value) const;
 };
 
+// assumeUnspecifiedMm is an explicit opt-in for headers whose xyzt_units is 0
+// (e.g. TotalSegmentator v2); callers must record that they used it.
 ResearchSeries loadResearchSeries(const std::filesystem::path &image, ResearchSequence sequence,
-                                  std::optional<unsigned> channel = {});
+                                  std::optional<unsigned> channel = {}, bool assumeUnspecifiedMm = false);
 // Explicit opt-in for aligned masks whose NIfTI header omits spatial units.
 std::vector<uint8_t> loadResearchLabels(const ResearchSeries &series,
     const std::filesystem::path &path, bool assumeUnspecifiedMm = false);

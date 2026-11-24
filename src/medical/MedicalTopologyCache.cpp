@@ -242,7 +242,7 @@ CachedMedicalTopology read(const std::filesystem::path &path, const Digest &key,
 CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField field,
     MedicalTopologyMode mode, int intervals, float overlap,
     const std::filesystem::path &directory, bool rebuild, double threshold) {
-  require(mode >= MedicalTopologyMode::Mapper && mode <= MedicalTopologyMode::Reeb,
+  require(mode >= MedicalTopologyMode::Mapper && mode <= MedicalTopologyMode::ContourTree,
           "Unsupported medical cache mode");
   require(std::isfinite(threshold) && threshold >= 0 && (threshold == 0 ||
           ((mode == MedicalTopologyMode::Merge || mode == MedicalTopologyMode::Split) && basinBackendAvailable())),
@@ -280,6 +280,7 @@ CachedMedicalTopology cachedMedicalTopology(const OrganVolume &v, ScalarField fi
   case MedicalTopologyMode::Merge: result.graph = volumeMergeTree(v, false, threshold); break;
   case MedicalTopologyMode::Split: result.graph = volumeMergeTree(v, true, threshold); break;
   case MedicalTopologyMode::Reeb: result.graph = volumeReebGraph(v); break;
+  case MedicalTopologyMode::ContourTree: result.graph = volumeContourTreePL(v); break;
   }
   if (path.empty()) {
     if (result.status.empty()) result.status = "Analysis cache: disabled";

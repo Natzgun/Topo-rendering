@@ -1,6 +1,9 @@
 #include "topology/app/MedicalView.hpp"
 #include "topology/app/BasinView.hpp"
 #include "topology/topology/GraphLayout.hpp"
+#include "topology/medical/MedicalModes.hpp"
+#include "topology/medical/BranchNavigation.hpp"
+#include <filesystem>
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
@@ -19,12 +22,14 @@ void panel(const char *name, ImVec2 position, ImVec2 size) {
 } // namespace
 MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
                          int selected, bool fullCT, float roiMarginMm, bool includeRelatedLabels,
-                         bool autoAnalyze, bool autoContinuousMeasures, int caseNumber)
-    : directory_(std::move(directory)), fullCT_(fullCT), roiMarginMm_(roiMarginMm),
+                         bool autoAnalyze, bool autoContinuousMeasures, int caseNumber,
+                         std::string ctFile, std::string analysisField)
+    : directory_(std::move(directory)), ctFile_(std::move(ctFile)), analysisField_(std::move(analysisField)),
+      fullCT_(fullCT), roiMarginMm_(roiMarginMm),
       includeRelatedLabels_(includeRelatedLabels), autoContinuousMeasures_(autoContinuousMeasures),
       label_(organ), field_(field),
       mode_(mode), initialSelection_(selected) {
-  if (mode < 0 || mode > 5 || mode == 4)
+  if (!medicalModeSupported(mode))
     throw std::invalid_argument("Unsupported medical topology mode");
   caseNumber_ = caseNumber;
   caseInput_ = caseNumber >= 0 ? caseNumber : 8;
@@ -41,6 +46,22 @@ MedicalView::MedicalView(std::string directory, int organ, int field, int mode,
 MedicalView::~MedicalView() {
   if (buildState_) buildState_->cancel = true;
 }
+MedicalView::Layout MedicalView::layout(glm::vec2 size) const {
+  Layout l;
+  const float leftWidth = (size.x - 36) * 0.52f;
+  const float contentHeight = std::max(120.f, size.y - 174 - controlsHeight_ - 24);
+  l.volumePos = {12, 174};
+  l.volumeSize = {leftWidth, contentHeight * 0.59f};
+  l.slicePos = {12, l.volumePos.y + l.volumeSize.y + 8};
+  l.sliceSize = {leftWidth, contentHeight * 0.41f - 8};
+  l.graphTitlePos = {leftWidth + 24, 174};
+  l.graphPos = {leftWidth + 24 + 76, 212};
+  l.graphSize = {std::max(1.f, size.x - l.graphPos.x - 12), contentHeight - 38};
+  l.controlsPos = {12, size.y - controlsHeight_ - 12};
+  l.controlsSize = {size.x - 24, controlsHeight_};
+  return l;
+}
+
 void MedicalView::filterGraph() {
   const int previousNode = graphSelectionAnchor_;
   visible_ = {};
@@ -61,6 +82,20 @@ void MedicalView::filterGraph() {
       if (!regionSelectionActive_) volumeRenderer_.selectBranch(selectedBranch_);
       updateNodeAppearance();
     }
+    updateRegionHighlights();
+    return;
+  }
+  if (ttkModel_ && !trilinear_) {
+    // Same collapsed display as the grouped trilinear tree: only extrema and saddles
+    // where a visible branch attaches; each drawn edge is a chain of superarcs.
+    std::vector<unsigned> criticalIds;
+    visible_ = ttkModel_->branches->display(ttkModel_->critical, ttkRepresentative_, criticalIds, visibleBranches_);
+    const auto positions = graphLayout2D(visible_, mode_ == 2);
+    for (unsigned i = 0; i < positions.size(); ++i) visible_.nodes[i].position = positions[i];
+    for (auto &edge : visible_.edges)
+      edge.path = {visible_.nodes[edge.from].position, visible_.nodes[edge.to].position};
+    for (auto id : criticalIds) visibleNodes_.push_back(ttkModel_->ttkOfCritical.at(id));
+    if (!regionSelectionActive_ && !studyBaselineActive_ && !pointFocus_) select(-1);
     updateRegionHighlights();
     return;
   }
@@ -177,15 +212,43 @@ void MedicalView::linkSlicePoint(glm::ivec2 sample) {
   }
   openExploration_ = true;
 }
+bool MedicalView::ttkTrunkNode(unsigned graphNode) const {
+  if (ttkModel_) return ttkModel_->branches->branches.at(ttkModel_->branchOf.at(graphNode)).parent < 0;
+  return graphNode < graphTrunk_.size() && graphTrunk_[graphNode];
+}
+
+void MedicalView::applyTtkRepresentatives(std::vector<unsigned> representative) {
+  ttkRepresentative_ = std::move(representative);
+  select(-1);
+  filterGraph();
+}
+
 void MedicalView::select(int node) {
   selected_ = node;
   graphSelectionAnchor_ = selectedElement();
   selectedBranch_ = -1;
   volumeRenderer_.selectBranch(-1);
   const auto *members = node >= 0 && !trilinear_ ? &visible_.nodes.at(node).members : nullptr;
-  if (!trilinear_) volumeRenderer_.select(organ_, members);
+  if (members && ttkModel_) { // A click selects the whole grouped branch, as in the trilinear tree.
+    const auto branch = ttkModel_->branchOf.at(visibleNodes_.at(node));
+    selectionMembers_ = groupMembers(graph_, *ttkModel_, ttkRepresentative_, ttkRepresentative_.at(branch));
+    members = &selectionMembers_;
+  }
+  // TTK graphs: the min..max path is the trunk; its superarc regions cover most of the volume.
+  const bool graphTrunkNode = members && !trunkSelectable_ && !trunkOnClick_ && ttkTrunkNode(visibleNodes_.at(node));
+  if (!trilinear_) {
+    volumeRenderer_.select(organ_, graphTrunkNode ? nullptr : members);
+    if (graphTrunkNode) {
+      const auto [low, high] = graphTrunkRange(graph_, graphTrunk_);
+      char text[256];
+      std::snprintf(text, sizeof text, "Trunk (context): the min..max path of this tree spans %.4g to %.4g. "
+                    "Its regions contain air, fat and soft tissue, so the volume is not selected.", low, high);
+      navigationMessage_ = text;
+      std::cout << "Trunk click: context only (" << low << " to " << high << ")\n";
+    } else navigationMessage_.clear();
+  }
   updateNodeAppearance();
-  if (node < 0) return;
+  if (node < 0 || graphTrunkNode) return;
 
   if (trilinear_) {
     // The clicked critical node remains the selection. Its owning branch
@@ -193,6 +256,13 @@ void MedicalView::select(int node) {
     const auto id = visibleNodes_.at(node);
     selectedBranch_ = static_cast<int>(branches_->nodeBranch.at(id));
     if (groupedGraph_) selectedBranch_ = static_cast<int>(branchTransfer_->representative.at(selectedBranch_));
+    if (isContextBranch(*branches_, unsigned(selectedBranch_)) && !trunkSelectable_ && !trunkOnClick_) {
+      // The trunk spans air to bone: show where the node is, never select the whole volume.
+      if (criticalSlices_.at(id) >= 0) slice_ = criticalSlices_.at(id);
+      reportTrunkClick();
+      return;
+    }
+    navigationMessage_.clear();
     volumeRenderer_.selectBranch(selectedBranch_);
     const int critical = criticalSlices_.at(id);
     const int support = critical >= 0 ? critical : branchSlices_.at(selectedBranch_);
@@ -243,7 +313,7 @@ void MedicalView::openBasinReview(VolumeBox box, bool compareGraph) {
           owner = &node;
         }
         if (!owner) throw std::invalid_argument("No graph block owns the marked seed.");
-        const char *method = mode_ == 1 ? "Merge tree" : mode_ == 2 ? "Split tree" : "Reeb graph";
+        const char *method = mode_ == 1 ? "Merge tree" : mode_ == 2 ? "Split tree" : "Contour tree (TTK, PL)";
         snapshot.method = std::string(method) + " (" + owner->label + ")";
         for (const auto i : owner->members) snapshot.mask.at(i) = 1;
       }
@@ -360,9 +430,17 @@ bool MedicalView::frame(int fw, int fh) {
   const bool back = ImGui::Button("Teaching surfaces");
   ImGui::SameLine();
   if (ImGui::Button("Load CT case...")) ImGui::OpenPopup("Medical cases");
-  if (caseNumber_ >= 0) {
+  if (!ctFile_.empty()) {
+    ImGui::SameLine();
+    ImGui::Text("%s", std::filesystem::path(ctFile_).parent_path().filename().string().c_str());
+  } else if (caseNumber_ >= 0) {
     ImGui::SameLine();
     ImGui::Text("Case %d", caseNumber_);
+  }
+  if (source_) {
+    ImGui::SameLine();
+    if (source_->analysisField.empty()) ImGui::TextDisabled("| field: raw HU");
+    else ImGui::TextColored({1.f, .78f, .35f, 1}, "| topology on %s | display: original HU", source_->analysisField.c_str());
   }
   ImGui::SameLine();
   if (ImGui::Button("Open CT / MR series...")) ImGui::OpenPopup("Native NIfTI series");
@@ -415,14 +493,11 @@ bool MedicalView::frame(int fw, int fh) {
   studyCaseEditor();
 
   ImGui::BeginDisabled(busy);
-  constexpr const char *algorithms[]{"Contour tree (trilinear)", "Merge tree (TTK)",
-      "Split tree (TTK)", "Reeb graph (TTK)"};
   ImGui::SetNextItemWidth(245);
-  if (ImGui::BeginCombo("Algorithm", mode_ == 0 ? "Mapper" : algorithms[mode_ == 5 ? 0 : mode_])) {
-    for (int i = 0; i < 4; ++i) {
-      const int mode = i == 0 ? 5 : i;
-      if (ImGui::Selectable(algorithms[i], mode_ == mode) && mode_ != mode) {
-        mode_ = mode;
+  if (ImGui::BeginCombo("Algorithm", medicalModeLabel(mode_))) {
+    for (const auto &option : medicalModeOptions) {
+      if (ImGui::Selectable(option.label, mode_ == option.mode) && mode_ != option.mode) {
+        mode_ = option.mode;
         request(false, true);
       }
     }
@@ -594,14 +669,12 @@ bool MedicalView::frame(int fw, int fh) {
   ImGui::End();
   if (!loaded_) return back;
 
-  const float leftWidth = (size.x - 36) * 0.52f;
-  const float contentHeight = std::max(120.f, size.y - 332);
-  const ImVec2 volumePos(12, 174), volumeSize(leftWidth, contentHeight * 0.59f);
-  const ImVec2 slicePos(12, volumePos.y + volumeSize.y + 8),
-      sliceSize(leftWidth, contentHeight * 0.41f - 8);
-  const ImVec2 graphTitlePos(leftWidth + 24, 174);
-  const ImVec2 graphPos(leftWidth + 24 + 76, 212);
-  const ImVec2 graphSize(std::max(1.f, size.x - graphPos.x - 12), contentHeight - 38);
+  const auto screen = layout({size.x, size.y});
+  const auto im = [](glm::vec2 v) { return ImVec2(v.x, v.y); };
+  const ImVec2 volumePos = im(screen.volumePos), volumeSize = im(screen.volumeSize);
+  const ImVec2 slicePos = im(screen.slicePos), sliceSize = im(screen.sliceSize);
+  const ImVec2 graphTitlePos = im(screen.graphTitlePos);
+  const ImVec2 graphPos = im(screen.graphPos), graphSize = im(screen.graphSize);
   const bool hasGraph = !visible_.nodes.empty();
   const auto inside = [&](ImVec2 pos, ImVec2 extent) {
     return io.MousePos.x >= pos.x && io.MousePos.x < pos.x + extent.x &&
@@ -685,10 +758,13 @@ bool MedicalView::frame(int fw, int fh) {
   }
   if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) graphDragging_ = false;
 
-  panel("CT controls", {12, size.y - 146}, {size.x - 24, 134});
+  panel("CT controls", im(screen.controlsPos), im(screen.controlsSize));
   ImGui::BeginDisabled(busy);
   displayControls();
   ImGui::EndDisabled();
+  // Fit the panel to its controls next frame (no scrolling), within 40 % of the window.
+  const float needed = ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y - ImGui::GetStyle().ItemSpacing.y;
+  controlsHeight_ = std::clamp(needed, 134.f, std::max(134.f, size.y * .4f));
   ImGui::End();
   branchEditor();
 
@@ -725,8 +801,12 @@ bool MedicalView::frame(int fw, int fh) {
     previewFrameReported_ = true;
   }
   if (hasGraph)
+  {
+    const auto [edgeColors, nodeColors] = graphColors();
     graphRenderer_.drawGraph(viewport(graphPos, graphSize), visible_, organ_.minimum, organ_.maximum,
-                             0, false, selected_, false, graphView_, {}, {}, {}, false);
+                             0, false, selected_, false, graphView_, {}, {}, {}, false,
+                             edgeRibbonWidths(), contextEdges(), edgeColors, nodeColors);
+  }
 
   auto *text = ImGui::GetBackgroundDrawList();
   const auto caption = [&](ImVec2 pos, const char *title) {

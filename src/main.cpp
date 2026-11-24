@@ -1,4 +1,5 @@
 #include "topology/app/Application.hpp"
+#include "topology/medical/MedicalModes.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <cmath>
@@ -50,6 +51,19 @@ int main(int argc, char **argv) {
         options.smokeTest = true;
       else if (argument == "--ct")
         options.medical = true;
+      else if (argument == "--ct-file") {
+        options.medical = true;
+        options.ctFile = value();
+        if (options.ctFile.empty()) throw std::invalid_argument("--ct-file cannot be empty");
+      } else if (argument == "--select-suggestion") {
+        options.selectSuggestion = integer();
+        if (options.selectSuggestion < 1) throw std::invalid_argument("--select-suggestion counts from 1");
+      } else if (argument == "--export-subtree") {
+        options.exportSubtree = true;
+      } else if (argument == "--analysis-field") {
+        options.analysisField = value();
+        if (options.analysisField.empty()) throw std::invalid_argument("--analysis-field cannot be empty");
+      }
       else if (argument == "--hu-example")
         options.intensityExample = true;
       else if (argument == "--hu-threshold") {
@@ -100,21 +114,7 @@ int main(int argc, char **argv) {
         options.field = field == "contrast" ? 2 : field == "height" ? 1 : 0;
       } else if (argument == "--medical-mode") {
         explicitMedicalMode = true;
-        const auto mode = value();
-        if (mode == "mapper")
-          options.medicalMode = 0;
-        else if (mode == "merge")
-          options.medicalMode = 1;
-        else if (mode == "split")
-          options.medicalMode = 2;
-        else if (mode == "reeb" || mode == "reeb-preview")
-          options.medicalMode = 3;
-        else if (mode == "trilinear")
-          options.medicalMode = 5;
-        else
-          throw std::invalid_argument(
-              "Expected --medical-mode "
-               "mapper|merge|split|reeb|trilinear");
+        options.medicalMode = topology::parseMedicalMode(value());
       } else if (argument == "--frames") {
         options.frames = std::stoi(value());
         if (options.frames < 1)
@@ -148,6 +148,10 @@ int main(int argc, char **argv) {
                "torus|sphere|horizontal|branched|twin-peaks\n  --mode "
                "reeb|mapper|contour\n"
                "  --ct [--ct-dir directory]   Preview a full CT (native trilinear default)\n"
+               "  --ct-file CT.nii.gz         Open a loose CT (e.g. TotalSegmentator; unset units = mm)\n"
+               "  --analysis-field FIELD.nii.gz  Denoised field on the CT grid; replaces raw HU\n"
+               "  --select-suggestion K       Select the K-th suggested branch (subtree volume)\n"
+               "  --export-subtree            Export the selected subtree as NIfTI (+ JSON)\n"
                "  --basin-view IMAGE --basin-sequence ct|flair|mra\n"
                "    --basin-box x0 y0 z0 x1 y1 z1  Native ROI, upper bounds exclusive\n"
                "    MRA: --calibration-box x0 y0 z0 x1 y1 z1\n"
@@ -155,7 +159,7 @@ int main(int argc, char **argv) {
                "  --hu-example [--hu-threshold 19..90]  Synthetic intensity "
                "lesson\n"
                "  --field hu|height|contrast --medical-mode "
-                 "mapper|merge|split|reeb|trilinear\n"
+                 "merge|split|contour|trilinear\n"
                 "  --select-node N           Select a visible CT graph node\n"
                 "  --ct-case N               Load a specific case (auto prefers 8, then first available)\n"
                "  --roi-margin-mm 0..100    Organ box margin for every medical mode (default 20 mm)\n"
@@ -185,10 +189,17 @@ int main(int argc, char **argv) {
         throw std::invalid_argument("--basin-view requires --basin-sequence and --basin-box");
     } else if (basin.roi || basin.sequence || basin.calibration || basin.channel || basin.zeroBackground)
       throw std::invalid_argument("Basin options require --basin-view IMAGE");
+    if (options.exportSubtree && !options.selectSuggestion && options.selectedNode < 0)
+      throw std::invalid_argument("--export-subtree requires --select-suggestion or --select-node");
+    if (options.selectSuggestion && options.medicalMode != 5)
+      throw std::invalid_argument("--select-suggestion requires the trilinear contour tree");
+    if (!options.analysisField.empty() && !options.medical)
+      throw std::invalid_argument("--analysis-field requires --ct or --ct-file");
     options.fullCT = explicitFullCT || !annotationBox;
     if (options.field != 0 && !explicitMedicalMode) options.medicalMode = 1;
-    if (options.field == 2 && (!options.medical || options.medicalMode < 1 || options.medicalMode > 3))
-      throw std::invalid_argument("Local contrast requires --ct with merge, split or reeb");
+    if (options.field == 2 && (!options.medical || (options.medicalMode != 1 && options.medicalMode != 2 &&
+                                                    options.medicalMode != 4)))
+      throw std::invalid_argument("Local contrast requires --ct with merge, split or contour");
     if (options.contour && options.shape != topology::Shape::Sphere &&
         options.shape != topology::Shape::TwinPeaks)
       throw std::invalid_argument(

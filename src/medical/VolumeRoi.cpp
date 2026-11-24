@@ -75,6 +75,8 @@ MedicalVolume cropMedicalVolume(const MedicalVolume &v, const VolumeBox &box) {
   result.dimensions = box.high - box.low;
   result.voxelToPatient = v.voxelToPatient * glm::translate(glm::mat4(1), glm::vec3(box.low));
   result.listSegmentation = v.listSegmentation;
+  result.analysisField = v.analysisField;
+  if (!v.rawDensity.empty()) result.rawDensity.reserve(std::size_t(result.dimensions.x) * result.dimensions.y * result.dimensions.z);
   const auto d = result.dimensions;
   const std::size_t count = std::size_t(d.x) * d.y * d.z;
   result.density.reserve(count);
@@ -84,6 +86,8 @@ MedicalVolume cropMedicalVolume(const MedicalVolume &v, const VolumeBox &box) {
     for (int y = box.low.y; y < box.high.y; ++y) {
       const auto begin = (std::size_t(z) * v.dimensions.y + y) * v.dimensions.x + box.low.x;
       result.density.insert(result.density.end(), v.density.begin() + begin, v.density.begin() + begin + d.x);
+      if (!v.rawDensity.empty())
+        result.rawDensity.insert(result.rawDensity.end(), v.rawDensity.begin() + begin, v.rawDensity.begin() + begin + d.x);
       if (!v.labels.empty()) {
         result.labels.insert(result.labels.end(), v.labels.begin() + begin, v.labels.begin() + begin + d.x);
         for (int x = 0; x < d.x; ++x) present[v.labels[begin + x]] = true;
@@ -102,6 +106,7 @@ OrganVolume cropRectangularVolume(const MedicalVolume &volume, const VolumeBox &
   result.offset = box.low;
   result.voxelToPatient = cropped.voxelToPatient;
   result.density = std::move(cropped.density);
+  result.renderDensity = std::move(cropped.rawDensity); // Original HU when density is an analysis field.
   result.count = static_cast<unsigned>(result.density.size());
   result.mask.assign(result.count, 1);
   result.sourceIds.resize(result.count);

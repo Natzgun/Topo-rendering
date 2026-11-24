@@ -20,6 +20,13 @@ struct MedicalVolume {
   bool listSegmentation = false;
   int caseNumber = -1;
   std::string ctFile, labelsFile;
+  // File name of the analysis field that replaced density; empty for raw HU.
+  std::string analysisField;
+  // Names of labels 0..N when they are not CT-ORG/LiST organs (e.g. TotalSegmentator groups).
+  std::vector<std::string> labelNames;
+  std::vector<std::string> skippedLabels; // Masks that could not be read, with the reason.
+  // Original HU when an analysis field replaced density (readouts only); empty otherwise.
+  std::vector<float> rawDensity;
 };
 
 // Cropped in index space without resampling. sourceIds retain original CT
@@ -28,6 +35,8 @@ struct OrganVolume {
   glm::ivec3 dimensions{}, offset{};
   glm::mat4 voxelToPatient{1};
   std::vector<float> density, scalar;
+  // Displayed HU when density holds an analysis field (DVR, TF, slice); empty = density.
+  std::vector<float> renderDensity;
   std::vector<uint8_t> mask;
   // Optional display-only context, never part of the selected organ topology.
   std::vector<uint8_t> contextMask;

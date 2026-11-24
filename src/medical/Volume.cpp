@@ -254,10 +254,10 @@ MedicalVolume loadMedicalVolume(const std::string &directory, int number) {
 }
 
 ResearchSeries loadResearchSeries(const std::filesystem::path &image, ResearchSequence sequence,
-                                  std::optional<unsigned> channel) {
+                                  std::optional<unsigned> channel, bool assumeUnspecifiedMm) {
   if (sequence != ResearchSequence::Flair && channel)
     throw std::invalid_argument("Channel selection is supported only for FLAIR input");
-  auto decoded = readImage(image, channel, true);
+  auto decoded = readImage(image, channel, true, assumeUnspecifiedMm);
   return {sequence, channel, image, decoded.dimensions, decoded.affine, std::move(decoded.values)};
 }
 
@@ -430,6 +430,8 @@ const char *organName(int label) {
   return label >= 0 && label <= 6 ? names[label] : "Unknown";
 }
 const char *organName(const MedicalVolume &volume, int label) {
+  if (!volume.labelNames.empty())
+    return label >= 0 && std::size_t(label) < volume.labelNames.size() ? volume.labelNames[label].c_str() : "Unknown";
   if (volume.listSegmentation) {
     static const char *names[] = {"Background", "Liver", "Tumor"};
     return label >= 0 && label <= 2 ? names[label] : "Unknown";

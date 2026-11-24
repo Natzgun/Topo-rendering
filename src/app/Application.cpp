@@ -37,7 +37,8 @@ Application::Application(RunOptions options)
         options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm,
         options_.includeRelatedLabels,
         options_.ctAnalyze || options_.ctContinuousMeasures || (options_.frames > 0 && !options_.ctPreview),
-        options_.ctContinuousMeasures, options_.ctCase);
+        options_.ctContinuousMeasures, options_.ctCase, options_.ctFile, options_.analysisField);
+  if (medical_) medical_->scheduleNavigation(options_.selectSuggestion, options_.exportSubtree);
   if (!options_.basin.image.empty())
     basin_ = std::make_unique<BasinView>(options_.basin, options_.frames > 0);
   else
@@ -82,7 +83,7 @@ void Application::drawHeader(float width) {
           options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm,
           options_.includeRelatedLabels,
           options_.ctAnalyze || options_.ctContinuousMeasures || (options_.frames > 0 && !options_.ctPreview),
-          options_.ctContinuousMeasures, options_.ctCase);
+          options_.ctContinuousMeasures, options_.ctCase, options_.ctFile, options_.analysisField);
   }
   ImGui::SameLine(width - 330);
   ImGui::Text("Scalar field:  f(x, y, z) = y");
@@ -393,7 +394,7 @@ void Application::capture(const std::string &path, int width,
 }
 
 int Application::run() {
-  std::cout << "OpenGL " << glGetString(GL_VERSION) << "\n";
+  std::cout << "OpenGL " << glGetString(GL_VERSION) << " | " << glGetString(GL_RENDERER) << "\n";
   double previous = glfwGetTime();
   int frame = 0;
   const int frameLimit = options_.smokeTest ? 40 : options_.frames;
@@ -468,7 +469,7 @@ int Application::run() {
               options_.medicalMode, options_.selectedNode, options_.fullCT, options_.roiMarginMm,
               options_.includeRelatedLabels,
               options_.ctAnalyze || options_.ctContinuousMeasures || (options_.frames > 0 && !options_.ctPreview),
-              options_.ctContinuousMeasures, options_.ctCase);
+              options_.ctContinuousMeasures, options_.ctCase, options_.ctFile, options_.analysisField);
       }
       if (ImGui::IsKeyPressed(ImGuiKey_Escape))
         glfwSetWindowShouldClose(window_.handle(), true);

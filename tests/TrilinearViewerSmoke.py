@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     preview = (root / "preview.ppm").read_bytes()
     magic, size, maximum, pixels = preview.split(b"\n", 3)
     width, height = map(int, size.split())
+    # Default layout (bottom panel at its minimum height, no selection).
     slice_top = int(174 + max(120, height - 332) * .59 + 8)
     slice_bottom = int(174 + max(120, height - 332))
     colors = set()
@@ -117,11 +118,11 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         if result.returncode or expected not in result.stdout:
             raise AssertionError(f"ROI viewer failed for {extra}: {result.stdout}\n{result.stderr}")
     removed = subprocess.run(
-        [sys.argv[1], "--ct", "--medical-mode", "contour"],
+        [sys.argv[1], "--ct", "--medical-mode", "reeb"],
         capture_output=True, text=True, timeout=10,
     )
-    if removed.returncode == 0 or "Expected --medical-mode" not in removed.stderr:
-        raise AssertionError("Removed PL medical mode was not rejected")
+    if removed.returncode == 0 or "removed from the medical viewer" not in removed.stderr:
+        raise AssertionError("Removed Reeb medical mode was not rejected")
     write_volume(root / "volume-11.nii.gz", False)
     unlabeled = subprocess.run(
         [sys.argv[1], "--ct", "--ct-dir", directory, "--ct-case", "11",
@@ -130,8 +131,22 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     if unlabeled.returncode or "45 voxels, 3 nodes, 2 edges" not in unlabeled.stdout:
         raise AssertionError(f"Default native viewer requires annotations: {unlabeled.stdout}\n{unlabeled.stderr}")
     print("PASS default native trilinear workflow works on a CT without labels")
+    # WP5 walk-through: suggestion -> subtree -> export -> reload.
+    walk = subprocess.run(
+        [sys.argv[1], "--ct", "--ct-dir", directory, "--ct-case", "11", "--frames", "3",
+         "--select-suggestion", "1", "--export-subtree"], capture_output=True, text=True, timeout=60,
+    )
+    saved = [line for line in walk.stdout.splitlines() if line.startswith("Saved ")]
+    if walk.returncode or "Suggested branch 1:" not in walk.stdout or not saved:
+        raise AssertionError(f"Suggestion/export walk-through failed: {walk.stdout}\n{walk.stderr}")
+    voxels, path = int(saved[0].split()[1]), pathlib.Path(saved[0].split(" to ", 1)[1])
+    with gzip.open(path, "rb") as handle:
+        mask = handle.read()[352:]
+    if not path.with_suffix("").with_suffix(".json").exists() or sum(mask) != voxels or voxels == 0:
+        raise AssertionError(f"Exported subtree does not reload: {path} {voxels} vs {sum(mask)}")
+    print("PASS suggestion -> subtree -> export -> reload")
 
-    other_modes = ("mapper", "merge", "split", "reeb")
+    other_modes = ("merge", "split", "contour")
     for mode in other_modes:
         for extra, voxels in [
             (["--roi-margin-mm", "0"], 8),
@@ -179,7 +194,7 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
         )
         if result.returncode or "8 voxels," not in result.stdout:
             raise AssertionError(f"Local tumor {mode} failed: {result.stdout}\n{result.stderr}")
-    for mode in ("merge", "split", "reeb"):
+    for mode in ("merge", "split", "contour"):
         contrast = subprocess.run(
             [sys.argv[1], "--ct", "--ct-dir", directory, "--medical-mode", mode,
              "--field", "contrast", "--full-ct", "--frames", "2"],
@@ -193,7 +208,7 @@ with tempfile.TemporaryDirectory(prefix="trilinear-viewer-") as directory:
     write_volume(root / "segmentations" / "segmentation-9.nii", True, False)
     explicit = subprocess.run(
         [sys.argv[1], "--ct", "--ct-dir", directory, "--ct-case", "9",
-         "--medical-mode", "mapper", "--frames", "2"],
+         "--medical-mode", "merge", "--frames", "2"],
         capture_output=True, text=True, timeout=60,
     )
     if explicit.returncode or "45 voxels," not in explicit.stdout:

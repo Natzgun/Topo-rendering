@@ -9,6 +9,8 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include "topology/medical/ReferenceCase.hpp"
+#include "topology/medical/BranchNavigation.hpp"
 #include <stdexcept>
 
 namespace topology {
@@ -26,7 +28,7 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
   treePending_ = false;
   const auto directory = directory_;
   const auto source = source_;
-  const int caseNumber = caseNumber_;
+  const MedicalSource files{directory_, caseNumber_, ctFile_, analysisField_};
   const int label = label_, field = field_, mode = mode_,
             intervals = intervals_;
   const float overlap = overlap_;
@@ -44,7 +46,9 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
     result.roiMode = fullCT ? "full" : customBox ? "custom" : "organ";
     result.source =
         source ? source
-               : std::make_shared<MedicalVolume>(loadMedicalVolume(directory, caseNumber));
+               : std::make_shared<MedicalVolume>(loadMedicalSource(files));
+    if (!source && !result.source->analysisField.empty())
+      std::cout << "Analysis field: " << result.source->analysisField << " (replaces raw HU)\n";
     result.roiLabel = label;
     if (!result.source->organs.empty() &&
         std::find(result.source->organs.begin(), result.source->organs.end(), label) == result.source->organs.end())
@@ -61,12 +65,20 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       if (!fullCT) {
         result.analysisSource = std::make_shared<MedicalVolume>(cropMedicalVolume(*result.source, box));
       }
+      if (!result.analysisSource->analysisField.empty()) {
+        // Only the exact trilinear GPU classifier needs integer HU (fractions stall it);
+        // TTK trees keep the continuous field, where integer plateaus would be index-tied.
+        auto quantized = std::make_shared<MedicalVolume>(*result.analysisSource);
+        quantizeAnalysisField(*quantized, 1);
+        result.analysisSource = std::move(quantized);
+      }
       const auto &analysis = *result.analysisSource;
       result.preview = true;
       result.organ.dimensions = analysis.dimensions;
       result.organ.voxelToPatient = analysis.voxelToPatient;
       result.organ.offset = result.roiOffset;
       result.organ.density = analysis.density;
+      result.organ.renderDensity = analysis.rawDensity; // Display the acquired HU; classify on the field.
       result.organ.mask.assign(analysis.density.size(), 1);
       result.organ.count = analysis.density.size();
       const auto range = std::minmax_element(result.organ.density.begin(), result.organ.density.end());
@@ -83,13 +95,9 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
             static_cast<MedicalTopologyMode>(mode), intervals, overlap,
             std::filesystem::path(directory) / ".cache" / "medical-v1", rebuildTree, threshold);
       };
+      // Automatic detail removes only noise-level pairs (20 HU). It no longer escalates
+      // to 80/320 HU: that buried most organs in the trunk (8 critical points left).
       auto cached = calculate(autoDetail && result.organ.count >= 65536 ? 20 : persistence);
-      if (autoDetail && cached.graph.nodes.size() > 256) {
-        for (double threshold : {80., 320.}) {
-          cached = calculate(threshold);
-          if (cached.graph.nodes.size() <= 256) break;
-        }
-      }
       result.graph = std::move(cached.graph);
       result.treeCacheHit = cached.hit;
       result.treeCacheStatus = std::move(cached.status);
@@ -234,13 +242,31 @@ void MedicalView::receiveResult() {
     treeCacheHit_ = result.treeCacheHit;
     treeCacheStatus_ = std::move(result.treeCacheStatus);
     graph_ = std::move(result.graph);
+    // trilinear_ is assigned below: decide by the result, not by the previous state.
+    const bool ttkGraph = !result.trilinear && mode_ != 5;
+    graphTrunk_ = ttkGraph ? graphTrunk(graph_) : std::vector<uint8_t>{};
+    ttkModel_.reset();
+    ttkRepresentative_.clear();
+    if (ttkGraph && !graph_.nodes.empty()) {
+      try {
+        ttkModel_ = graphBranchModel(graph_, &organ_.scalar);
+        ttkRepresentative_ = budgetRepresentatives(*ttkModel_->branches, ttkMeasure(), unsigned(visibleBudget_));
+        std::cout << "Grouped TTK tree: " << ttkModel_->branches->branches.size() << " branches, "
+                  << visibleBudget_ << " visible by subtree hypervolume\n";
+      } catch (const std::exception &e) { // Not a tree (e.g. a cover graph): show it ungrouped.
+        ttkModel_.reset();
+        std::cout << "TTK graph shown without grouping: " << e.what() << '\n';
+      }
+    }
     computedPlPersistence_ = result.persistence;
     criticalSlices_ = std::move(result.criticalSlices);
     branchSlices_ = std::move(result.branchSlices);
     groupedGraph_ = false;
     graphSelectionAnchor_ = -1;
     nodeTransfers_.clear();
+    renderSettings_.coloredOnly = false;
     plMaterials_.clear();
+    coloredTrilinearBranches_.clear(); // Branch IDs of the previous tree are meaningless now.
     volumeRenderer_.discreteMaterials({}, {});
     volumeRenderer_.nodeTransfer(nullptr);
     segmentationGuide_.volume = false;
@@ -270,28 +296,17 @@ void MedicalView::receiveResult() {
     if (branches_) {
       branchTransfer_ = std::make_unique<BranchTransfer>(*branches_);
       persistence_ = 0;
-      // Auto-budget: keep at most 64 visible groups by raising the persistence
-      // threshold until at most (64 - root_count) non-root branches survive.
-      {
-        std::vector<float> priorities;
-        unsigned roots = 0;
-        for (const auto &b : branches_->branches)
-          if (b.parent < 0) ++roots;
-          else priorities.push_back(b.persistence);
-        const std::size_t budget = roots < 64 ? 64 - roots : 0;
-        if (priorities.size() > budget) {
-          std::nth_element(priorities.begin(), priorities.begin() + budget,
-                           priorities.end(), std::greater<float>());
-          persistence_ = std::nextafter(priorities[budget],
-                                        std::numeric_limits<float>::infinity());
-        }
-      }
-      if (initialSelection_ >= 0) persistence_ = 0; // Explicit CLI IDs refer to the original graph.
-      groupedGraph_ = persistence_ > 0;
-      branchTransfer_->representative = branches_->representatives(persistence_);
+      // Budget of visible branches ranked by the construction measure (hypervolume by
+      // default), not by persistence: persistence buries large organs in the trunk.
+      if (initialSelection_ >= 0) branchTransfer_->representative = branches_->representatives(0);
+      else branchTransfer_->representative = budgetRepresentatives(*exploration_,
+          exploration_->constructionCriterion, unsigned(visibleBudget_));
+      groupedGraph_ = false;
+      for (unsigned b = 0; b < branchTransfer_->representative.size(); ++b)
+        groupedGraph_ = groupedGraph_ || branchTransfer_->representative[b] != b;
       volumeRenderer_.topology(*trilinear_, *exploration_, *branchTransfer_);
       trilinearConstruction_ = static_cast<int>(exploration_->constructionCriterion);
-      trilinearCriterion_ = 0; trilinearThreshold_ = persistence_;
+      trilinearCriterion_ = static_cast<int>(exploration_->constructionCriterion); trilinearThreshold_ = 0;
       showBranches_ = false;
       topologyCenter_ =
           field_ == 0 ? center_ : (organ_.maximum + organ_.minimum) * 0.5f;
@@ -310,6 +325,20 @@ void MedicalView::receiveResult() {
         throw std::runtime_error("Selected node is outside the visible graph");
       select(static_cast<int>(node - visibleNodes_.begin()));
       initialSelection_ = -1;
+      if (pendingExport_ && !pendingSuggestion_) exportSelectedSubtree(), pendingExport_ = false;
+    }
+    if (pendingSuggestion_ > 0 && trilinear_ && exploration_ && !result.preview) {
+      const auto suggestions = suggestBranches(*exploration_, branchTransfer_->representative,
+          TrilinearBranchCriterion::SampleSupportVolume, unsigned(pendingSuggestion_));
+      if (suggestions.size() < unsigned(pendingSuggestion_))
+        throw std::runtime_error("Fewer suggested branches than --select-suggestion");
+      const auto branch = suggestions[pendingSuggestion_ - 1];
+      selectBranch(int(branch));
+      std::cout << "Suggested branch " << pendingSuggestion_ << ": " << branch << " ("
+                << double(exploration_->measures[branch].subtreeVolumeMm3) << " mm^3 subtree)\n";
+      if (pendingExport_) exportSelectedSubtree();
+      if (pendingExport_ && subtreeExportStatus_.rfind("Saved ", 0) != 0) throw std::runtime_error(subtreeExportStatus_);
+      pendingSuggestion_ = 0, pendingExport_ = false;
     }
     if (!result.preview) computeMs_ = (ImGui::GetTime() - computeMs_) * 1000;
     if (result.preview) {

@@ -20,6 +20,9 @@ struct RunOptions {
   bool intensityExample = false;
   float huThreshold = 40;
   std::string ctDirectory = TOPOLOGY_CT_DIR;
+  std::string ctFile, analysisField; // Loose CT (TotalSegmentator) and analysis field.
+  int selectSuggestion = 0;            // 1-based rank of a suggested branch (0 = none).
+  bool exportSubtree = false;
   int organ = 1, field = 0, medicalMode = 5, selectedNode = -1;
   int ctCase = -1;
   bool fullCT = true;

@@ -183,7 +183,13 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
                          const std::vector<uint8_t> &highlightedNodes,
                          const std::vector<uint8_t> &highlightedEdges,
                          const std::function<glm::vec4(unsigned, float)> &edgeMaterial,
-                         bool showSweep) {
+                         bool showSweep, const std::vector<float> &edgeWidths,
+                         const std::vector<uint8_t> &contextEdges,
+                         const std::vector<glm::vec4> &edgeColors,
+                         const std::vector<glm::vec4> &nodeColors) {
+  const auto assigned = [](const std::vector<glm::vec4> &colors, unsigned i) {
+    return i < colors.size() && colors[i].a > 0;
+  };
   const float range = std::max(0.001f, maximum - minimum);
   const auto bounds = view.bounds(minimum, maximum);
   begin(viewport, glm::ortho(bounds.x, bounds.y, bounds.z, bounds.w));
@@ -246,11 +252,23 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
         drawGraphBatch(paths, GL_TRIANGLES);
         continue;
       }
+      // Context edges (the trunk) are neutral gray; width can encode subtree volume.
+      const bool context = e < contextEdges.size() && contextEdges[e];
+      const float width = e < edgeWidths.size() ? edgeWidths[e] : mapper ? 3.0f : 4.0f;
+      if (assigned(edgeColors, e)) {
+        // An assigned colour stays visible whatever is selected; a gold rim marks the selection.
+        if (incident || marked(highlightedEdges, e))
+          ribbon(paths, a, b, marked(highlightedEdges, e) ? linked : gold, scale, width + 4.f);
+        ribbon(paths, a, b, glm::vec3(edgeColors[e]), scale, std::max(width, 5.f));
+        drawGraphBatch(paths, GL_TRIANGLES);
+        continue;
+      }
       const auto color =
           marked(highlightedEdges, e) ? linked : incident ? gold
+                   : context ? muted * 0.9f
                    : heightColor(((a.y + b.y) * 0.5f - minimum) / range) *
                          (selected >= 0 ? 0.4f : 1.f);
-      ribbon(paths, a, b, color, scale, mapper ? 3.0f : 4.0f);
+      ribbon(paths, a, b, color, scale, width);
       drawGraphBatch(paths, GL_TRIANGLES);
     }
   }
@@ -268,8 +286,9 @@ void Renderer::drawGraph(Viewport viewport, const Graph &graph, float minimum,
       continue;
     marker(nodes, p,
          marked(highlightedNodes, i) ? linked : static_cast<int>(i) == selected ? gold
+                                         : assigned(nodeColors, i) ? glm::vec3(nodeColors[i])
                                          : heightColor((p.y - minimum) / range),
-         marked(highlightedNodes, i) ? 10.f :
+         marked(highlightedNodes, i) ? 10.f : assigned(nodeColors, i) ? 11.f :
          graph.nodes[i].interval == GraphNode::superarcRegionInterval ? 4.f :
          mapper ? 6.5f : 8.5f);
     drawGraphBatch(nodes, GL_POINTS);

@@ -1,4 +1,5 @@
 #include "topology/app/MedicalView.hpp"
+#include "topology/medical/BranchNavigation.hpp"
 #include "topology/topology/GraphLayout.hpp"
 #include <imgui.h>
 #include <algorithm>
@@ -143,103 +144,232 @@ void MedicalView::uploadPlMaterials() {
   std::vector<glm::vec4> rows;
   for (const auto &[id, material] : plMaterials_) {
     rows.push_back(material);
-    for (const auto i : graph_.nodes.at(id).members) groups.at(i) = static_cast<unsigned>(rows.size());
+    // With grouped TTK trees the colour covers the whole displayed branch group.
+    const auto members = ttkModel_ ? groupMembers(graph_, *ttkModel_, ttkRepresentative_,
+                                                  ttkRepresentative_.at(ttkModel_->branchOf.at(unsigned(id))))
+                                   : graph_.nodes.at(id).members;
+    for (const auto i : members) groups.at(i) = static_cast<unsigned>(rows.size());
   }
   volumeRenderer_.discreteMaterials(groups, rows);
 }
 void MedicalView::displayControls() {
-  ImGui::SetNextItemWidth(145);
+  // Three columns (view | branches | selection) use the panel width instead of
+  // stacking rows; the panel height then fits the tallest column.
+  const auto &style = ImGui::GetStyle();
+  const float gap = style.ItemSpacing.x * 3;
+  const float x0 = ImGui::GetCursorPosX(), top = ImGui::GetCursorPosY();
+  const float column = std::max(230.f, (ImGui::GetContentRegionAvail().x - 2 * gap) / 3);
+  float bottom = top;
+  float right = x0 + column;
+  const auto beginColumn = [&](int i, const char *title) {
+    const float x = x0 + i * (column + gap);
+    right = x + column;
+    ImGui::SetCursorPos({x, top});
+    if (i) {
+      const auto origin = ImGui::GetCursorScreenPos();
+      ImGui::GetWindowDrawList()->AddLine({origin.x - gap * .5f, origin.y},
+                                          {origin.x - gap * .5f, origin.y + ImGui::GetContentRegionAvail().y},
+                                          ImGui::GetColorU32(ImGuiCol_Separator));
+    }
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(right);
+    ImGui::TextDisabled("%s", title);
+  };
+  const auto endColumn = [&] {
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    bottom = std::max(bottom, ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y + ImGui::GetScrollY());
+  };
+
+  beginColumn(0, "VIEW");
+  ImGui::SetNextItemWidth(column - ImGui::CalcTextSize("Axial slice").x - style.ItemInnerSpacing.x);
   const int firstSlice = organ_.offset.z;
   int sourceSlice = firstSlice + slice_;
   if (ImGui::SliderInt("Axial slice", &sourceSlice, firstSlice, firstSlice + organ_.dimensions.z - 1))
     slice_ = sourceSlice - firstSlice;
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(112);
+  const float half = std::max(60.f, (column - ImGui::CalcTextSize("WindowLevel").x - 2 * style.ItemInnerSpacing.x -
+                                     style.ItemSpacing.x) * .5f);
+  ImGui::SetNextItemWidth(half);
   ImGui::SliderFloat("Window", &width_, 1, 2500, "%.0f HU");
   ImGui::SameLine();
-  ImGui::SetNextItemWidth(112);
+  ImGui::SetNextItemWidth(half);
   ImGui::SliderFloat("Level", &center_, -1000, 1500, "%.0f HU");
   ImGui::BeginDisabled(!source_ || source_->organs.empty());
   ImGui::Checkbox("Reference annotations", &segmentationGuide_.enabled);
   ImGui::EndDisabled();
+  // The trunk (root branch) covers air, fat and soft tissue; by default a click on it
+  // only reports its range. This option lets a plain click select and show it.
+  if (ImGui::Checkbox("Select trunk on click", &trunkOnClick_) && !trunkOnClick_) navigationMessage_.clear();
+  endColumn();
 
-  const int id = selectedElement();
-  if (id < 0 && comparisonDvr_ == 0) return;
-  ImGui::SetNextItemWidth(180);
-  int view = renderSettings_.contextOpacity == 0 ? 2 : renderSettings_.revealFocus && renderSettings_.contextOpacity == 1 ? 3
-             : renderSettings_.contextOpacity < 1 ? 1 : 0;
-  if (ImGui::Combo("DVR context", &view, "Original context\0Attenuate context\0Isolate selection\0Reveal focus by ray\0")) {
-    renderSettings_.contextOpacity = view == 2 ? 0.f : view == 1 ? .15f : 1.f;
-    renderSettings_.revealFocus = view == 3;
-  }
-  if (id < 0) return;
-  const auto &node = visible_.nodes.at(selected_);
-  if (trilinear_) {
-    ImGui::Text("Node %d | %.1f HU | Highlights its contour support", id, node.position.y);
-  } else if (node.interval == GraphNode::superarcRegionInterval) {
-    ImGui::Text("Node %d | TTK superarc region | %zu voxels", id, node.members.size());
-    if (field_ == 2 && ImGui::IsItemHovered() && !node.members.empty())
-      ImGui::SetTooltip("Local contrast range: [%.2f, %.2f] HU\nOriginal HU at first member: %.2f",
-                        node.lower, node.upper, organ_.density.at(node.members.front()));
-  } else {
-    ImGui::Text("Node %d | %zu voxels", id, node.members.size());
-    if (field_ == 2 && ImGui::IsItemHovered() && !node.members.empty())
-      ImGui::SetTooltip("Local contrast: %.2f HU\nOriginal HU: %.2f", node.position.y, organ_.density.at(node.members.front()));
-  }
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Clear selection")) select(-1);
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Local transfer function..."))
-    ImGui::OpenPopup("Selected node transfer");
-  if (mode_ >= 1 && mode_ <= 3 && node.interval == GraphNode::superarcRegionInterval && !node.members.empty()) {
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Persistent region material...")) ImGui::OpenPopup("PL region material");
-  }
-  if (ImGui::BeginPopup("PL region material")) {
-    ImGui::TextWrapped("This superarc keeps its material when you select another region.");
-    auto current = plMaterials_.find(id);
-    if (current == plMaterials_.end()) {
-      if (ImGui::Button("Assign material")) {
-        constexpr glm::vec4 palette[]{{.13f,.78f,1,.45f}, {1,.37f,.24f,.45f}, {.75f,.51f,.99f,.45f}};
-        plMaterials_.emplace(id, palette[plMaterials_.size() % 3]);
-        uploadPlMaterials();
-      }
-    } else {
-      bool changed = ImGui::ColorEdit3("Color", &current->second.x);
-      changed |= ImGui::SliderFloat("Peak extinction (1/mm)", &current->second.w, 0.f, 2.f);
-      if (ImGui::Button("Remove material")) { plMaterials_.erase(current); changed = true; }
-      if (changed) uploadPlMaterials();
+  beginColumn(1, "BRANCHES");
+  if (!trilinear_ && ttkModel_) {
+    // Same detail model as the trilinear tree: group by subtree volume, expand locally.
+    ImGui::SetNextItemWidth(column - ImGui::CalcTextSize("Visible branches").x - style.ItemInnerSpacing.x);
+    if (ImGui::SliderInt("Visible branches##ttk", &visibleBudget_, 0, 1024, "%d", ImGuiSliderFlags_Logarithmic))
+      applyTtkRepresentatives(budgetRepresentatives(*ttkModel_->branches, ttkMeasure(), unsigned(visibleBudget_)));
+    const auto &h = ttkModel_->branches->branches;
+    unsigned root = 0;
+    for (unsigned b = 0; b < h.size(); ++b) if (h[b].parent < 0) root = b;
+    const auto expand = [&](unsigned branch, unsigned k) {
+      auto representative = ttkRepresentative_;
+      const auto revealed = expandBranch(*ttkModel_->branches, ttkMeasure(), representative, branch, k);
+      navigationMessage_.clear();
+      std::cout << "Expanded TTK branch " << branch << ": " << revealed.size() << " children visible\n";
+      applyTtkRepresentatives(std::move(representative));
+    };
+    if (ImGui::SmallButton("Expand trunk##ttk")) expand(root, 8);
+    const int selectedId = selectedElement();
+    if (selectedId >= 0) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Expand selected (5 children)##ttk"))
+        expand(ttkRepresentative_.at(ttkModel_->branchOf.at(unsigned(selectedId))), 5);
     }
-    ImGui::EndPopup();
   }
-  if (ImGui::BeginPopup("Selected node transfer")) {
+  coloredBranchList(right);
+  endColumn();
+
+  beginColumn(2, "SELECTION");
+  const int id = selectedElement();
+  if (id < 0 && comparisonDvr_ == 0) {
+    ImGui::TextDisabled("Click a node or arc in the graph to select a branch.");
+  } else {
+    ImGui::SetNextItemWidth(column - ImGui::CalcTextSize("DVR context").x - style.ItemInnerSpacing.x);
+    int view = renderSettings_.contextOpacity == 0 ? 2 : renderSettings_.revealFocus && renderSettings_.contextOpacity == 1 ? 3
+               : renderSettings_.contextOpacity < 1 ? 1 : 0;
+    if (ImGui::Combo("DVR context", &view, "Original context\0Attenuate context\0Isolate selection\0Reveal focus by ray\0")) {
+      renderSettings_.contextOpacity = view == 2 ? 0.f : view == 1 ? .15f : 1.f;
+      renderSettings_.revealFocus = view == 3;
+    }
+  }
+  if (id >= 0) {
+    const auto &node = visible_.nodes.at(selected_);
+    if (trilinear_) {
+      ImGui::TextWrapped("Node %d | %.1f HU | highlights its contour support", id, node.position.y);
+    } else if (node.interval == GraphNode::superarcRegionInterval) {
+      ImGui::TextWrapped("Node %d | superarc region | %zu voxels%s", id,
+                         ttkModel_ ? selectionMembers_.size() : node.members.size(), ttkModel_ ? " (grouped)" : "");
+      if (field_ == 2 && ImGui::IsItemHovered() && !node.members.empty())
+        ImGui::SetTooltip("Local contrast range: [%.2f, %.2f] HU\nOriginal HU at first member: %.2f",
+                          node.lower, node.upper, organ_.density.at(node.members.front()));
+    } else {
+      ImGui::TextWrapped("Node %d | %zu voxels%s", id, ttkModel_ ? selectionMembers_.size() : node.members.size(),
+                         ttkModel_ ? " (grouped)" : "");
+      if (field_ == 2 && ImGui::IsItemHovered() && !node.members.empty())
+        ImGui::SetTooltip("Local contrast: %.2f HU\nOriginal HU: %.2f", node.position.y, organ_.density.at(node.members.front()));
+    }
+    if (!trilinear_ && !navigationMessage_.empty()) {
+      ImGui::TextColored({1.f, .78f, .35f, 1}, "Trunk: context only (?)");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", navigationMessage_.c_str());
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Select trunk explicitly")) {
+        trunkSelectable_ = true;
+        select(selected_);
+        trunkSelectable_ = false;
+      }
+    }
+    if (ImGui::SmallButton("Clear selection")) select(-1);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Branch color...")) ImGui::OpenPopup("Branch color");
+    if (selectedElement() >= 0) branchColorPopup(id);
+  }
+  endColumn();
+  ImGui::SetCursorPos({x0, bottom});
+  ImGui::Dummy({0, 0});
+}
+
+void MedicalView::branchColorPopup(int id) {
+  if (ImGui::BeginPopup("Branch color")) {
+    ImGui::TextWrapped("The colour stays on this branch while you select other branches.");
     auto current = nodeTransfers_.find(id);
     if (current == nodeTransfers_.end()) {
-      if (ImGui::Button("Customize")) {
+      if (ImGui::Button("Assign color")) {
+        constexpr glm::vec3 palette[]{{.13f, .78f, 1}, {1, .37f, .24f}, {.75f, .51f, .99f}, {.35f, .9f, .45f},
+                                      {1, .8f, .2f}};
         TransferFunction transfer;
-        for (auto &point : transfer.points) point = {1.f, .86f, .10f, .25f};
+        const auto color = palette[nodeTransfers_.size() % 5];
+        for (std::size_t i = 0; i < transfer.points.size(); ++i)
+          transfer.points[i] = glm::vec4(color, glm::mix(.15f, .45f, float(i) / (transfer.points.size() - 1)));
         nodeTransfers_.emplace(id, transfer);
-        updateNodeAppearance();
+        applyNodeColors();
       }
     } else {
       auto &points = current->second.points;
       glm::vec3 color(points.front());
       float low = points.front().a, high = points.back().a;
       bool changed = ImGui::ColorEdit3("Color", &color.x);
-      changed |= ImGui::SliderFloat("Low HU extinction", &low, 0.f, 1.f, "%.2f");
-      changed |= ImGui::SliderFloat("High HU extinction", &high, 0.f, 1.f, "%.2f");
+      changed |= ImGui::SliderFloat("Opacity at low HU", &low, 0.f, 1.f, "%.2f");
+      changed |= ImGui::SliderFloat("Opacity at high HU", &high, 0.f, 1.f, "%.2f");
       if (changed) {
         for (std::size_t i = 0; i < points.size(); ++i)
           points[i] = glm::vec4(color, glm::mix(low, high, float(i) / (points.size() - 1)));
-        updateNodeAppearance();
+        applyNodeColors();
       }
-      if (ImGui::Button("Restore yellow highlight")) {
+      if (ImGui::Button("Remove color")) {
         nodeTransfers_.erase(current);
-        updateNodeAppearance();
+        applyNodeColors();
       }
     }
     ImGui::EndPopup();
   }
+}
+
+void MedicalView::applyNodeColors() {
+  if (nodeTransfers_.empty()) renderSettings_.coloredOnly = false; // Nothing left to show alone.
+  updateNodeAppearance(); // The selected branch shows its own colour instead of the yellow highlight.
+  if (trilinear_ && branches_ && branchTransfer_ && exploration_) {
+    for (auto b : coloredTrilinearBranches_) branchTransfer_->overrides.at(b).reset();
+    coloredTrilinearBranches_.clear();
+    for (const auto &[id, transfer] : nodeTransfers_) {
+      const auto branch = branches_->nodeBranch.at(unsigned(id));
+      auto local = transfer;
+      local.domain = TransferFunction::Domain{center_, width_};
+      branchTransfer_->overrides.at(branch) = local;
+      coloredTrilinearBranches_.push_back(branch);
+    }
+    volumeRenderer_.branchTransfer(*exploration_, *branchTransfer_);
+    return;
+  }
+  plMaterials_.clear();
+  for (const auto &[id, transfer] : nodeTransfers_) {
+    float peak = 0;
+    for (const auto &p : transfer.points) peak = std::max(peak, p.a);
+    plMaterials_.emplace(id, glm::vec4(glm::vec3(transfer.points.front()), 2.f * peak));
+  }
+  uploadPlMaterials();
+}
+
+void MedicalView::coloredBranchList(float columnRight) {
+  if (nodeTransfers_.empty()) {
+    ImGui::TextDisabled("No colored branches: select one and use 'Branch color...'.");
+    return;
+  }
+  ImGui::TextUnformatted("Colored:");
+  ImGui::SameLine();
+  const float rightEdge = ImGui::GetWindowPos().x - ImGui::GetScrollX() + columnRight;
+  const float swatch = ImGui::GetFrameHeight() * .8f;
+  int removed = -1;
+  bool first = true;
+  for (const auto &[id, transfer] : nodeTransfers_) {
+    if (!first && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + swatch < rightEdge) ImGui::SameLine();
+    first = false;
+    ImGui::PushID(id);
+    const glm::vec3 c(transfer.points.front());
+    if (ImGui::ColorButton("##swatch", ImVec4(c.r, c.g, c.b, 1), ImGuiColorEditFlags_NoTooltip, {swatch, swatch})) {
+      const auto it = std::find(visibleNodes_.begin(), visibleNodes_.end(), unsigned(id));
+      if (it != visibleNodes_.end()) select(int(it - visibleNodes_.begin())); // Go back to that branch.
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Node %d: click to select, right-click to remove its colour", id);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) removed = id;
+    ImGui::PopID();
+  }
+  if (removed >= 0) {
+    nodeTransfers_.erase(removed);
+    applyNodeColors();
+  }
+  ImGui::Checkbox("Only colored branches", &renderSettings_.coloredOnly);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("DVR shows only the branches you colored (plus the current selection).");
 }
 
 void MedicalView::transferEditor(bool heightDisplay, float &displayCenter,

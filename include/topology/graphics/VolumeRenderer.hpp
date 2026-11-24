@@ -100,6 +100,8 @@ private:
   float sliceAspect_ = 1, minimumSpacing_ = 1;
   bool selected_ = false, tintVolumeSelection_ = true;
   GLuint topologyTextures_[3]{}, topologyBuffers_[2]{};
+  GLuint renderTexture_ = 0; // Displayed HU (original CT); densityTexture keeps the analysis field.
+  bool separateRenderField_ = false;
   GLuint discreteGroups_ = 0, discreteMaterials_ = 0, discreteBuffer_ = 0;
   bool hasDiscreteMaterials_ = false;
   const TrilinearContourTree *trilinearTree_ = nullptr;

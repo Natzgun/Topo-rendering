@@ -494,7 +494,7 @@ bool BasinView::frame(bool embedded) {
     } catch (const std::exception &e) { error_ = e.what(); }
   }
   ImGui::BeginDisabled(contourJob_.valid());
-  if (ImGui::Combo("Topology algorithm", &algorithm_, "Contour tree (PL)\0Merge tree\0Split tree\0Reeb graph\0")) {
+  if (ImGui::Combo("Topology algorithm", &algorithm_, "Contour tree (PL)\0Merge tree\0Split tree\0")) {
     arcOrder_.clear(); contourMode_ = false; pinnedArc_ = -1; contourRow_ = 0; materialDirty_ = true; dirty_ = true;
   }
   ImGui::EndDisabled();
@@ -502,7 +502,7 @@ bool BasinView::frame(bool embedded) {
     ImGui::BeginDisabled(contourJob_.valid() || !ready());
     if (ImGui::Button(contourJob_.valid() ? "Building contour tree..." : "Compute graph")) {
       auto series = series_; auto box = roi_; auto norm = normalization_;
-      contourJob_ = std::async(std::launch::async, [series, box, norm, algorithm=algorithm_] { auto volume = researchAnalysisBox(*series, box, norm); if (algorithm == 0) return volumeContourTreePL(volume); if (algorithm == 3) return volumeReebGraph(volume); return volumeMergeTree(volume,algorithm == 2); });
+      contourJob_ = std::async(std::launch::async, [series, box, norm, algorithm=algorithm_] { auto volume = researchAnalysisBox(*series, box, norm); if (algorithm == 0) return volumeContourTreePL(volume); return volumeMergeTree(volume,algorithm == 2); });
     }
     ImGui::EndDisabled();
   } else if (ImGui::Checkbox("Explore graph (off: basin tools)", &contourMode_)) { dirty_ = contourDirty_ = materialDirty_ = true; }

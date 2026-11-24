@@ -5,10 +5,6 @@
 
 using namespace topology;
 namespace {
-void describe(const char *name, const Graph &g) {
-  std::cout << name << ": nodes=" << g.nodes.size() << " edges=" << g.edges.size()
-            << " components=" << g.componentCount() << " cycle_rank=" << g.cycleRank() << '\n';
-}
 void verify(const OrganVolume &v, const Graph &graph, const char *name) {
   std::vector<unsigned> coverage(v.count);
   unsigned superarcs = 0;
@@ -27,13 +23,7 @@ void audit(const OrganVolume &v) {
             << " scalar_max=" << v.maximum << '\n';
   verify(v, volumeMergeTree(v), "TTK merge");
   verify(v, volumeMergeTree(v, true), "TTK split");
-  verify(v, volumeReebGraph(v), "TTK Reeb");
-  for (int intervals : {8, 16, 32}) {
-    for (float overlap : {.2f, .35f, .45f}) {
-      std::cout << "intervals=" << intervals << " overlap=" << overlap << ' ';
-      describe("sampled Mapper", volumeMapper(v, intervals, overlap));
-    }
-  }
+  verify(v, volumeContourTreePL(v), "TTK contour tree");
 }
 OrganVolume example() {
   OrganVolume v;

@@ -265,12 +265,11 @@ struct MedicalExplorationChecks {
     const auto it = std::find(view.visibleNodes_.begin(), view.visibleNodes_.end(), region.index);
     if (it == view.visibleNodes_.end()) throw std::runtime_error("Tree hid a CT extremum");
     const auto size = ImGui::GetIO().DisplaySize;
-    const auto left = (size.x - 36) * .52f;
-    const auto extent = glm::vec2(size.x - left - 112, std::max(120.f, size.y - 332) - 38);
+    const auto layout = view.layout({size.x, size.y});
     const auto bounds = view.graphView_.bounds(view.organ_.minimum, view.organ_.maximum);
     const auto position = view.visible_.nodes[it - view.visibleNodes_.begin()].position;
-    return {left + 100 + (position.x - bounds.x) / (bounds.y - bounds.x) * extent.x,
-            212 + (1.f - (position.y - bounds.z) / (bounds.w - bounds.z)) * extent.y};
+    return {layout.graphPos.x + (position.x - bounds.x) / (bounds.y - bounds.x) * layout.graphSize.x,
+            layout.graphPos.y + (1.f - (position.y - bounds.z) / (bounds.w - bounds.z)) * layout.graphSize.y};
   }
 
   static void checkSelection(const MedicalView &view, glm::ivec3 sample) {
@@ -287,10 +286,53 @@ struct MedicalExplorationChecks {
     }
   }
 
+  // WP5: a node of the trunk (root branch) reports its range and selects nothing;
+  // the explicit trunk action still works.
+  static bool isTrunk(const MedicalView &view, glm::ivec3 sample) {
+    const auto region = view.trilinear_->vertexRegions.at(view.organ_.index(sample));
+    return view.branches_->branches.at(view.branches_->nodeBranch.at(region.index)).parent < 0;
+  }
+  static void allowTrunk(MedicalView &view, bool allowed) { view.trunkSelectable_ = allowed; }
+  static void checkTrunkIsContext(MedicalView &view) {
+    for (unsigned i = 0; i < view.visibleNodes_.size(); ++i) {
+      const auto branch = view.branches_->nodeBranch.at(view.visibleNodes_[i]);
+      if (view.branches_->branches.at(branch).parent >= 0) continue;
+      view.select(int(i));
+      if (view.selectedBranch_ != -1 || view.navigationMessage_.find("Trunk (context)") == std::string::npos)
+        throw std::runtime_error("A trunk click selected the whole volume instead of reporting context");
+      view.trunkSelectable_ = true;
+      view.selectBranch(int(branch));
+      view.trunkSelectable_ = false;
+      if (view.selectedBranch_ != int(branch)) throw std::runtime_error("Explicit trunk selection failed");
+      view.selectBranch(-1);
+      // "Select trunk on click": a plain click selects and shows the trunk.
+      view.trunkOnClick_ = true;
+      view.select(int(i));
+      view.trunkOnClick_ = false;
+      if (view.selectedBranch_ != int(branch) || !view.navigationMessage_.empty())
+        throw std::runtime_error("With 'Select trunk on click' a trunk click must select the trunk");
+      view.selectBranch(-1);
+      return;
+    }
+    throw std::runtime_error("No trunk node is visible");
+  }
+
+  static MedicalView::Layout layout(const MedicalView &view) {
+    const auto size = ImGui::GetIO().DisplaySize;
+    return view.layout({size.x, size.y});
+  }
+  // The assigned colour must be drawn on the coloured branch in the graph.
+  static void checkGraphColor(const MedicalView &view, glm::vec3 colour) {
+    const auto [edges, nodes] = view.graphColors();
+    const auto match = [&](const glm::vec4 &c) { return c.a > 0 && glm::length(glm::vec3(c) - colour) < .01f; };
+    if (std::none_of(edges.begin(), edges.end(), match) && std::none_of(nodes.begin(), nodes.end(), match))
+      throw std::runtime_error("The assigned branch colour is not shown in the graph");
+  }
+  static bool coloredOnly(const MedicalView &view) { return view.renderSettings_.coloredOnly; }
   static void customize(MedicalView &view, glm::vec4 material) {
     auto &transfer = view.nodeTransfers_.at(view.selectedElement());
     transfer.points.fill(material);
-    view.updateNodeAppearance();
+    view.applyNodeColors();
   }
 };
 }
@@ -360,6 +402,34 @@ void materialTreeTest() {
           "Selection outlines replaced material colors in the tree");
   require(glGetError() == GL_NO_ERROR, "Material tree caused an OpenGL error");
   std::cout << "PASS actual tree TF colors, transparent dashes and independent selection outlines\n";
+}
+
+void coloredBranchGraphTest() {
+  topology::Renderer renderer;
+  topology::Graph graph;
+  graph.nodes.resize(3);
+  graph.nodes[0].position = {-.65f, 1};
+  graph.nodes[1].position = {.65f, 1};
+  graph.nodes[2].position = {0, 0};
+  graph.edges = {{2, 0, {graph.nodes[2].position, graph.nodes[0].position}},
+                 {2, 1, {graph.nodes[2].position, graph.nodes[1].position}}};
+  const auto blues = [&](const std::vector<glm::vec4> &edges, const std::vector<glm::vec4> &nodes) {
+    renderer.drawGraph({0, 0, 320, 240}, graph, 0, 1, -1, false, -1, false, {}, {}, {}, {}, false, {}, {},
+                       edges, nodes);
+    std::vector<unsigned char> pixels(320 * 240 * 3);
+    glReadPixels(0, 0, 320, 240, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    unsigned n = 0;
+    for (unsigned i = 0; i < pixels.size(); i += 3)
+      n += pixels[i + 2] > 150 && pixels[i] < 60 && pixels[i + 1] < 60;
+    return n;
+  };
+  const glm::vec4 blue(.05f, .1f, 1, 1), none(0);
+  require(blues({}, {}) < 5, "Graph without assigned colours drew blue");
+  const auto edge = blues({blue, none}, {});
+  require(edge > 150, "An assigned branch colour was not drawn on its graph edge");
+  require(blues({blue, none}, {blue, none, none}) > edge, "An assigned node colour was not drawn");
+  require(glGetError() == GL_NO_ERROR, "Coloured graph caused an OpenGL error");
+  std::cout << "PASS assigned branch colours are drawn in the graph\n";
 }
 
 void allBranchGeometryTest(unsigned leaves) {
@@ -457,6 +527,7 @@ int main(int argc, char **argv) {
     require(leaves > 0 && leaves <= 1000000, "Graph stress size must be 1..1000000");
     allBranchGeometryTest(leaves);
     materialTreeTest();
+    coloredBranchGraphTest();
     sliceRegionTests();
 
     glfwSetWindowSize(window.handle(), 1200, 820);
@@ -495,13 +566,14 @@ int main(int argc, char **argv) {
       topology::MedicalExplorationChecks::checkSelection(view, sample);
     };
 
-    const auto checkPixels = [&](glm::ivec3 selected, glm::ivec3 other, bool blue) {
+    // otherBlue: the other peak keeps a colour assigned earlier (persistent branch colours).
+    const auto checkPixels = [&](glm::ivec3 selected, glm::ivec3 other, bool blue, bool otherBlue = false) {
       frame([&](int width, int height) {
         const auto size = ImGui::GetIO().DisplaySize;
-        const auto left = (size.x - 36) * .52f;
-        const auto content = std::max(120.f, size.y - 332);
-        const auto sliceHeight = content * .41f - 8;
-        const auto sliceTop = 174 + content * .59f + 8;
+        const auto layout = topology::MedicalExplorationChecks::layout(view);
+        const auto left = layout.sliceSize.x;
+        const auto sliceHeight = layout.sliceSize.y;
+        const auto sliceTop = layout.slicePos.y;
         const auto samplePixel = [&](glm::ivec3 sample) {
           const auto uv = topology::sliceScreenUv((glm::vec2(sample) + .5f) / glm::vec2(5, 3),
                                                    (left / sliceHeight) / (5.f / 3.f));
@@ -518,13 +590,17 @@ int main(int argc, char **argv) {
                       : color.r > color.b + 55 && color.g > color.b + 55;
         };
         require(isFocus(focus), "Selected slice sample did not show its applied material");
-        require(std::abs(int(context.r) - context.g) < 4 && std::abs(int(context.g) - context.b) < 4,
-                "Another peak at the same HU changed when applying the node-local transfer");
+        if (otherBlue)
+          require(context.b > context.r + 55 && context.b > context.g + 55,
+                  "A branch colour disappeared when another branch was selected");
+        else
+          require(std::abs(int(context.r) - context.g) < 4 && std::abs(int(context.g) - context.b) < 4,
+                  "Another peak at the same HU changed when applying the node-local transfer");
 
         const int volumeWidth = int(left * width / size.x);
-        const int volumeHeight = int(content * .59f * height / size.y);
+        const int volumeHeight = int(layout.volumeSize.y * height / size.y);
         std::vector<glm::u8vec4> pixels(std::size_t(volumeWidth) * volumeHeight);
-        glReadPixels(int(12 * width / size.x), int((size.y - 174) * height / size.y) - volumeHeight,
+        glReadPixels(int(layout.volumePos.x * width / size.x), int((size.y - layout.volumePos.y) * height / size.y) - volumeHeight,
                      volumeWidth, volumeHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         require(std::count_if(pixels.begin(), pixels.end(), isFocus) > 4,
                 "DVR did not show the selected material");
@@ -532,24 +608,44 @@ int main(int argc, char **argv) {
       });
     };
 
-    const glm::ivec3 leftPeak{1, 1, 1}, rightPeak{3, 1, 1};
+    // One of the two equal peaks carries the trunk (root branch). A plain click on
+    // it reports context; the explicit trunk action is used to select it below.
+    topology::MedicalExplorationChecks::checkTrunkIsContext(view);
+    const bool firstIsTrunk = topology::MedicalExplorationChecks::isTrunk(view, {1, 1, 1});
+    const glm::ivec3 leftPeak = firstIsTrunk ? glm::ivec3{3, 1, 1} : glm::ivec3{1, 1, 1};
+    const glm::ivec3 rightPeak = firstIsTrunk ? glm::ivec3{1, 1, 1} : glm::ivec3{3, 1, 1};
     click(leftPeak);
     checkPixels(leftPeak, rightPeak, false);
     auto *controls = ImGui::FindWindowByName("CT controls");
     require(controls, "CT controls were not drawn");
-    ImGui::ActivateItemByID(controls->GetID("Local transfer function..."));
+    ImGui::ActivateItemByID(controls->GetID("Branch color..."));
     draw();
     require(!ImGui::GetCurrentContext()->OpenPopupStack.empty(),
             "Node-local transfer popup did not open");
     auto *popup = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
     require(popup, "Node-local transfer popup has no active window");
-    ImGui::ActivateItemByID(popup->GetID("Customize"));
+    ImGui::ActivateItemByID(popup->GetID("Assign color"));
     draw();
     topology::MedicalExplorationChecks::customize(view, {.04f, .08f, 1.f, .35f});
     ImGui::ClosePopupToLevel(0, true);
     checkPixels(leftPeak, rightPeak, true);
+    topology::MedicalExplorationChecks::checkGraphColor(view, {.04f, .08f, 1.f});
+    // "Only colored branches" lives next to the colour list in the bottom panel.
+    ImGui::ActivateItemByID(controls->GetID("Only colored branches"));
+    draw();
+    require(topology::MedicalExplorationChecks::coloredOnly(view), "'Only colored branches' did not enable");
+    ImGui::ActivateItemByID(controls->GetID("Only colored branches"));
+    draw();
+    require(!topology::MedicalExplorationChecks::coloredOnly(view), "'Only colored branches' did not disable");
+    // With a selection and a coloured branch every control fits: no scrolling in the bottom panel.
+    draw();
+    draw();
+    controls = ImGui::FindWindowByName("CT controls");
+    require(controls && controls->ScrollMax.y <= 0, "The CT controls panel needs scrolling");
+    topology::MedicalExplorationChecks::allowTrunk(view, true); // Explicit trunk action.
     click(rightPeak);
-    checkPixels(rightPeak, leftPeak, false);
+    topology::MedicalExplorationChecks::allowTrunk(view, false);
+    checkPixels(rightPeak, leftPeak, false, true); // The left branch keeps its blue.
     click(leftPeak);
     checkPixels(leftPeak, rightPeak, true);
     require(!ImGui::FindWindowByName("Trilinear branches / analysis box"),

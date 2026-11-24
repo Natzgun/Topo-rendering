@@ -141,6 +141,7 @@ void MedicalView::loadStudyCase(int number) {
   if (pending_.valid()) throw std::invalid_argument("Wait for the current computation before switching cases");
   if (number < 0) throw std::invalid_argument("Case number must be nonnegative");
   caseNumber_ = number; caseInput_ = number; source_.reset(); customBox_ = false;
+  ctFile_.clear(); analysisField_.clear(); // Fields belong to the loose CT they were computed on.
   studyReference_.reset(); studySeed_.reset(); studyFingerprint_.clear(); studyMetrics_.reset();
   studyBaselineActive_ = false; studyBaselineMask_.clear();
   studyTrialStart_ = -1; studyEdits_ = 0; label_ = 1;

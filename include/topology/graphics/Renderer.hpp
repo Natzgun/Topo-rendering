@@ -35,7 +35,11 @@ public:
                  const std::vector<uint8_t> &highlightedNodes = {},
                  const std::vector<uint8_t> &highlightedEdges = {},
                  const std::function<glm::vec4(unsigned, float)> &edgeMaterial = {},
-                 bool showSweep = true);
+                 bool showSweep = true, const std::vector<float> &edgeWidths = {},
+                 const std::vector<uint8_t> &contextEdges = {},
+                 // User-assigned branch colours (alpha 0 = none), drawn over the height colour.
+                 const std::vector<glm::vec4> &edgeColors = {},
+                 const std::vector<glm::vec4> &nodeColors = {});
   static glm::vec2 graphPosition(glm::vec2 pixel, glm::vec2 size, float minimum,
                                  float maximum);
 

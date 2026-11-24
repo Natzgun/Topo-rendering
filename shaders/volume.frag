@@ -6,6 +6,10 @@ in vec2 uv;
 out vec4 color;
 uniform sampler3D densityTexture, maskTexture, scalarTexture, coverageTexture;
 uniform sampler3D anatomicalContextTexture;
+// Displayed HU (original CT). densityTexture may hold the analysis field used
+// for topology; colour, opacity and slices always use the acquired values.
+uniform sampler3D renderTexture;
+uniform bool separateRenderField; // true only when an analysis field replaced density.
 uniform sampler3D segmentationTexture;
 uniform bool segmentationGuideEnabled, segmentationVisible[7];
 uniform vec3 segmentationColors[7];
@@ -39,6 +43,7 @@ uniform samplerBuffer cancellationRecords;
 uniform vec3 queryPosition, pickUv, pickPixel;
 uniform bool revealFocus, focusAtMaskEntry, shadows;
 uniform bool desaturateContext;
+uniform bool coloredOnly; // Only user-coloured regions and the current selection are drawn.
 uniform float contextOpacity, focusTransmittance, shadowDistanceMm,
     shadowStrength, ambient;
 uniform sampler3D lightingFieldTexture;
@@ -434,7 +439,7 @@ vec4 optical(float value, int branch) {
 }
 
 float intensity(vec3 p) {
-  return clamp((texture(densityTexture, p).r - windowCenter) /
+  return clamp((texture(renderTexture, p).r - windowCenter) /
                        max(windowWidth, 1.0) +
                    0.5,
                0.0, 1.0);
@@ -485,6 +490,8 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   float weight = branch == -3 ? 1.0 : domainCoverage(p, branch);
   float mask = round(texture(maskTexture, p).r * 255.0);
   // Context is display-only: no graph owner, ROI, pick or scalar sweep.
+  if (coloredOnly && anatomicalContextEnabled && mask < 0.5 && weight <= 0.0 && queryMode == 0)
+    return vec4(0);
   if (anatomicalContextEnabled && mask < 0.5 && weight <= 0.0 && queryMode == 0) {
     float context = texture(anatomicalContextTexture, p).r;
     vec4 m = vec4(liverContextColor, context * anatomicalContextExtinction);
@@ -492,9 +499,11 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
   }
   if (weight <= 0.0 || (sublevelOnly && (mask < 0.5 || texture(scalarTexture, p).r > threshold)))
     return vec4(0);
-  float displayValue = topologyEnabled
-      ? cancellationValue(p*dimensions - 0.5, scalarSample.x, branch).x
-      : texture(densityTexture, p).r;
+  // Classification (branch) used the analysis field; display the acquired HU.
+  // Frozen cancellation tubes keep transforming the field value they were built on.
+  float displayValue = !topologyEnabled ? texture(renderTexture, p).r
+      : separateRenderField && !cancellationEnabled ? texture(renderTexture, p).r
+      : cancellationValue(p*dimensions - 0.5, scalarSample.x, branch).x;
   vec4 m = optical(displayValue, branch == -3 ? 0 : branch);
   uint group = hasDiscreteMaterials ? texelFetch(discreteGroups,
       clamp(ivec3(p * dimensions), ivec3(0), ivec3(dimensions) - 1), 0).r : 0u;
@@ -521,7 +530,14 @@ vec4 materialAt(vec3 p, out int branch, out vec3 gradient) {
     m.rgb = gold; m.a = max(m.a, 0.25);
   }
   // Apply last: a scalar-band overlay must not resurrect isolated context.
-  if (selectionActive() && !selectedAt(p, branch)) m = attenuateContext(m);
+  // User-coloured regions (persistent material or a branch with its own TF) keep
+  // their appearance in an attenuated context; isolation (opacity 0) still hides them.
+  bool userColoured = group != 0u ||
+      (topologyEnabled && branch >= 0 && branch < branchCount && texelFetch(branchRecords, 2 * branch + 1).x >= 0.0);
+  bool selectedHere = selectionActive() && selectedAt(p, branch);
+  if (coloredOnly && !userColoured && !selectedHere) return vec4(0);
+  if (selectionActive() && !selectedHere && !(userColoured && (contextOpacity > 0.0 || coloredOnly)))
+    m = attenuateContext(m);
   m.a *= weight;
   return m;
 }
@@ -589,8 +605,8 @@ vec3 lightingNormal(vec3 p, vec3 plGradient) {
     vec3 offset = vec3(0);
     offset[axis] = 1.0 / dimensions[axis];
     // Unclamped HU avoids normals disappearing above/below the TF window.
-    float hu = (texture(densityTexture, p + offset).r -
-                texture(densityTexture, p - offset).r) /
+    float hu = (texture(renderTexture, p + offset).r -
+                texture(renderTexture, p - offset).r) /
                max(windowWidth, 1.0);
     float boundary =
         smoothMask ? coverage(p + offset) - coverage(p - offset) : 0.0;
@@ -678,13 +694,21 @@ void main() {
       c = mix(c, anatomicalContextAvailable ? tumorColor : vec3(0.2, 0.8, 0.75),
               anatomicalContextAvailable ? 0.85 : sublevelOnly ? 0.7 : 0.22);
     int branch = -1;
-    if (topologyEnabled && (selectedBranch >= 0 || branchSelectionActive))
-      branch = int(contourSample(t * dimensions - 0.5).y);
+    if (topologyEnabled) branch = int(contourSample(t * dimensions - 0.5).y);
+    uint sliceGroup = hasDiscreteMaterials ? texelFetch(discreteGroups,
+        clamp(ivec3(t * dimensions), ivec3(0), ivec3(dimensions) - 1), 0).r : 0u;
     if (nodeHighlight && included && selectedAt(t, branch)) {
-      vec4 local = nodeMaterial(texture(densityTexture, t).r);
+      vec4 local = nodeMaterial(texture(renderTexture, t).r);
       c = mix(c, local.rgb, min(0.85, 3.4 * local.a));
     } else if (!nodeHighlight && ((mask > 1.5 && included) || focus(branch))) {
       c = mix(c, gold, 0.7);
+    } else if (sliceGroup != 0u) {
+      // A persistent branch colour (TTK region material) stays visible in the slice.
+      c = mix(c, texelFetch(discreteMaterials, int(sliceGroup - 1u)).rgb, 0.6);
+    } else if (branch >= 0 && branch < branchCount && texelFetch(branchRecords, 2 * branch + 1).x >= 0.0) {
+      // A branch with its own TF keeps that colour while another branch is selected.
+      vec4 own = optical(texture(renderTexture, t).r, branch);
+      c = mix(c, own.rgb, min(0.85, 3.4 * own.a));
     }
     if (showBand && mask > 0.5 &&
         abs(texture(scalarTexture, t).r - threshold) <= bandWidth)

@@ -99,7 +99,7 @@ int main() {
     const auto v = volume();
     for (auto field : {ScalarField::Hounsfield, ScalarField::SuperiorHeight}) {
       auto input = v; input.setField(field);
-      for (int mode = 0; mode < 4; ++mode) {
+      for (int mode = 0; mode < 5; ++mode) { // 4 = TTK PL contour tree
         const auto algorithm = static_cast<MedicalTopologyMode>(mode);
         const auto directory = root.path / (std::to_string(int(field)) + "-" + std::to_string(mode));
         const auto cold = cachedMedicalTopology(input, field, algorithm, 8, .35f, directory);
@@ -158,9 +158,9 @@ int main() {
     bool removedModeRejected = false;
     try {
       cachedMedicalTopology(v, ScalarField::Hounsfield,
-          static_cast<MedicalTopologyMode>(4), 8, .35f);
+          static_cast<MedicalTopologyMode>(5), 8, .35f); // 4 is the TTK contour tree again.
     } catch (const std::runtime_error &) { removedModeRejected = true; }
-    require(removedModeRejected, "Removed PL cache mode was accepted");
+    require(removedModeRejected, "Unknown cache mode was accepted");
     const auto mapper = MedicalTopologyMode::Mapper;
     const auto dir = root.path / "identity";
     cachedMedicalTopology(v, ScalarField::Hounsfield, mapper, 8, .35f, dir);

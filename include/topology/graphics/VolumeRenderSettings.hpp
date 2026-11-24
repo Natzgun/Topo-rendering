@@ -9,6 +9,8 @@ struct VolumeRenderSettings {
   // Display-only controls. No CT, segmentation or scalar topology is modified.
   float contextOpacity = 1.f;
   bool desaturateContext = true;
+  // Show only user-coloured regions (branch TF or persistent material) plus the selection.
+  bool coloredOnly = false;
   bool nodeHighlight = false;
   bool revealFocus = false, shadows = false;
   float focusTransmittance = 0.65f;
@@ -25,6 +27,7 @@ struct VolumeRenderSettings {
     auto settings = *this;
     settings.contextOpacity = other.contextOpacity;
     settings.desaturateContext = other.desaturateContext;
+    settings.coloredOnly = other.coloredOnly;
     settings.revealFocus = other.revealFocus;
     settings.focusAtMaskEntry = other.focusAtMaskEntry;
     settings.focusTransmittance = other.focusTransmittance;

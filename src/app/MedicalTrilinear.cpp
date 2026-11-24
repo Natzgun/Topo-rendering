@@ -1,4 +1,5 @@
 #include "topology/app/MedicalView.hpp"
+#include "topology/medical/BranchNavigation.hpp"
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
@@ -69,7 +70,12 @@ void MedicalView::pointInspectionEditor() {
     if (inspectionPoints_[i]) points[i] = inspectPoint(*inspectionPoints_[i]);
     if (const auto &p = points[i]) {
       ImGui::TextWrapped("Original CT: (%d, %d, %d)", p->original.x, p->original.y, p->original.z);
-      ImGui::TextWrapped("Crop: (%d, %d, %d) | %.6g HU", p->crop.x, p->crop.y, p->crop.z, double(p->hu));
+      if (analysisSource_ && !analysisSource_->rawDensity.empty())
+        // The tree uses the analysis field; the readout also shows the acquired HU.
+        ImGui::TextWrapped("Crop: (%d, %d, %d) | field %.6g | original %.6g HU", p->crop.x, p->crop.y, p->crop.z,
+            double(p->hu), double(analysisSource_->rawDensity.at(organ_.index(p->crop))));
+      else
+        ImGui::TextWrapped("Crop: (%d, %d, %d) | %.6g HU", p->crop.x, p->crop.y, p->crop.z, double(p->hu));
       ImGui::TextWrapped("Original %s: %u",
           p->region.kind == ContourRegion::Kind::Arc ? "arc" : "critical node/plateau", p->region.index);
       if (p->region.kind == ContourRegion::Kind::Arc) {
@@ -143,6 +149,32 @@ void MedicalView::trilinearBranchEditor() {
   ImGui::SetWindowPos({std::clamp(position.x, 12.f, std::max(12.f, display.x - size.x - 12)),
                        std::clamp(position.y, 12.f, std::max(12.f, display.y - size.y - 12))});
   bool transferChanged = false;
+  if (!navigationMessage_.empty()) ImGui::TextColored({1.f, .78f, .35f, 1}, "%s", navigationMessage_.c_str());
+  for (unsigned b = 0; b < branches_->branches.size(); ++b) {
+    if (!isContextBranch(*branches_, b)) continue;
+    ImGui::PushID(int(b));
+    if (ImGui::SmallButton("Expand trunk")) expandSelected(b, 8); // Navigate into the trunk.
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Select trunk explicitly")) {
+      trunkSelectable_ = true;
+      selectBranch(int(b));
+      trunkSelectable_ = false;
+    }
+    ImGui::PopID();
+  }
+  ImGui::BeginDisabled(selectedBranch_ < 0);
+  if (ImGui::SmallButton("Expand selected (5 children)") && selectedBranch_ >= 0) expandSelected(unsigned(selectedBranch_), 5);
+  ImGui::EndDisabled();
+  ImGui::SetNextItemWidth(220);
+  if (ImGui::SliderInt("Visible branches", &visibleBudget_, 0, 1024, "%d", ImGuiSliderFlags_Logarithmic))
+    applyRepresentatives(budgetRepresentatives(*exploration_,
+        static_cast<TrilinearBranchCriterion>(std::min(trilinearCriterion_, 2)), unsigned(visibleBudget_)));
+  ImGui::SameLine();
+  ImGui::BeginDisabled(selectedBranch_ < 0);
+  if (ImGui::SmallButton("Export selected subtree (NIfTI)")) exportSelectedSubtree();
+  ImGui::EndDisabled();
+  if (!subtreeExportStatus_.empty()) ImGui::TextWrapped("%s", subtreeExportStatus_.c_str());
+  suggestionPanel();
   ImGui::TextWrapped("1. Choose a branch to edit its appearance");
   ImGui::TextWrapped("Use the branch list, right-click the volume, or use Edit seed branch TF in Selection. "
       "Local color/transparency edits do not change HU or cancel topology. "

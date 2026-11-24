@@ -6,7 +6,7 @@
 namespace topology {
 // Matches the four discrete medical viewer modes. Trilinear uses its own
 // exact-value cache; do not substitute one interpolant for another.
-enum class MedicalTopologyMode { Mapper, Merge, Split, Reeb };
+enum class MedicalTopologyMode { Mapper, Merge, Split, Reeb, ContourTree };
 
 struct CachedMedicalTopology {
   Graph graph;

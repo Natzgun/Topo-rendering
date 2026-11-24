@@ -1,3 +1,5 @@
+#include "topology/medical/ReferenceCase.hpp"
+#include <optional>
 #include "topology/medical/TrilinearContinuousMeasures.hpp"
 #include "topology/medical/TrilinearRay.hpp"
 #include <chrono>
@@ -24,12 +26,14 @@ int main(int argc, char **argv) {
     bool explore = false;
     bool rayReference = false;
     std::vector<glm::dvec3> probes;
+    MedicalSource files;
+    std::optional<VolumeBox> box;
     TrilinearBuildOptions options;
     TrilinearKernelProfile profile;
     for (int i = 1; i < argc; ++i) {
       const std::string argument = argv[i];
       if (argument == "--help") {
-        std::cout << "Usage: trilinear_production [--ct-dir DIR] [--kernel-threads N] [--explore] [--profile] [--ray-reference] [--probe X Y Z]...\n"
+        std::cout << "Usage: trilinear_production [--ct-dir DIR | --ct-file CT] [--analysis-field FIELD] [--box x0 y0 z0 x1 y1 z1] [--kernel-threads N] [--explore] [--profile] [--ray-reference] [--probe X Y Z]...\n"
                      "Default: two-peak analytical field. SIGINT cancels construction.\n";
         return 0;
       }
@@ -68,12 +72,26 @@ int main(int argc, char **argv) {
           throw std::invalid_argument("Expected --kernel-threads 1..64");
         continue;
       }
+      if (argument == "--ct-file" && i + 1 < argc) { files.ctFile = argv[++i]; continue; }
+      if (argument == "--analysis-field" && i + 1 < argc) { files.analysisField = argv[++i]; continue; }
+      if (argument == "--box") {
+        if (i + 6 >= argc) throw std::invalid_argument("Expected --box x0 y0 z0 x1 y1 z1 (upper bounds exclusive)");
+        VolumeBox b;
+        for (int a = 0; a < 3; ++a) b.low[a] = std::stoi(argv[++i]);
+        for (int a = 0; a < 3; ++a) b.high[a] = std::stoi(argv[++i]);
+        box = b;
+        continue;
+      }
       if (argument != "--ct-dir" || i + 1 == argc)
-        throw std::invalid_argument("Expected --ct-dir DIR, --kernel-threads N, --explore, --profile, --ray-reference, --probe X Y Z or --help");
+        throw std::invalid_argument("Expected --ct-dir DIR, --ct-file CT, --analysis-field FIELD, --box, "
+                                    "--kernel-threads N, --explore, --profile, --ray-reference, --probe X Y Z or --help");
       directory = argv[++i];
     }
     std::signal(SIGINT, interrupt);
-    const auto source = directory.empty() ? example() : loadMedicalVolume(directory);
+    files.directory = directory;
+    auto source = directory.empty() && files.ctFile.empty() ? example() : loadMedicalSource(files);
+    if (box) source = cropMedicalVolume(source, *box);
+    if (!source.analysisField.empty()) std::cerr << "Analysis field: " << source.analysisField << '\n';
     std::cerr << "Kernel worker limit: " << (options.kernelThreads ? std::to_string(options.kernelThreads) : "auto (at most 8)") << '\n';
     options.cancelled = [] { return interrupted != 0; };
     auto last = std::chrono::steady_clock::now();
