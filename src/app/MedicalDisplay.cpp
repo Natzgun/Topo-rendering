@@ -187,6 +187,18 @@ void MedicalView::displayControls() {
   int sourceSlice = firstSlice + slice_;
   if (ImGui::SliderInt("Axial slice", &sourceSlice, firstSlice, firstSlice + organ_.dimensions.z - 1))
     slice_ = sourceSlice - firstSlice;
+  // Compare the acquired CT with the denoised field used to build the tree (slice only; the DVR
+  // always shows the original HU).
+  ImGui::BeginDisabled(!hasAnalysisField());
+  ImGui::TextUnformatted("Slice");
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Original", !sliceShowsAnalysisField())) sliceDenoised_ = false;
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Denoised", sliceShowsAnalysisField())) sliceDenoised_ = true;
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip(hasAnalysisField() ? "Denoised: the analysis field the topology is computed on."
+                                         : "No analysis field loaded. Start with --analysis-field to compare.");
   const float half = std::max(60.f, (column - ImGui::CalcTextSize("WindowLevel").x - 2 * style.ItemInnerSpacing.x -
                                      style.ItemSpacing.x) * .5f);
   ImGui::SetNextItemWidth(half);

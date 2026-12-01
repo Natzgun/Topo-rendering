@@ -348,6 +348,23 @@ void renderFieldTests(VolumeRenderer &renderer) {
   };
   require(contrast(image(renderer, camera, plain, 8, 1)) > .5f,
           "The slice must show the original HU (bright bone on dark air), not the flat analysis field");
+  // Slice toggle: the same slice can show the analysis field (denoised) instead of the original HU.
+  {
+    auto denoised = plain;
+    denoised.sliceAnalysisField = true;
+    const auto field = image(renderer, camera, denoised, 8, 1);
+    require(contrast(field) > .02f && contrast(field) < .15f,
+            "The denoised slice must show the analysis field (40 vs 60 HU is a faint contrast), not the original HU");
+    require(difference(field, image(renderer, camera, plain, 8, 1)) > .1f,
+            "The two slice views must differ when the analysis field differs from the original HU");
+    // Without a separate analysis field both views are identical.
+    OrganVolume same = v;
+    same.renderDensity.clear();
+    renderer.upload(same);
+    require(difference(image(renderer, camera, denoised, 8, 1), image(renderer, camera, plain, 8, 1)) < 1e-6f,
+            "With no analysis field the denoised slice must equal the original slice");
+    renderer.upload(v);
+  }
   MedicalVolume source;
   source.dimensions = v.dimensions;
   source.density = v.density;

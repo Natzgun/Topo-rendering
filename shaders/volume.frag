@@ -43,6 +43,7 @@ uniform samplerBuffer cancellationRecords;
 uniform vec3 queryPosition, pickUv, pickPixel;
 uniform bool revealFocus, focusAtMaskEntry, shadows;
 uniform bool desaturateContext;
+uniform bool sliceAnalysisField; // Axial slice reads densityTexture (analysis field) instead of renderTexture.
 uniform bool coloredOnly; // Only user-coloured regions and the current selection are drawn.
 uniform float contextOpacity, focusTransmittance, shadowDistanceMm,
     shadowStrength, ambient;
@@ -439,7 +440,8 @@ vec4 optical(float value, int branch) {
 }
 
 float intensity(vec3 p) {
-  return clamp((texture(renderTexture, p).r - windowCenter) /
+  float value = sliceAnalysisField ? texture(densityTexture, p).r : texture(renderTexture, p).r;
+  return clamp((value - windowCenter) /
                        max(windowWidth, 1.0) +
                    0.5,
                0.0, 1.0);

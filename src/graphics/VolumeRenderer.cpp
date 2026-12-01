@@ -391,6 +391,7 @@ void VolumeRenderer::configureRendering(const Shader &program, const VolumeRende
   program.set("contextOpacity", std::clamp(settings.contextOpacity, 0.f, 1.f));
   program.set("desaturateContext", settings.desaturateContext && settings.contextOpacity < 1.f);
   program.set("coloredOnly", settings.coloredOnly);
+  program.set("sliceAnalysisField", settings.sliceAnalysisField);
   program.set("revealFocus", settings.revealFocus);
   program.set("focusAtMaskEntry", settings.focusAtMaskEntry && !topologyEnabled_);
   program.set("focusTransmittance",

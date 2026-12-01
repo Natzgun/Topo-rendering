@@ -218,6 +218,11 @@ private:
   };
   Layout layout(glm::vec2 size) const;
   float controlsHeight_ = 134;
+  // Axial slice: original CT or the denoised analysis field the topology was built on.
+  // The denoised view needs a separate analysis field (organ_.renderDensity); otherwise both are the same.
+  bool sliceDenoised_ = false;
+  bool hasAnalysisField() const { return !organ_.renderDensity.empty(); }
+  bool sliceShowsAnalysisField() const { return sliceDenoised_ && hasAnalysisField(); }
   // Assigned branch colours per visible edge and node (alpha 0 = none).
   std::pair<std::vector<glm::vec4>, std::vector<glm::vec4>> graphColors() const;
   // Contrast-weighted size, as the trilinear default (volume alone favours noisy sponges).

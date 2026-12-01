@@ -329,6 +329,15 @@ struct MedicalExplorationChecks {
       throw std::runtime_error("The assigned branch colour is not shown in the graph");
   }
   static bool coloredOnly(const MedicalView &view) { return view.renderSettings_.coloredOnly; }
+  // Slice view toggle (original CT / denoised analysis field).
+  static bool hasAnalysisField(const MedicalView &view) { return view.hasAnalysisField(); }
+  static bool sliceDenoised(const MedicalView &view) { return view.sliceShowsAnalysisField(); }
+  static void forceSliceDenoised(MedicalView &view, bool value) { view.sliceDenoised_ = value; }
+  // The fixture has no analysis field; pretend one exists (CPU side only) to exercise the control.
+  static void pretendAnalysisField(MedicalView &view, bool present) {
+    if (present) view.organ_.renderDensity = view.organ_.density;
+    else view.organ_.renderDensity.clear();
+  }
   static void customize(MedicalView &view, glm::vec4 material) {
     auto &transfer = view.nodeTransfers_.at(view.selectedElement());
     transfer.points.fill(material);
@@ -642,6 +651,22 @@ int main(int argc, char **argv) {
     draw();
     controls = ImGui::FindWindowByName("CT controls");
     require(controls && controls->ScrollMax.y <= 0, "The CT controls panel needs scrolling");
+    // Slice view: without an analysis field the denoised view is unavailable.
+    require(!topology::MedicalExplorationChecks::hasAnalysisField(view), "Fixture unexpectedly has an analysis field");
+    topology::MedicalExplorationChecks::forceSliceDenoised(view, true);
+    require(!topology::MedicalExplorationChecks::sliceDenoised(view),
+            "The slice showed a denoised field that does not exist");
+    topology::MedicalExplorationChecks::forceSliceDenoised(view, false);
+    topology::MedicalExplorationChecks::pretendAnalysisField(view, true);
+    draw();
+    ImGui::ActivateItemByID(controls->GetID("Denoised"));
+    draw();
+    require(topology::MedicalExplorationChecks::sliceDenoised(view), "The 'Denoised' slice button did not switch the view");
+    ImGui::ActivateItemByID(controls->GetID("Original"));
+    draw();
+    require(!topology::MedicalExplorationChecks::sliceDenoised(view), "The 'Original' slice button did not switch back");
+    topology::MedicalExplorationChecks::pretendAnalysisField(view, false);
+    draw();
     topology::MedicalExplorationChecks::allowTrunk(view, true); // Explicit trunk action.
     click(rightPeak);
     topology::MedicalExplorationChecks::allowTrunk(view, false);

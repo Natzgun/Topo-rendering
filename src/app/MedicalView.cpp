@@ -789,6 +789,7 @@ bool MedicalView::frame(int fw, int fh) {
   const auto sliceViewport = viewport(slicePos, sliceSize);
   auto sliceSettings = settings;
   sliceSettings.referenceSlice = preview;
+  sliceSettings.sliceAnalysisField = sliceShowsAnalysisField();
   volumeRenderer_.draw(sliceViewport, camera_, center_, width_, opacity_, 0, 0, false, slice_, false, sliceSettings);
   if (preview) {
     const float nativeAspect = glm::length(glm::vec3(organ_.voxelToPatient[0])) * organ_.dimensions.x /
@@ -817,8 +818,10 @@ bool MedicalView::frame(int fw, int fh) {
   };
   caption(volumePos, !preview ? "Direct volume rendering" :
                     comparisonDvr_ == 1 ? "Comparison | graph seed support" : "Comparison | basin seed support");
-  caption(slicePos, preview ? "Axial CT | Magenta: graph | Amber: basin | Cyan: both" :
-                             "Axial CT | Ctrl+click to mark comparison seed");
+  const std::string sliceTitle = sliceShowsAnalysisField() && source_
+      ? "Axial slice | denoised: " + source_->analysisField + " | Ctrl+click to mark comparison seed"
+      : "Axial CT | original HU | Ctrl+click to mark comparison seed";
+  caption(slicePos, preview ? "Axial CT | Magenta: graph | Amber: basin | Cyan: both" : sliceTitle.c_str());
   char graphTitle[120];
   std::snprintf(graphTitle, sizeof(graphTitle), "%s | %zu points | %s",
                 groupedGraph_ ? "Grouped contour tree" : "Topology", visible_.nodes.size(),
