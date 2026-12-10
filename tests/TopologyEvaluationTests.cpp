@@ -1,10 +1,12 @@
 // WP3: discrete merge-tree evaluation (docs/plan-implementacion.md, tests 1-7).
 #include "topology/medical/TopologyEvaluation.hpp"
+#include "topology/medical/VolumeTopology.hpp"
 #include <algorithm>
 #include <cmath>
 #include <deque>
 #include <iostream>
 #include <map>
+#include <numeric>
 #include <random>
 #include <set>
 #include <string>
@@ -360,6 +362,48 @@ void discovery() {
 }
 } // namespace
 
+// The barrier index must use the connectivity of the tree it explains: the leaves of
+// TTK's merge trees are the extrema of a 14-neighbour sweep, not of the 6-neighbour one.
+void ttkConnectivity() {
+  bool extrema = true, differs = false;
+  for (unsigned seed = 1; seed <= 12; ++seed) {
+    MedicalVolume volume;
+    volume.dimensions = {6, 5, 4};
+    volume.density.resize(120);
+    std::iota(volume.density.begin(), volume.density.end(), 0.f);
+    std::shuffle(volume.density.begin(), volume.density.end(), std::mt19937(seed));
+    const auto box = cropRectangularVolume(volume, VolumeBox{glm::ivec3(0), volume.dimensions}, ScalarField::Hounsfield);
+    const EvaluationGrid grid{volume.dimensions, &volume.density};
+    for (const bool split : {true, false}) {
+      const auto ttk = volumeMergeTree(box, split);
+      std::vector<unsigned> degree(ttk.nodes.size(), 0);
+      for (const auto &e : ttk.edges) ++degree[e.from], ++degree[e.to];
+      std::set<unsigned> leaves;
+      const unsigned rootSample = unsigned(
+          (split ? std::min_element(volume.density.begin(), volume.density.end())
+                 : std::max_element(volume.density.begin(), volume.density.end())) - volume.density.begin());
+      for (unsigned n = 0; n < ttk.nodes.size(); ++n)
+        if (ttk.nodes[n].interval != GraphNode::superarcRegionInterval && degree[n] == 1 &&
+            ttk.nodes[n].members.at(0) != rootSample)
+          leaves.insert(ttk.nodes[n].members.at(0));
+      const auto extremaOf = [&](int connectivity) {
+        const auto tree = buildMergeTree(grid, split ? 1 : -1, {}, connectivity);
+        std::set<unsigned> found;
+        for (const auto &arc : tree.arcs)
+          if (!arc.childCount) found.insert(arc.top);
+        return found;
+      };
+      extrema = extrema && extremaOf(14) == leaves;
+      differs = differs || extremaOf(6) != leaves;
+    }
+  }
+  check(extrema, "14-neighbour extrema are exactly the leaves of the TTK merge trees");
+  check(differs, "the fixtures distinguish 14 from 6 neighbours");
+  bool rejected = false;
+  Field flat({2, 2, 2});
+  try { buildMergeTree(flat.grid(), 1, {}, 26); } catch (const std::invalid_argument &) { rejected = true; }
+  check(rejected, "an unsupported connectivity is rejected");
+}
 int main() {
   barrier();
   majorityPass();
@@ -370,6 +414,7 @@ int main() {
   exportedMasks();
   projections();
   discovery();
+  ttkConnectivity();
   if (failures) {
     std::cerr << failures << " failure(s)\n";
     return 1;

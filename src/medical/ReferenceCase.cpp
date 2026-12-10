@@ -153,11 +153,12 @@ ReferenceCase loadReferenceCase(const std::filesystem::path &ct, const std::file
     for (std::size_t j = i + 1; j < result.structures.size(); ++j)
       if (const auto n = intersection(result.structures[i].sourceIds, result.structures[j].sourceIds))
         result.overlaps.push_back({result.structures[i].name, result.structures[j].name, n});
-  if (options.analysisField) {
+  result.volume.density = std::move(series.original);
+  if (options.analysisField) { // The original HU move to rawDensity.
     const auto info = applyAnalysisField(result.volume, *options.analysisField, options.assumeUnspecifiedMm);
     result.fieldPath = info.path;
     result.fieldSha256 = info.sha256;
-  } else result.volume.density = std::move(series.original);
+  }
   return result;
 }
 

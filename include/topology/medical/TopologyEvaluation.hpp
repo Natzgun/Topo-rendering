@@ -61,8 +61,9 @@ struct MergeTree {
 };
 
 // cores[k] are sorted sample IDs (at most maxPassStructures entries).
+// connectivity: 6 (face neighbours) or 14 (the Freudenthal triangulation of TTK trees).
 MergeTree buildMergeTree(const EvaluationGrid &grid, int polarity,
-                         const std::vector<std::vector<unsigned>> &cores = {});
+                         const std::vector<std::vector<unsigned>> &cores = {}, int connectivity = 6);
 // Sweep order only (g descending, index ascending).
 std::vector<unsigned> sweepOrder(const EvaluationGrid &grid, int polarity);
 

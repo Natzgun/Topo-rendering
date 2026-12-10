@@ -1,4 +1,5 @@
 #include "topology/app/MedicalView.hpp"
+#include "topology/medical/ViewerTrees.hpp"
 #include "topology/medical/BasinPartition.hpp"
 #include "topology/medical/TrilinearCache.hpp"
 #include "topology/medical/MedicalTopologyCache.hpp"
@@ -97,7 +98,7 @@ void MedicalView::request(bool rebuildTree, bool previewOnly) {
       };
       // Automatic detail removes only noise-level pairs (20 HU). It no longer escalates
       // to 80/320 HU: that buried most organs in the trunk (8 critical points left).
-      auto cached = calculate(autoDetail && result.organ.count >= 65536 ? 20 : persistence);
+      auto cached = calculate(autoDetail ? automaticPrePruningHu(result.organ.count) : persistence);
       result.graph = std::move(cached.graph);
       result.treeCacheHit = cached.hit;
       result.treeCacheStatus = std::move(cached.status);

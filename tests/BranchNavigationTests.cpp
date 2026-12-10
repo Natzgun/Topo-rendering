@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <numeric>
+#include <random>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -39,6 +41,121 @@ MedicalVolume twoBumps() {
             bump({6, 7, 7}, 100) + bump({17, 7, 7}, 80) + 1e-3f * float(x + 2 * y + 3 * z);
       }
   return volume;
+}
+// Deterministic rough field: many extrema, so branches nest several levels deep.
+MedicalVolume rough() {
+  MedicalVolume volume;
+  volume.dimensions = {9, 8, 7};
+  volume.voxelToPatient = glm::mat4(1);
+  const auto d = volume.dimensions;
+  for (int z = 0; z < d.z; ++z)
+    for (int y = 0; y < d.y; ++y)
+      for (int x = 0; x < d.x; ++x)
+        volume.density.push_back(float((x * 7919 + y * 4729 + z * 9973 + x * y * z * 31) % 997));
+  return volume;
+}
+// Oracle: samples whose owner is `branch` or descends from it, by walking parents.
+std::vector<unsigned> descendantsByWalking(const BranchSupport &support, unsigned branch) {
+  std::vector<unsigned> samples;
+  for (unsigned v = 0; v < support.branchOfSample.size(); ++v)
+    for (int b = int(support.branchOfSample[v]); b >= 0; b = support.parent[b])
+      if (unsigned(b) == branch) {
+        samples.push_back(v);
+        break;
+      }
+  return samples;
+}
+bool nested(const BranchSupport &support) {
+  for (unsigned b = 0; b < support.parent.size(); ++b)
+    if (support.parent[b] >= 0 && support.parent[support.parent[b]] >= 0) return true;
+  return false;
+}
+// Blocks of the displayed branches partition the box; a subtree is its block plus the
+// blocks of its displayed descendants.
+void checkSelections(const BranchSupport &support, const std::vector<unsigned> &representative,
+                     const std::string &name) {
+  std::vector<unsigned> covered(support.branchOfSample.size(), 0);
+  bool subtrees = true, contained = true;
+  for (unsigned b = 0; b < support.parent.size(); ++b) {
+    if (representative[b] != b) continue;
+    const auto block = blockSamples(support, representative, b);
+    for (auto v : block) ++covered[v];
+    const auto subtree = subtreeSamples(support, b);
+    subtrees = subtrees && subtree == descendantsByWalking(support, b);
+    contained = contained && std::includes(subtree.begin(), subtree.end(), block.begin(), block.end());
+  }
+  check(std::all_of(covered.begin(), covered.end(), [](auto n) { return n == 1; }),
+        name + "displayed blocks cover every sample exactly once");
+  check(subtrees, name + "a subtree is the branch and all its descendants");
+  check(contained, name + "a subtree contains its displayed block");
+}
+// Integer HU produce many equal values; every TTK tree must still form branches.
+void tiedValueTests() {
+  bool grouped = true;
+  for (unsigned seed = 1; seed <= 6; ++seed) {
+    MedicalVolume volume;
+    volume.dimensions = {20, 18, 16};
+    std::mt19937 random(seed);
+    for (int i = 0; i < 20 * 18 * 16; ++i) volume.density.push_back(float(random() % (4 + 3 * seed)));
+    const auto box = cropRectangularVolume(volume, VolumeBox{glm::ivec3(0), volume.dimensions}, ScalarField::Hounsfield);
+    for (const auto &ttk : {volumeMergeTree(box, false), volumeMergeTree(box, true), volumeContourTreePL(box)})
+      try {
+        const auto model = graphBranchModel(ttk, &box.scalar);
+        branchSupport(ttk, model, box.scalar.size());
+      } catch (const std::logic_error &e) {
+        grouped = false;
+        std::cerr << "seed " << seed << ": " << e.what() << '\n';
+      }
+  }
+  check(grouped, "every TTK tree forms branches on fields with tied values");
+}
+void sharedSelectionTests() {
+  const auto volume = rough();
+  const auto box = cropRectangularVolume(volume, VolumeBox{glm::ivec3(0), volume.dimensions}, ScalarField::Hounsfield);
+  const std::pair<const char *, Graph> trees[]{{"join: ", volumeMergeTree(box, false)},
+                                              {"split: ", volumeMergeTree(box, true)},
+                                              {"PL contour: ", volumeContourTreePL(box)}};
+  for (const auto &[label, ttk] : trees) {
+    const std::string name = label;
+    const auto model = graphBranchModel(ttk, &box.scalar);
+    const auto support = branchSupport(ttk, model, box.scalar.size());
+    check(support.branchOfSample.size() == box.scalar.size() &&
+              support.parent.size() == model.branches->branches.size(),
+          name + "support spans the box and the hierarchy");
+    check(nested(support), name + "the fixture has nested branches");
+    for (const unsigned budget : {0u, 3u, 1000000u}) {
+      const auto shown = budgetRepresentatives(*model.branches, model.subtreeVolume, budget);
+      bool viewer = true;
+      for (unsigned b = 0; b < support.parent.size(); ++b)
+        if (shown[b] == b) viewer = viewer && blockSamples(support, shown, b) == groupMembers(ttk, model, shown, b);
+      check(viewer, name + "a block is exactly what the viewer colours");
+      checkSelections(support, shown, name);
+    }
+    bool volumes = true;
+    for (unsigned b = 0; b < support.parent.size(); ++b)
+      volumes = volumes && double(subtreeSamples(support, b).size()) == model.subtreeVolume[b];
+    check(volumes, name + "subtree size matches the measure that ranks branches");
+    bool rejected = false;
+    try { branchSupport(ttk, model, box.scalar.size() + 1); } catch (const std::invalid_argument &) { rejected = true; }
+    check(rejected, name + "a sample without an owner is rejected");
+  }
+
+  const auto tree = trilinearProductionTree(volume);
+  const TrilinearExploration exploration(tree, volume, volume.density.size());
+  const auto support = branchSupport(exploration);
+  check(nested(support), "trilinear: the fixture has nested branches");
+  std::vector<unsigned> own(support.parent.size());
+  std::iota(own.begin(), own.end(), 0u);
+  bool exported = true;
+  for (unsigned b = 0; b < own.size(); ++b)
+    exported = exported && subtreeSamples(support, b) == exploration.selectNative(b, true) &&
+               blockSamples(support, own, b) == exploration.selectNative(b, false);
+  check(exported, "trilinear: subtree and ungrouped block match the exported selections");
+  checkSelections(support, budgetRepresentatives(exploration, TrilinearBranchCriterion::SampleSupportVolume, 3),
+                  "trilinear: ");
+  bool rejected = false;
+  try { subtreeSamples(support, unsigned(support.parent.size())); } catch (const std::invalid_argument &) { rejected = true; }
+  check(rejected, "an unknown branch is rejected");
 }
 } // namespace
 
@@ -240,6 +357,9 @@ int main() {
       check(revealed.size() == 1 && opened[revealed[0]] == revealed[0], name + "expanding the trunk reveals a child");
     }
   }
+
+  sharedSelectionTests();
+  tiedValueTests();
 
   if (failures) return 1;
   std::cout << "PASS branch navigation: context trunk, suggestions, ribbon width, subtree export\n";

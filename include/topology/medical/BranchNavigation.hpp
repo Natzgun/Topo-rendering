@@ -35,6 +35,8 @@ std::vector<unsigned> suggestBranches(const TrilinearExploration &exploration,
 // buries organs in the trunk). Every visible branch keeps its parent visible.
 std::vector<unsigned> budgetRepresentatives(const TrilinearExploration &exploration,
                                             TrilinearBranchCriterion criterion, unsigned visibleBranches);
+// Per-branch subtree measure of a trilinear hierarchy under one criterion.
+std::vector<double> trilinearMeasure(const TrilinearExploration &exploration, TrilinearBranchCriterion criterion);
 // Local drill-down: makes the k largest hidden children of `branch` visible (each with
 // its own descendants still grouped under it). Returns the revealed branches.
 std::vector<unsigned> expandBranch(const TrilinearExploration &exploration, std::vector<unsigned> &representative,
@@ -63,6 +65,21 @@ GraphBranchModel graphBranchModel(const Graph &ttk, const std::vector<float> *va
 // Sorted samples of every TTK node whose branch is grouped under `representative`.
 std::vector<unsigned> groupMembers(const Graph &ttk, const GraphBranchModel &model,
                                    const std::vector<unsigned> &representative, unsigned group);
+
+// One ownership view shared by the four viewer trees, so that block and subtree
+// selections are defined once for navigation and evaluation.
+struct BranchSupport {
+  std::vector<unsigned> branchOfSample; // Analysis-box sample (x fastest) -> owning branch.
+  std::vector<int> parent;              // Per branch, -1 for the trunk. Parents follow children.
+};
+// TTK trees. `samples` is the box size; every sample must have exactly one owner.
+BranchSupport branchSupport(const Graph &ttk, const GraphBranchModel &model, std::size_t samples);
+BranchSupport branchSupport(const TrilinearExploration &exploration);
+// Sorted samples the viewer colours for the displayed branch `group`.
+std::vector<unsigned> blockSamples(const BranchSupport &support, const std::vector<unsigned> &representative,
+                                   unsigned group);
+// Sorted samples of `branch` and all its descendants.
+std::vector<unsigned> subtreeSamples(const BranchSupport &support, unsigned branch);
 
 // Ribbon width in pixels, linear in log(subtree volume) between the smallest and
 // largest displayed volume; clamped to [minWidth, maxWidth].

@@ -146,14 +146,12 @@ std::vector<unsigned> expandBranch(const ContourBranches &hierarchy, const std::
   return hidden;
 }
 
-namespace {
 std::vector<double> trilinearMeasure(const TrilinearExploration &exploration, TrilinearBranchCriterion criterion) {
   std::vector<double> measure;
   measure.reserve(exploration.measures.size());
   for (const auto &m : exploration.measures) measure.push_back(double(rankingScore(m, criterion)));
   return measure;
 }
-} // namespace
 
 std::vector<unsigned> budgetRepresentatives(const TrilinearExploration &exploration,
                                             TrilinearBranchCriterion criterion, unsigned visibleBranches) {
@@ -185,7 +183,23 @@ GraphBranchModel graphBranchModel(const Graph &ttk, const std::vector<float> *va
     model.edgeOf[n] = int(model.critical.edges.size());
     model.critical.edges.push_back({unsigned(model.criticalOf[ends[n][0]]), unsigned(model.criticalOf[ends[n][1]]), {}});
   }
-  model.branches = std::make_shared<ContourBranches>(model.critical);
+  try {
+    model.branches = std::make_shared<ContourBranches>(model.critical);
+  } catch (const std::logic_error &) {
+    // Equal values (integer HU) can stall the value-only order. Retry only then with
+    // TTK's total order, value then sample index, so other trees keep their branches.
+    const auto &critical = model.critical;
+    const auto key = [&](unsigned c) {
+      const auto &members = ttk.nodes[model.ttkOfCritical[c]].members;
+      return std::make_pair(critical.nodes[c].position.y,
+                            members.empty() ? model.ttkOfCritical[c] : members.front());
+    };
+    model.branches = std::make_shared<ContourBranches>(critical,
+        [&](unsigned a, unsigned b) {
+          return static_cast<long double>(std::abs(critical.nodes[a].position.y - critical.nodes[b].position.y));
+        },
+        [&](unsigned a, unsigned b) { return key(a) < key(b); });
+  }
   const auto &h = *model.branches;
   model.branchOf.resize(ttk.nodes.size());
   model.subtreeVolume.assign(h.branches.size(), 0);
@@ -223,6 +237,63 @@ std::vector<unsigned> groupMembers(const Graph &ttk, const GraphBranchModel &mod
       members.insert(members.end(), ttk.nodes[n].members.begin(), ttk.nodes[n].members.end());
   std::sort(members.begin(), members.end());
   return members;
+}
+
+namespace {
+BranchSupport supportSkeleton(const ContourBranches &hierarchy) {
+  BranchSupport support;
+  for (unsigned b = 0; b < hierarchy.branches.size(); ++b) {
+    const int parent = hierarchy.branches[b].parent;
+    if (parent >= 0 && unsigned(parent) <= b) throw std::invalid_argument("Branch parents must follow their children");
+    support.parent.push_back(parent);
+  }
+  return support;
+}
+} // namespace
+
+BranchSupport branchSupport(const Graph &ttk, const GraphBranchModel &model, std::size_t samples) {
+  auto support = supportSkeleton(*model.branches);
+  const auto unowned = unsigned(support.parent.size());
+  support.branchOfSample.assign(samples, unowned);
+  for (unsigned n = 0; n < ttk.nodes.size(); ++n)
+    for (auto v : ttk.nodes[n].members) {
+      if (support.branchOfSample.at(v) != unowned) throw std::invalid_argument("A sample belongs to two tree regions");
+      support.branchOfSample[v] = model.branchOf.at(n);
+    }
+  if (std::find(support.branchOfSample.begin(), support.branchOfSample.end(), unowned) != support.branchOfSample.end())
+    throw std::invalid_argument("A sample belongs to no tree region");
+  return support;
+}
+
+BranchSupport branchSupport(const TrilinearExploration &exploration) {
+  auto support = supportSkeleton(exploration.hierarchy);
+  support.branchOfSample.reserve(exploration.nativeBranch.size());
+  for (std::size_t v = 0; v < exploration.nativeBranch.size(); ++v)
+    support.branchOfSample.push_back(exploration.nativeBranch[v]);
+  return support;
+}
+
+std::vector<unsigned> blockSamples(const BranchSupport &support, const std::vector<unsigned> &representative,
+                                   unsigned group) {
+  if (representative.size() != support.parent.size() || group >= support.parent.size())
+    throw std::invalid_argument("Block selection outside the hierarchy");
+  std::vector<unsigned> samples;
+  for (unsigned v = 0; v < support.branchOfSample.size(); ++v)
+    if (representative[support.branchOfSample[v]] == group) samples.push_back(v);
+  return samples;
+}
+
+std::vector<unsigned> subtreeSamples(const BranchSupport &support, unsigned branch) {
+  if (branch >= support.parent.size()) throw std::invalid_argument("Subtree selection outside the hierarchy");
+  std::vector<char> inside(support.parent.size(), 0);
+  inside[branch] = 1;
+  // Parents follow children, so a descending pass reaches each parent first.
+  for (std::size_t b = branch; b-- > 0;)
+    if (support.parent[b] >= 0 && inside[support.parent[b]]) inside[b] = 1;
+  std::vector<unsigned> samples;
+  for (unsigned v = 0; v < support.branchOfSample.size(); ++v)
+    if (inside[support.branchOfSample[v]]) samples.push_back(v);
+  return samples;
 }
 
 float branchRibbonWidth(long double volume, long double minVolume, long double maxVolume, float minWidth,

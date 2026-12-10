@@ -156,6 +156,9 @@ int main() {
   const auto analysed = loadReferenceCase(f.ct, f.segmentations, {"liver"}, options);
   check(analysed.volume.density.at(id(2, 2, 2)) == 42.5f && analysed.volume.density.at(0) == 0.25f,
         "the analysis field replaces density");
+  check(analysed.volume.rawDensity.size() == analysed.volume.density.size() &&
+            analysed.volume.rawDensity.at(id(4, 0, 0)) == 200 && analysed.volume.rawDensity.at(0) == -100,
+        "the original HU are kept beside the analysis field");
   check(analysed.fieldSha256 == researchFileSha256(f.root / "field.nii.gz") &&
             analysed.fieldPath == (f.root / "field.nii.gz").string(),
         "the analysis field identity is recorded");

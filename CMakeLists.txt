@@ -23,7 +23,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/ResearchSeries.cpp src/medical/BasinNavigation.cpp
     src/medical/TtkVolumeTopology.cpp
     src/medical/IntensityExample.cpp src/medical/ContourBranches.cpp src/medical/MedicalTopologyCache.cpp
-    src/medical/MedicalStudy.cpp src/medical/MedicalModes.cpp src/medical/ReferenceCase.cpp src/medical/TopologyEvaluation.cpp src/medical/BranchNavigation.cpp
+    src/medical/MedicalStudy.cpp src/medical/MedicalModes.cpp src/medical/ReferenceCase.cpp src/medical/TopologyEvaluation.cpp src/medical/BranchNavigation.cpp src/medical/BranchMetrics.cpp src/medical/ViewerTrees.cpp
     src/medical/TrilinearField.cpp
     src/medical/TrilinearFaces.cpp
     src/medical/TrilinearBody.cpp
@@ -77,6 +77,9 @@ target_link_libraries(topology_audit PRIVATE topology_core)
 add_executable(topology_eval tools/TopologyEval.cpp)
 target_link_libraries(topology_eval PRIVATE topology_core Threads::Threads)
 target_compile_options(topology_eval PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(viewer_eval tools/ViewerEval.cpp)
+target_link_libraries(viewer_eval PRIVATE topology_core Threads::Threads)
+target_compile_options(viewer_eval PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(research_ingest tools/ResearchIngest.cpp)
 target_link_libraries(research_ingest PRIVATE topology_core)
 target_compile_options(research_ingest PRIVATE -Wall -Wextra -Wpedantic)
@@ -146,6 +149,12 @@ if(BUILD_TESTING)
     add_executable(branch_navigation_tests tests/BranchNavigationTests.cpp)
     target_link_libraries(branch_navigation_tests PRIVATE topology_core)
     add_test(NAME branch_navigation_invariants COMMAND branch_navigation_tests)
+    add_executable(branch_metrics_tests tests/BranchMetricsTests.cpp)
+    target_link_libraries(branch_metrics_tests PRIVATE topology_core)
+    add_test(NAME branch_metrics_invariants COMMAND branch_metrics_tests)
+    add_executable(viewer_trees_tests tests/ViewerTreesTests.cpp)
+    target_link_libraries(viewer_trees_tests PRIVATE topology_core)
+    add_test(NAME viewer_trees_invariants COMMAND viewer_trees_tests)
     add_executable(medical_study_tests tests/MedicalStudyTests.cpp)
     target_link_libraries(medical_study_tests PRIVATE topology_core)
     add_test(NAME medical_study_invariants COMMAND medical_study_tests)
@@ -162,6 +171,8 @@ if(BUILD_TESTING)
             add_test(NAME research_pipeline_python COMMAND ${TOPOLOGY_RESEARCH_PYTHON} -m pytest -q
                 ${CMAKE_CURRENT_SOURCE_DIR}/tools/research/tests)
         endif()
+        add_test(NAME viewer_eval_cli COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/ViewerEvalCli.py $<TARGET_FILE:viewer_eval>)
         add_test(NAME topology_eval_cli COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/TopologyEvalCli.py $<TARGET_FILE:topology_eval>)
         if(TOPOLOGY_BUILD_VIEWER)

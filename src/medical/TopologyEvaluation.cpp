@@ -83,14 +83,27 @@ struct UnionFind {
     return a;
   }
 };
+// Edges of TTK's Freudenthal triangulation of an image: offsets in {0,1}^3 mirrored
+// in x (main diagonal (-1,1,1)) and their negatives. Verified against TTK in the tests.
+template <class F> void forTriangulationNeighbors(glm::ivec3 d, unsigned v, F visit) {
+  const auto p = coordinates(d, v);
+  for (int corner = 1; corner < 8; ++corner)
+    for (int sign : {-1, 1}) {
+      const auto q = p + sign * glm::ivec3(-(corner & 1), (corner >> 1) & 1, corner >> 2);
+      if (glm::all(glm::greaterThanEqual(q, glm::ivec3(0))) && glm::all(glm::lessThan(q, d)))
+        visit((unsigned(q.z) * unsigned(d.y) + unsigned(q.y)) * unsigned(d.x) + unsigned(q.x));
+    }
+}
 // Distinct component roots among the already inserted neighbours of v.
-unsigned neighborRoots(glm::ivec3 d, unsigned v, UnionFind &uf, std::array<unsigned, 6> &roots) {
+unsigned neighborRoots(glm::ivec3 d, unsigned v, UnionFind &uf, std::array<unsigned, 14> &roots, int connectivity) {
   unsigned n = 0;
-  forNeighbors(d, v, [&](unsigned w) {
+  const auto add = [&](unsigned w) {
     if (!uf.visited(w)) return;
     const auto r = uf.find(w);
     if (std::find(roots.begin(), roots.begin() + n, r) == roots.begin() + n) roots[n++] = r;
-  });
+  };
+  if (connectivity == 14) forTriangulationNeighbors(d, v, add);
+  else forNeighbors(d, v, add);
   return n;
 }
 bool lessRatio(std::uint64_t ta, std::uint64_t na, std::uint64_t tb, std::uint64_t nb) { // ta/na < tb/nb
@@ -123,8 +136,10 @@ std::vector<unsigned> sweepOrder(const EvaluationGrid &grid, int polarity) {
   return order;
 }
 
-MergeTree buildMergeTree(const EvaluationGrid &grid, int polarity, const std::vector<std::vector<unsigned>> &cores) {
+MergeTree buildMergeTree(const EvaluationGrid &grid, int polarity, const std::vector<std::vector<unsigned>> &cores,
+                         int connectivity) {
   if (cores.size() > maxPassStructures) throw std::invalid_argument("Too many structures for pass values");
+  if (connectivity != 6 && connectivity != 14) throw std::invalid_argument("Connectivity must be 6 or 14");
   MergeTree tree;
   tree.polarity = polarity;
   tree.grid = grid;
@@ -181,7 +196,7 @@ MergeTree buildMergeTree(const EvaluationGrid &grid, int polarity, const std::ve
   UnionFind uf(n);
   std::vector<unsigned> componentArc(n, noArc);
   tree.arcOf.assign(n, noArc);
-  std::array<unsigned, 6> roots{};
+  std::array<unsigned, 14> roots{};
   std::vector<unsigned> childArcs;
   const auto newArc = [&](unsigned v, float g, unsigned position) {
     MergeArc arc;
@@ -194,7 +209,7 @@ MergeTree buildMergeTree(const EvaluationGrid &grid, int polarity, const std::ve
   for (unsigned position = 0; position < n; ++position) {
     const auto v = tree.order[position];
     const float g = tree.g(v);
-    const auto count = neighborRoots(d, v, uf, roots);
+    const auto count = neighborRoots(d, v, uf, roots, connectivity);
     unsigned arc;
     if (count == 0) {
       arc = newArc(v, g, position);
@@ -588,12 +603,12 @@ OracleThreshold oracleThreshold(const EvaluationGrid &grid, int polarity, const 
   const auto n = grid.size();
   UnionFind uf(n);
   std::vector<unsigned> size(n, 0), inside(n, 0);
-  std::array<unsigned, 6> roots{};
+  std::array<unsigned, 14> roots{};
   const std::uint64_t R = reference.size();
   bool seedInserted = false;
   for (std::size_t position = 0; position < n; ++position) {
     const auto v = order[position];
-    const auto count = neighborRoots(grid.dimensions, v, uf, roots);
+    const auto count = neighborRoots(grid.dimensions, v, uf, roots, 6);
     unsigned root = v;
     uf.parent[v] = v;
     size[v] = 1, inside[v] = mask.contains(v);
