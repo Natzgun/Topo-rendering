@@ -1,0 +1,13 @@
+# Same pinned versions as tools/research/environment.yml, without torch and bm4d: the cloud machine
+# never generates a field (tools/research/preflight.py checks that they all exist).
+name: topology-research-cloud
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy=2.1
+  - scipy=1.14
+  - nibabel=5.3
+  - pandas=2.2
+  - matplotlib=3.9
+  - pytest=8.3
