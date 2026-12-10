@@ -17,12 +17,21 @@ void panel(const char *name, ImVec2 position, ImVec2 size) {
 } // namespace
 IntensityView::IntensityView(float threshold)
     : volume_(makeIntensityExample()), tree_(intensityExampleTree(volume_)),
-      threshold_(threshold) {
+      terrain_(intensityTerrain(volume_, 12)),
+      profile_(intensityProfile(volume_, 16, 12)), threshold_(threshold) {
   camera_.distance = 4.7f;
+  terrainCamera_.yaw = 0;
+  terrainCamera_.pitch = 0.62f;
+  terrainCamera_.distance = 5.6f;
+  graphRenderer_.setSurface(terrain_.mesh);
   // Only the layout/annotations are prescribed; the tree is computed from
   // voxels.
   for (auto &node : tree_.nodes) {
-    if (node.interval == GraphNode::superarcRegionInterval) continue;
+    // Arc regions stay clickable; only the critical events carry text.
+    if (node.interval == GraphNode::superarcRegionInterval) {
+      node.label.clear();
+      continue;
+    }
     const float f = node.position.y;
     node.position.x = f < 24 ? -0.65f : f < 59 ? 0.65f : 0;
     node.label = f < 24   ? "A: 20 HU"
@@ -58,16 +67,27 @@ int IntensityView::frame(int fw, int fh) {
   ImGui::SameLine();
   if (ImGui::Button("Real CT organs"))
     destination = 6;
-  ImGui::TextWrapped("Synthetic volume, not a patient scan. Reveal HU <= t, "
-                     "not a height cut.");
+  ImGui::SameLine(0, 24);
+  ImGui::TextUnformatted("3D view:");
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Slice as terrain", terrainView_)) terrainView_ = true;
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Volume", !terrainView_)) terrainView_ = false;
+  ImGui::TextWrapped(
+      "Synthetic volume, not a patient scan. On the torus f(x,y,z) = y (height); "
+      "here f(voxel) = its HU. Draw a slice with height = HU and the HU sweep "
+      "becomes the torus sweep: a horizontal plane rising through a landscape.");
   ImGui::End();
 
   const float left = (size.x - 36) * 0.52f,
-              content = std::max(120.f, size.y - 414);
+              content = std::max(120.f, size.y - 446);
   const ImVec2 volumePos(12, 174), volumeSize(left, content * 0.58f);
   const ImVec2 slicePos(12, 174 + volumeSize.y + 8),
       sliceSize(left, content - volumeSize.y - 8);
-  const ImVec2 graphPos(left + 24, 174), graphSize(size.x - left - 36, content);
+  const ImVec2 graphPos(left + 24, 174),
+      graphSize(size.x - left - 36, content * 0.62f);
+  const ImVec2 profilePos(graphPos.x, graphPos.y + graphSize.y + 30),
+      profileSize(graphSize.x, std::max(40.f, content - graphSize.y - 30));
   const auto inside = [&](ImVec2 p, ImVec2 s) {
     return io.MousePos.x >= p.x && io.MousePos.x < p.x + s.x &&
            io.MousePos.y >= p.y && io.MousePos.y < p.y + s.y;
@@ -81,13 +101,14 @@ int IntensityView::frame(int fw, int fh) {
   }
   if (!io.WantCaptureMouse) {
     if (inside(volumePos, volumeSize)) {
+      auto &camera = terrainView_ ? terrainCamera_ : camera_;
       if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-        camera_.yaw -= io.MouseDelta.x * 0.008f;
-        camera_.pitch =
-            std::clamp(camera_.pitch + io.MouseDelta.y * 0.008f, -1.4f, 1.4f);
+        camera.yaw -= io.MouseDelta.x * 0.008f;
+        camera.pitch =
+            std::clamp(camera.pitch + io.MouseDelta.y * 0.008f, -1.4f, 1.4f);
       }
-      camera_.distance =
-          std::clamp(camera_.distance - io.MouseWheel * 0.3f, 3.5f, 10.f);
+      camera.distance =
+          std::clamp(camera.distance - io.MouseWheel * 0.3f, 3.5f, 10.f);
     }
     if (inside(slicePos, sliceSize))
       slice_ = std::clamp(slice_ + static_cast<int>(io.MouseWheel), 0,
@@ -138,8 +159,10 @@ int IntensityView::frame(int fw, int fh) {
   if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
     dragging_ = false;
 
-  panel("HU lesson controls", {12, size.y - 224}, {size.x - 24, 212});
-  ImGui::Columns(2, "HU lesson columns", false);
+  panel("HU lesson controls", {12, size.y - 256}, {size.x - 24, 244});
+  ImGui::Columns(3, "HU lesson columns", false);
+  ImGui::SetColumnWidth(0, (size.x - 24) * 0.34f);
+  ImGui::SetColumnWidth(1, (size.x - 24) * 0.36f);
   ImGui::TextUnformatted("INTENSITY SWEEP / HU <= t");
   ImGui::SetNextItemWidth(-8);
   if (ImGui::SliderFloat("##HU threshold", &threshold_, 19, 90, "t = %.1f HU"))
@@ -175,24 +198,12 @@ int IntensityView::frame(int fw, int fh) {
   }
   if (threshold_ != lastThreshold_) {
     state_ = sublevelState(volume_, threshold_);
+    level_ = extractLevelSet(terrain_.mesh, terrain_.height(threshold_));
     lastThreshold_ = threshold_;
   }
-  ImGui::Text("%u component(s) / %u of %u voxels", state_.components,
-              state_.voxels, volume_.count);
-  ImGui::TextDisabled("Cyan: included | Gray: future | Gold: ROI");
-  ImGui::NextColumn();
-  ImGui::TextUnformatted("WHY THE TREE CHANGES");
-  ImGui::TextWrapped(
-      "%s", threshold_ < 20 ? "No voxel qualifies yet."
-            : threshold_ < 25
-                ? "Region A appears at 20 HU. There is one connected component."
-            : threshold_ < 60
-                ? "A and B qualify, but no included voxel path joins them. "
-                  "There are two components."
-                : "At 60 HU the middle bridge enters and joins A with B. "
-                  "Higher thresholds grow this single component.");
-  ImGui::TextWrapped("The domain stays fixed. This is an interior intensity "
-                     "sweep, not a horizontal cut or a tissue classifier.");
+  ImGui::Text("%u component(s) / %u voxels / %u isocontour(s)",
+              state_.components, state_.voxels, level_.components);
+  ImGui::TextDisabled("Lit: HU <= t | Dim: later | Gold: HU = t");
   if (ImGui::SmallButton("Reset graph view"))
     graphView_ = {};
   ImGui::SameLine();
@@ -200,7 +211,35 @@ int IntensityView::frame(int fw, int fh) {
     selected_ = -1;
     volumeRenderer_.select(volume_, nullptr);
   }
-  ImGui::TextDisabled("Gold graph line: current HU threshold, not height.");
+  ImGui::NextColumn();
+  const auto &step = huLessonStep(threshold_);
+  ImGui::TextUnformatted("WHAT HAPPENS AT THIS t");
+  ImGui::TextColored({1.f, 0.76f, 0.30f, 1.f}, "%s", step.title);
+  ImGui::TextWrapped("%s", step.body);
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  ImGui::TextWrapped("Merge tree: HU <= t, so dark pockets fill first. Bright "
+                     "structures (bone, contrast) are the mirror sweep HU >= t "
+                     "(split tree).");
+  ImGui::PopStyleColor();
+  ImGui::NextColumn();
+  ImGui::TextUnformatted("TORUS  ->  HU VOLUME");
+  if (ImGui::BeginTable("HU dictionary", 2, ImGuiTableFlags_SizingStretchSame)) {
+    const char *rows[][2] = {
+        {"f = height y", "f = HU of a voxel"},
+        {"plane y = t", "isosurface HU = t"},
+        {"part below plane", "voxels HU <= t"},
+        {"lowest point", "darkest voxel (A, B)"},
+        {"arms meet", "pass at 60 HU"},
+        {"top", "brightest: 90 HU rim"}};
+    for (const auto &row : rows) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextDisabled("%s", row[0]);
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(row[1]);
+    }
+    ImGui::EndTable();
+  }
   ImGui::Columns(1);
   ImGui::End();
 
@@ -210,8 +249,12 @@ int IntensityView::frame(int fw, int fh) {
                     std::max(1, static_cast<int>(s.x * fw / size.x)),
                     std::max(1, static_cast<int>(s.y * fh / size.y))};
   };
-  volumeRenderer_.draw(vp(volumePos, volumeSize), camera_, 55, 70, 1.0f,
-                       threshold_, 0, false, -1, true);
+  if (terrainView_)
+    graphRenderer_.drawSurface(vp(volumePos, volumeSize), terrainCamera_, level_,
+                               terrain_.height(threshold_), true, true, true);
+  else
+    volumeRenderer_.draw(vp(volumePos, volumeSize), camera_, 55, 70, 1.0f,
+                         threshold_, 0, false, -1, true);
   volumeRenderer_.draw(vp(slicePos, sliceSize), camera_, 55, 70, 1.0f,
                        threshold_, 0, false, slice_, true);
   graphRenderer_.drawGraph(vp(graphPos, graphSize), tree_, 19, 90, threshold_,
@@ -220,8 +263,13 @@ int IntensityView::frame(int fw, int fh) {
   const auto caption = [&](ImVec2 p, const char *value) {
     text->AddText(p, IM_COL32(210, 225, 235, 255), value);
   };
-  caption({12, 134}, "VOLUME / only voxels with HU <= t");
-  caption({graphPos.x, 134}, "COMPUTED MERGE TREE / vertical axis: HU");
+  caption({12, 134}, terrainView_
+                         ? "TERRAIN / slice z = 12, height = HU, gold plane = t"
+                         : "VOLUME / only voxels with HU <= t");
+  caption({12, 154}, terrainView_
+                         ? "Valleys A (left) and B (right) flood as t rises"
+                         : "Drag: rotate | Scroll: zoom");
+  caption({graphPos.x, 134}, "COMPUTED MERGE TREE / vertical axis: HU (like height)");
   caption({graphPos.x, 154}, "Drag: pan | Scroll: zoom | Click: inspect event");
   caption({slicePos.x + 8, slicePos.y + 6},
           "CT-like slice / A left, B right / scroll to browse");
@@ -241,6 +289,41 @@ int IntensityView::frame(int fw, int fh) {
                   node.label.c_str());
   }
   text->PopClipRect();
+
+  // 1D profile on the same HU axis as the tree: two valleys and a pass.
+  caption({profilePos.x, profilePos.y - 22},
+          "HU ALONG THE LINE A -> B (slice z = 12) / water = HU <= t");
+  auto *draw = ImGui::GetBackgroundDrawList();
+  const ImVec2 p0 = profilePos, p1(profilePos.x + profileSize.x,
+                                   profilePos.y + profileSize.y);
+  draw->AddRectFilled(p0, p1, IM_COL32(14, 20, 27, 255));
+  const auto at = [&](float x, float hu) {
+    return ImVec2(p0.x + 8 + x / float(profile_.size() - 1) * (profileSize.x - 16),
+                  p1.y - 6 - (hu - 19) / (90 - 19) * (profileSize.y - 12));
+  };
+  for (unsigned x = 0; x < profile_.size(); ++x)
+    if (profile_[x] <= threshold_) {
+      const float half = 0.5f;
+      draw->AddRectFilled(at(x - half, threshold_), at(x + half, profile_[x]),
+                          IM_COL32(64, 170, 230, 120));
+    }
+  for (unsigned x = 0; x + 1 < profile_.size(); ++x)
+    draw->AddLine(at(x, profile_[x]), at(x + 1, profile_[x + 1]),
+                  IM_COL32(215, 225, 235, 255), 2);
+  draw->AddLine(at(0, threshold_), at(profile_.size() - 1, threshold_),
+                IM_COL32(255, 194, 77, 255), 1.5f);
+  const auto mark = [&](unsigned x, const char *label) {
+    const auto p = at(x, profile_[x]);
+    draw->AddCircleFilled(p, 4, IM_COL32(255, 194, 77, 255));
+    draw->AddText({p.x - ImGui::CalcTextSize(label).x * 0.5f, p.y + 6},
+                  IM_COL32(210, 225, 235, 255), label);
+  };
+  mark(14, "A 20");
+  mark(34, "B 25");
+  const auto pass = at(24, profile_[24]);
+  draw->AddCircleFilled(pass, 4, IM_COL32(255, 194, 77, 255));
+  draw->AddText({pass.x - ImGui::CalcTextSize("pass 60").x * 0.5f, pass.y - 20},
+                IM_COL32(210, 225, 235, 255), "pass 60");
   return destination;
 }
 } // namespace topology
