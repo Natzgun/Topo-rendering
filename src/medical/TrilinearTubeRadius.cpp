@@ -2,7 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <map>
+#include <cstdint>
+#include <unordered_map>
 #include <limits>
 
 namespace topology {
@@ -41,43 +42,25 @@ TrilinearTubeRadii trilinearTubeRadii(const TrilinearContourTree &tree,
   const double lowerMetric = 1/std::sqrt(inverseNorm2);
   if (!(lowerMetric > 0) || !std::isfinite(lowerMetric))
     throw std::invalid_argument("Unrepresentable patient metric bound");
-  // Subdivide each arc once so contour regions become vertices of one tree.
-  // This avoids extending an interior point out to BOTH arc endpoints.
+  // Subdivide each arc once so contour regions become vertices of one tree
+  // (nodes, then arcs). A child zone and its parent zone form one connected
+  // piece of that tree, so the tree path between two allowed regions stays
+  // allowed: path safety needs no walk.
   const unsigned n = tree.nodes.size();
-  std::vector<unsigned> parent(n + tree.arcs.size()), depth(parent.size()), zone(parent.size());
-  for (unsigned i = 0; i < n; ++i) {
-    zone[i] = h.nodeBranch[i];
-    if (tree.lookupParent[i] == i) parent[i] = i;
-    else {
-      parent[i] = n + tree.lookupParentArc.at(i);
-      depth[i] = 2*tree.lookupDepth.at(i);
-    }
-  }
-  for (unsigned i = 0; i < tree.arcs.size(); ++i) {
-    const auto &a = tree.arcs[i];
-    const unsigned high = tree.lookupDepth[a.from] > tree.lookupDepth[a.to] ? a.from : a.to;
-    parent[n + i] = tree.lookupParent[high];
-    depth[n + i] = 2*tree.lookupDepth[high] - 1;
-    zone[n + i] = h.arcBranch[i];
-  }
+  std::vector<unsigned> zone(n + tree.arcs.size());
+  for (unsigned i = 0; i < n; ++i) zone[i] = h.nodeBranch[i];
+  for (unsigned i = 0; i < tree.arcs.size(); ++i) zone[n + i] = h.arcBranch[i];
   const auto allowed = [&](unsigned v) {
     return zone[v] == paths.child.zone || zone[v] == paths.parent.zone;
   };
-  const auto allowedPath = [&](unsigned a, unsigned b) {
-    while (a != b) {
-      if (!allowed(a) || !allowed(b)) return false;
-      if (depth[a] >= depth[b]) a = parent[a];
-      else b = parent[b];
-    }
-    return allowed(a);
-  };
+  const auto allowedPath = [&](unsigned a, unsigned b) { return allowed(a) && allowed(b); };
   TrilinearTubeRadii result;
   const auto classify = [&](glm::dvec3 p) {
     if (!(result.queries % 64))
       o.build.checkpoint(TrilinearBuildStage::Cells, result.queries, o.maxQueries);
     if (result.queries == o.maxQueries) {
       result.budgetExceeded = true;
-      return unsigned(parent.size());
+      return unsigned(zone.size());
     }
     ++result.queries;
     const auto region = trilinearProductionSample(tree, p).region;
@@ -91,7 +74,16 @@ TrilinearTubeRadii trilinearTubeRadii(const TrilinearContourTree &tree,
   for (int j = 0; j < 3; ++j)
     if (source.dimensions[j] - 1 > std::numeric_limits<int>::max()/resolution)
       throw std::length_error("Tube-radius dyadic coordinate capacity exceeded");
-  std::map<std::array<int, 3>, unsigned> corners;
+  // Hash table of classified dyadic corners: O(1) expected per probe.
+  struct KeyHash {
+    std::size_t operator()(const std::array<int, 3> &k) const {
+      std::uint64_t h = std::uint64_t(unsigned(k[0]))*0x9E3779B97F4A7C15ull;
+      h ^= std::uint64_t(unsigned(k[1])) + 0xC2B2AE3D27D4EB4Full + (h << 6) + (h >> 2);
+      h ^= std::uint64_t(unsigned(k[2])) + 0x165667B19E3779F9ull + (h << 6) + (h >> 2);
+      return std::size_t(h);
+    }
+  };
+  std::unordered_map<std::array<int, 3>, unsigned, KeyHash> corners;
   const auto corner = [&](std::array<int, 3> key) {
     const auto found = corners.find(key);
     if (found != corners.end()) return found->second;

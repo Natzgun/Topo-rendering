@@ -1,4 +1,5 @@
 #include "topology/medical/TrilinearCache.hpp"
+#include "TrilinearLookup.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
@@ -186,6 +187,7 @@ void indexTree(TrilinearContourTree &tree, const TrilinearBuildOptions &options)
     }
   }
   if (visited != n) throw std::runtime_error("Cached tree is disconnected");
+  detail::trilinearLookupJumps(tree);
 }
 TrilinearContourTree readTree(const std::filesystem::path &path, const MedicalVolume &source,
     const Digest &key, const TrilinearBuildOptions &options) {

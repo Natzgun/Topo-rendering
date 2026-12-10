@@ -1,24 +1,39 @@
 #include "topology/medical/TrilinearExploration.hpp"
 #include "TrilinearExact.hpp"
+#include "TrilinearFilter.hpp"
 #include "TrilinearNativeMeasures.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <future>
+#include <thread>
+#include <numeric>
+#include <unordered_map>
 
 namespace topology {
 namespace {
 // Reporting/pruning metric only: exact comparisons refine a rational enclosure
 // to long-double relative precision. No approximation decides field topology.
-long double distance(TrilinearCriticalValue a, TrilinearCriticalValue b) {
+long double distance(const TrilinearCriticalValue &x, const TrilinearCriticalValue &y) {
   using namespace detail;
-  const int order = compare(a, b);
-  if (order == 0) return 0;
-  if (order < 0) std::swap(a, b);
-  if ((a.b == 0 || a.d == 0) && (b.b == 0 || b.d == 0)) {
-    const long double result = Rational(a.a - b.a).convert_to<long double>();
+  if ((x.b == 0 || x.d == 0) && (y.b == 0 || y.d == 0)) {
+    // The exact difference already carries the order: one subtraction, one rounding.
+    const Rational difference = abs(Rational(x.a - y.a));
+    if (difference == 0) return 0;
+    const long double result = difference.convert_to<long double>();
     if (result <= 0 || !std::isfinite(result))
       throw std::range_error("Branch metric is outside long-double range");
     return result;
   }
+  const int order = compare(x, y);
+  if (order == 0) return 0;
+  const auto &a = order > 0 ? x : y, &b = order > 0 ? y : x;
+  // Binary64 enclosures decide most bisection comparisons; undecided ones use
+  // the exact predicate, so every sign, hence the result, is unchanged.
+  const auto radical = [](const TrilinearCriticalValue &v) {
+    return v.b == 0 || v.d == 0 ? Interval{} : enclose(v.b)*squareRoot(enclose(v.d));
+  };
+  const Interval left = enclose(a.a) + radical(a), shift = radical(b);
   Rational low = 0, high = a.a + abs(a.b)*(a.d + 1) - b.a + abs(b.b)*(b.d + 1);
   for (;;) {
     const long double l = low.convert_to<long double>(), h = high.convert_to<long double>();
@@ -26,7 +41,10 @@ long double distance(TrilinearCriticalValue a, TrilinearCriticalValue b) {
       return l/2 + h/2;
     if (h == 0) throw std::range_error("Branch metric is below long-double range");
     const Rational middle = (low + high)/2;
-    const int sign = compare(a, {Rational(b.a + middle), b.b, b.d});
+    const Rational candidate = b.a + middle;
+    const Interval right = enclose(candidate) + shift;
+    const int sign = left.high < right.low ? -1 : left.low > right.high ? 1
+                                                 : compare(a, {candidate, b.b, b.d});
     if (sign == 0) {
       const long double result = middle.convert_to<long double>();
       if (result <= 0 || !std::isfinite(result))
@@ -48,9 +66,10 @@ long double score(const TrilinearBranchMeasures &m, TrilinearBranchCriterion cri
 // a tree arc separates two regions; include its native support on either side
 // when evaluating the cost at the opposite endpoint. Keeping both directions
 // matters for nested split/join saddles. No labels participate.
+template <class Height>
 std::vector<ContourPruningCost> pruningCosts(const TrilinearContourTree &tree,
     const MedicalVolume &source, TrilinearBranchCriterion criterion,
-    std::size_t budget, const TrilinearBuildOptions &options) {
+    std::size_t budget, const TrilinearBuildOptions &options, Height signedHeight) {
   if (criterion == TrilinearBranchCriterion::Persistence) return {};
   if (criterion != TrilinearBranchCriterion::SampleSupportVolume &&
       criterion != TrilinearBranchCriterion::SampleSupportHypervolume)
@@ -138,9 +157,7 @@ std::vector<ContourPruningCost> pruningCosts(const TrilinearContourTree &tree,
   const auto cost = [&](Moment m, unsigned target) {
     if (criterion == TrilinearBranchCriterion::SampleSupportVolume)
       return std::max(0.L, m.volume);
-    const auto &value = tree.nodes[target].value;
-    const long double height = detail::compare(value, {0, 0, 0})*
-        distance(value, {0, 0, 0}) - origin;
+    const long double height = signedHeight(target) - origin;
     // Carr section 4.1: |sum(w*f) - h*sum(w)|, a signed Riemann
     // integral's magnitude, NOT sum(w*|f-h|) used by the display filter.
     return std::abs(m.integral - height*m.volume);
@@ -166,17 +183,70 @@ Graph trilinearOrderingGraph(const TrilinearContourTree &tree) {
   for (const auto &arc : tree.arcs) graph.edges.push_back({arc.from, arc.to, {}});
   return graph;
 }
+// Exact height ranks and memoized exact metrics of the tree nodes. Every value
+// equals the uncached computation; only repeated exact arithmetic is avoided.
+struct TrilinearExploration::Metric {
+  const TrilinearContourTree &tree;
+  std::vector<unsigned> rank; // Equal only for equal exact heights.
+  std::vector<long double> heights;
+  std::unordered_map<std::uint64_t, long double> pairs;
+  explicit Metric(const TrilinearContourTree &t)
+      : tree(t), rank(t.nodes.size()), heights(t.nodes.size()) {
+    const auto n = tree.nodes.size();
+    std::vector<unsigned> order(n);
+    std::iota(order.begin(), order.end(), 0u);
+    const auto exactLess = [&](unsigned a, unsigned b) {
+      return compareTrilinearCriticalValues(tree.nodes[a].value, tree.nodes[b].value) < 0;
+    };
+    // Production and reference nodes are created in height order: verify with
+    // n-1 comparisons and sort only if a caller supplies another order.
+    bool sorted = true;
+    for (std::size_t i = 1; i < n && sorted; ++i) sorted = !exactLess(order[i], order[i - 1]);
+    if (!sorted) std::stable_sort(order.begin(), order.end(), exactLess);
+    for (std::size_t i = 1; i < n; ++i)
+      rank[order[i]] = rank[order[i - 1]] + (exactLess(order[i - 1], order[i]) ? 1 : 0);
+    // Signed heights are independent exact computations (irrational body
+    // saddles need a bisection each): evaluate them on a few workers.
+    const unsigned workers = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+    std::vector<std::future<void>> pending;
+    for (unsigned w = 0; w < workers; ++w)
+      pending.push_back(std::async(std::launch::async, [&, w] {
+        for (std::size_t i = w; i < n; i += workers) {
+          const auto &value = tree.nodes[i].value;
+          heights[i] = detail::compare(value, {0, 0, 0})*distance(value, {0, 0, 0});
+        }
+      }));
+    for (auto &worker : pending) worker.get();
+  }
+  bool less(unsigned a, unsigned b) const { return rank[a] < rank[b]; }
+  long double between(unsigned a, unsigned b) {
+    if (a > b) std::swap(a, b); // The metric is symmetric.
+    const auto key = std::uint64_t(a) << 32 | b;
+    if (const auto found = pairs.find(key); found != pairs.end()) return found->second;
+    const auto result = distance(tree.nodes[a].value, tree.nodes[b].value);
+    pairs.emplace(key, result);
+    return result;
+  }
+  // Signed HU of a node: sign times the exact distance to zero.
+  long double height(unsigned n) const { return heights[n]; }
+};
 TrilinearExploration::TrilinearExploration(const TrilinearContourTree &tree,
     const MedicalVolume &source, std::size_t maxAncestorAccumulations,
     const TrilinearBuildOptions &options, TrilinearBranchCriterion construction)
+    : TrilinearExploration(tree, source, maxAncestorAccumulations, options, construction,
+                           Metric(tree)) {}
+TrilinearExploration::TrilinearExploration(const TrilinearContourTree &tree,
+    const MedicalVolume &source, std::size_t maxAncestorAccumulations,
+    const TrilinearBuildOptions &options, TrilinearBranchCriterion construction, Metric &&metric)
     : constructionCriterion(construction),
       hierarchy(trilinearOrderingGraph(tree), [&](unsigned a, unsigned b) {
-        return distance(tree.nodes[a].value, tree.nodes[b].value);
+        return metric.between(a, b);
       }, [&](unsigned a, unsigned b) {
-        return compareTrilinearCriticalValues(tree.nodes[a].value, tree.nodes[b].value) < 0;
+        return metric.less(a, b);
       }, [&] {
         options.checkpoint(TrilinearBuildStage::Measures, 0, 2*source.density.size());
-      }, pruningCosts(tree, source, construction, maxAncestorAccumulations, options)) {
+      }, pruningCosts(tree, source, construction, maxAncestorAccumulations, options,
+                      [&](unsigned n) { return metric.height(n); })) {
   if (source.dimensions != tree.complex.dimensions || source.density.size() != tree.vertexRegions.size())
     throw std::invalid_argument("Branch measures require the original tree source grid");
   if (tree.nativeSource && tree.nativeSource != &source)
@@ -195,15 +265,12 @@ TrilinearExploration::TrilinearExploration(const TrilinearContourTree &tree,
   nativeBranch.resize(source.density.size());
   for (unsigned b = 0; b < measures.size(); ++b) {
     const auto &branch = hierarchy.branches[b];
-    measures[b].persistenceHu = distance(tree.nodes[branch.extremum].value, tree.nodes[branch.saddle].value);
+    measures[b].persistenceHu = metric.between(branch.extremum, branch.saddle);
   }
   if (tree.nativeSource) {
     std::vector<long double> attachments(measures.size());
-    for (unsigned b = 0; b < attachments.size(); ++b) {
-      const auto &value = tree.nodes[hierarchy.branches[b].saddle].value;
-      const int sign = detail::compare(value, {0, 0, 0});
-      attachments[b] = sign*distance(value, {0, 0, 0});
-    }
+    for (unsigned b = 0; b < attachments.size(); ++b)
+      attachments[b] = metric.height(hierarchy.branches[b].saddle);
     detail::trilinearNativeMeasures(tree, source, hierarchy, measures, nativeBranch,
         attachments, voxel, maxAncestorAccumulations, options);
     return;

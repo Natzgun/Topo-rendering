@@ -1,6 +1,11 @@
 #include "topology/medical/TrilinearContourTree.hpp"
+#include "TrilinearGraphOrder.hpp"
 #include "TrilinearImplicitGraph.hpp"
+#include "TrilinearLookup.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <numeric>
 #include <string>
 
@@ -37,15 +42,15 @@ struct DisjointSet {
     return node;
   }
 };
+template <class Checkpoint>
 CompactTree sweep(const detail::TrilinearImplicitGraph &graph, const std::vector<Id> &order,
-    bool reverse, const TrilinearBuildOptions &options) {
+    bool reverse, const Checkpoint &checkpoint) {
   const auto n = graph.size();
   CompactTree result(n);
   DisjointSet sets(n);
   std::vector<bool> active(n);
-  const auto stage = reverse ? TrilinearBuildStage::Split : TrilinearBuildStage::Join;
   for (std::size_t i = 0; i < n; ++i) {
-    if (!(i % 4096)) options.checkpoint(stage, i, n);
+    if (!(i % 4096)) checkpoint(i);
     const Id node = order[reverse ? n - 1 - i : i];
     active[node] = true;
     graph.neighbors(node, [&](Id neighbor) {
@@ -56,8 +61,37 @@ CompactTree sweep(const detail::TrilinearImplicitGraph &graph, const std::vector
       sets.parent[component] = node;
     });
   }
-  options.checkpoint(stage, n, n);
+  checkpoint(n);
   return result;
+}
+// The join and split sweeps only read the immutable graph and order, so the
+// split sweep runs on a worker. Callbacks stay on the calling thread: the
+// worker publishes progress and stops at the next poll after cancellation.
+std::pair<CompactTree, CompactTree> sweeps(const detail::TrilinearImplicitGraph &graph,
+    const std::vector<Id> &order, const TrilinearBuildOptions &options) {
+  const auto n = order.size();
+  std::atomic<bool> stop{false};
+  std::atomic<std::size_t> splitDone{0};
+  struct Stopped {};
+  auto worker = std::async(std::launch::async, [&] {
+    return sweep(graph, order, true, [&](std::size_t i) {
+      splitDone = i;
+      if (stop) throw Stopped{};
+    });
+  });
+  try {
+    auto join = sweep(graph, order, false, [&](std::size_t i) {
+      options.checkpoint(TrilinearBuildStage::Join, i, n);
+    });
+    while (worker.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+      options.checkpoint(TrilinearBuildStage::Split, splitDone, n);
+    options.checkpoint(TrilinearBuildStage::Split, n, n);
+    return {std::move(join), worker.get()};
+  } catch (...) {
+    stop = true;
+    worker.wait(); // The worker borrows this frame; never leave it running.
+    throw;
+  }
 }
 std::vector<std::array<Id, 2>> combine(CompactTree join, CompactTree split,
     const TrilinearBuildOptions &options) {
@@ -112,24 +146,18 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
       n > (options.maxWorkingBytes - graphBytes)/48)
     throw std::length_error("Trilinear sweep container budget exceeded: " + std::to_string(n) +
         " graph nodes, " + std::to_string(graphBytes + 48*n) + " projected live bytes");
-  std::vector<Id> order(n);
-  std::iota(order.begin(), order.end(), 0);
-  options.checkpoint(TrilinearBuildStage::Order, 0, n);
-  std::size_t comparisons = 0;
-  std::sort(order.begin(), order.end(), [&](Id a, Id b) {
-    if (!(++comparisons % 65536)) options.checkpoint(TrilinearBuildStage::Order, 0, n);
-    const int sign = graph.compare(a, b);
-    return sign ? sign < 0 : a < b;
-  });
-  options.checkpoint(TrilinearBuildStage::Order, n, n);
-  auto join = sweep(graph, order, false, options);
-  auto split = sweep(graph, order, true, options);
+  auto sorted = detail::trilinearGraphOrder(graph, options);
+  const auto &order = sorted.order;
+  const auto &rank = sorted.rank;
+  // Exact height order of two graph nodes, from the precomputed exact ranks.
+  const auto compare = [&](Id a, Id b) { return rank[a] < rank[b] ? -1 : rank[a] > rank[b] ? 1 : 0; };
+  auto [join, split] = sweeps(graph, order, options);
   auto edges = combine(std::move(join), std::move(split), options);
   // Remove symbolic tie artifacts by contracting only connected equal-height
   // edges of the combined tree. Disconnected events at one HU stay distinct.
   DisjointSet sets(n);
   for (const auto &edge : edges)
-    if (graph.compare(edge[0], edge[1]) == 0) sets.parent[sets.root(edge[0])] = sets.root(edge[1]);
+    if (compare(edge[0], edge[1]) == 0) sets.parent[sets.root(edge[0])] = sets.root(edge[1]);
   std::vector<Id> degree(n), offsets(n + 1);
   std::size_t roots = 0, retainedEdges = 0;
   for (Id i = 0; i < n; ++i) roots += sets.root(i) == i;
@@ -159,8 +187,8 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
   for (Id id : order) if (sets.root(id) == id) {
     bool regular = degree[id] == 2;
     if (regular) {
-      const int a = graph.compare(adjacent[offsets[id]], id);
-      const int b = graph.compare(adjacent[offsets[id] + 1], id);
+      const int a = compare(adjacent[offsets[id]], id);
+      const int b = compare(adjacent[offsets[id] + 1], id);
       regular = a*b < 0;
     }
     if (!regular) {
@@ -168,7 +196,7 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
       ++criticalCount;
     }
   }
-  const std::size_t base = (order.capacity() + sets.parent.capacity() + degree.capacity() +
+  const std::size_t base = (order.capacity() + rank.capacity() + sets.parent.capacity() + degree.capacity() +
       offsets.capacity() + adjacent.capacity() + kept.capacity())*sizeof(Id) +
       regions.capacity()*sizeof(ContourRegion) + source.density.size()*sizeof(ContourRegion);
   const std::size_t criticalBytes = sizeof(TrilinearContourComplex::Node) +
@@ -205,7 +233,7 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
         ownerPrevious = owner; owner = following;
       }
       unsigned a = kept[id], b = kept[next];
-      if (graph.compare(id, next) > 0) std::swap(a, b);
+      if (compare(id, next) > 0) std::swap(a, b);
       result.arcs.push_back({a, b});
     }
   if (result.arcs.size() + 1 != result.nodes.size())
@@ -249,6 +277,7 @@ TrilinearContourTree trilinearProductionTree(const MedicalVolume &source,
       pending.push_back(next.neighbor);
     }
   }
+  detail::trilinearLookupJumps(result);
   options.checkpoint(TrilinearBuildStage::Ownership, source.density.size(), source.density.size());
   return result;
 }

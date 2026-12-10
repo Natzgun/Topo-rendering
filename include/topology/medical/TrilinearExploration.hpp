@@ -33,5 +33,10 @@ struct TrilinearExploration {
                                         long double threshold) const;
   unsigned parentOrSelf(unsigned branch) const;
   std::vector<unsigned> selectNative(unsigned branch, bool includeDescendants = true) const;
+private:
+  struct Metric; // Exact height ranks and memoized metrics, construction only.
+  TrilinearExploration(const TrilinearContourTree &tree, const MedicalVolume &source,
+      std::size_t maxAncestorAccumulations, const TrilinearBuildOptions &options,
+      TrilinearBranchCriterion construction, Metric &&metric);
 };
 } // namespace topology

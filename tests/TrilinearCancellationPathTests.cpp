@@ -18,6 +18,49 @@ MedicalVolume peaks(int sign) {
     v.density.push_back(sign*(heights[x] - 10*(std::abs(y - 1) + std::abs(z - 1))));
   return v;
 }
+// Tube radii test path safety with allowed(a) && allowed(b): valid because a
+// child zone and its parent zone form one connected piece of the subdivided
+// tree (arcs become vertices), so the tree path between two allowed regions
+// never leaves them.
+void zonesConnected() {
+  for (unsigned seed = 1; seed < 6; ++seed) {
+    MedicalVolume v; v.dimensions = {7, 6, 5};
+    unsigned state = seed;
+    for (int i = 0; i < 7*6*5; ++i) {
+      state = state*1664525u + 1013904223u;
+      v.density.push_back(float(int((state >> 8) % 41) - 20));
+    }
+    const auto tree = trilinearProductionTree(v);
+    const TrilinearExploration exploration(tree, v);
+    const auto &h = exploration.hierarchy;
+    const unsigned n = tree.nodes.size();
+    std::vector<std::vector<unsigned>> adjacent(n + tree.arcs.size());
+    std::vector<unsigned> zone(adjacent.size());
+    for (unsigned i = 0; i < n; ++i) zone[i] = h.nodeBranch[i];
+    for (unsigned i = 0; i < tree.arcs.size(); ++i) {
+      zone[n + i] = h.arcBranch[i];
+      for (unsigned end : {tree.arcs[i].from, tree.arcs[i].to}) {
+        adjacent[n + i].push_back(end); adjacent[end].push_back(n + i);
+      }
+    }
+    for (unsigned child = 0; child < h.branches.size(); ++child) {
+      const int parent = h.branches[child].parent;
+      if (parent < 0) continue;
+      const auto allowed = [&](unsigned u) { return zone[u] == child || zone[u] == unsigned(parent); };
+      std::vector<unsigned> members;
+      for (unsigned u = 0; u < zone.size(); ++u) if (allowed(u)) members.push_back(u);
+      std::vector<bool> seen(zone.size());
+      std::vector<unsigned> pending{members.front()};
+      seen[members.front()] = true;
+      std::size_t reached = 0;
+      while (!pending.empty()) {
+        const unsigned u = pending.back(); pending.pop_back(); ++reached;
+        for (unsigned w : adjacent[u]) if (allowed(w) && !seen[w]) { seen[w] = true; pending.push_back(w); }
+      }
+      require(reached == members.size(), "A child zone and its parent zone are not connected");
+    }
+  }
+}
 void check(int sign) {
   const auto v = peaks(sign);
   const auto original = v.density;
@@ -204,6 +247,7 @@ void insufficientParent() {
 } // namespace
 int main() {
   try {
+    zonesConnected();
     check(-1); check(1);
     nonNative();
     insufficientParent();

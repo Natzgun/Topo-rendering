@@ -38,6 +38,7 @@ struct TrilinearContourTree {
   // reference bands and per-native exact-value copies are intentionally absent.
   const MedicalVolume *nativeSource = nullptr;
   std::vector<unsigned> lookupParent, lookupDepth, lookupParentArc;
+  std::vector<unsigned> lookupJump; // Skew-binary ancestor jumps: O(log n) lookups.
 };
 // Independently sweep/combine augmented join/split trees and require agreement
 // with band incidence, then suppress regular nodes while retaining ownership.

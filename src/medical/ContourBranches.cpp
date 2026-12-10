@@ -2,12 +2,40 @@
 #include <algorithm>
 #include <cmath>
 #include <queue>
-#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <limits>
 
 namespace topology {
+namespace {
+// Incident edges of every node as intrusive doubly-linked lists: O(1) attach
+// and detach without a heap node per entry. Slot 2e is edge e at its first
+// endpoint, 2e+1 at its second. Only degrees up to two are ever enumerated.
+struct Incidence {
+  static constexpr unsigned none = std::numeric_limits<unsigned>::max();
+  std::vector<unsigned> head, degree, next, previous;
+  explicit Incidence(std::size_t nodes) : head(nodes, none), degree(nodes) {}
+  void add(unsigned node, unsigned slot) {
+    if (slot >= next.size()) { next.resize(slot + 1, none); previous.resize(slot + 1, none); }
+    next[slot] = head[node]; previous[slot] = none;
+    if (head[node] != none) previous[head[node]] = slot;
+    head[node] = slot; ++degree[node];
+  }
+  void remove(unsigned node, unsigned slot) {
+    if (previous[slot] != none) next[previous[slot]] = next[slot];
+    else head[node] = next[slot];
+    if (next[slot] != none) previous[next[slot]] = previous[slot];
+    --degree[node];
+  }
+  std::size_t size(unsigned node) const { return degree[node]; }
+  unsigned only(unsigned node) const { return head[node]/2; }
+  // The two incident edges in increasing ID order.
+  std::pair<unsigned, unsigned> pair(unsigned node) const {
+    const unsigned a = head[node]/2, b = next[head[node]]/2;
+    return {std::min(a, b), std::max(a, b)};
+  }
+};
+} // namespace
 ContourBranches::ContourBranches(const Graph &g)
     : ContourBranches(g, [&](unsigned a, unsigned b) {
         return std::abs(g.nodes[a].position.y - g.nodes[b].position.y);
@@ -39,7 +67,7 @@ ContourBranches::ContourBranches(const Graph &g,
     ContourPruningCost cost;
   };
   std::vector<Edge> edges;
-  std::vector<std::set<unsigned>> adjacent(g.nodes.size());
+  Incidence adjacent(g.nodes.size());
   std::vector<std::vector<unsigned>> waiting(g.nodes.size());
   std::vector<unsigned> below(g.nodes.size()), above(g.nodes.size());
   const auto other = [&](unsigned e, unsigned n) {
@@ -50,8 +78,8 @@ ContourBranches::ContourBranches(const Graph &g,
     const bool ascending = less(a, b), descending = less(b, a);
     below[a] += descending; above[a] += ascending;
     below[b] += ascending; above[b] += descending;
-    adjacent[a].insert(edges.size());
-    adjacent[b].insert(edges.size());
+    adjacent.add(a, 2*unsigned(edges.size()));
+    adjacent.add(b, 2*unsigned(edges.size()) + 1);
     edges.push_back(std::move(edge));
   };
   const auto detach = [&](unsigned id) {
@@ -60,8 +88,8 @@ ContourBranches::ContourBranches(const Graph &g,
     const bool ascending = less(a, b), descending = less(b, a);
     below[a] -= descending; above[a] -= ascending;
     below[b] -= ascending; above[b] -= descending;
-    adjacent[a].erase(id);
-    adjacent[b].erase(id);
+    adjacent.remove(a, 2*id);
+    adjacent.remove(b, 2*id + 1);
   };
   for (unsigned i = 0; i < g.edges.size(); ++i) {
     if (!(i % 4096) && checkpoint) checkpoint();
@@ -73,8 +101,8 @@ ContourBranches::ContourBranches(const Graph &g,
                       std::greater<Candidate>>
       queue;
   const auto enqueue = [&](unsigned n) {
-    if (adjacent[n].size() == 1) {
-      const unsigned e = *adjacent[n].begin();
+    if (adjacent.size(n) == 1) {
+      const unsigned e = adjacent.only(n);
       const long double persistence = costs.empty() ? persistenceBetween(n, other(e, n))
           : edges[e].a == n ? edges[e].cost.towardTo : edges[e].cost.towardFrom;
       if (!std::isfinite(persistence) || persistence < 0)
@@ -83,10 +111,9 @@ ContourBranches::ContourBranches(const Graph &g,
     }
   };
   const auto collapse = [&](unsigned saddle) {
-    if (adjacent[saddle].size() != 2)
+    if (adjacent.size(saddle) != 2)
       return;
-    auto it = adjacent[saddle].begin();
-    const unsigned x = *it++, y = *it;
+    const auto [x, y] = adjacent.pair(saddle);
     const unsigned a = other(x, saddle), b = other(y, saddle);
     if (!((less(a, saddle) && less(saddle, b)) || (less(b, saddle) && less(saddle, a))))
       return;
@@ -111,7 +138,7 @@ ContourBranches::ContourBranches(const Graph &g,
     enqueue(b);
   };
   for (unsigned n = 0; n < g.nodes.size(); ++n) {
-    if (adjacent[n].empty()) {
+    if (!adjacent.size(n)) {
       nodeBranch[n] = branches.size();
       branches.push_back({-1, 0, n, n, 0, {}});
     }
@@ -124,11 +151,11 @@ ContourBranches::ContourBranches(const Graph &g,
     if (!(steps++ % 4096) && checkpoint) checkpoint();
     const auto [priority, leaf, id] = queue.top();
     queue.pop();
-    if (adjacent[leaf].size() != 1 || *adjacent[leaf].begin() != id)
+    if (adjacent.size(leaf) != 1 || adjacent.only(leaf) != id)
       continue;
     auto &edge = edges[id];
     const unsigned saddle = other(id, leaf), branch = branches.size();
-    const bool root = adjacent[saddle].size() == 1;
+    const bool root = adjacent.size(saddle) == 1;
     // A cancellation must leave a monotone continuation through the saddle.
     // In particular, never prune the unique descending arm of a split saddle.
     if (!root && below[saddle] && above[saddle] &&

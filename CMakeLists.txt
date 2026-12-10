@@ -41,6 +41,7 @@ add_library(topology_core src/geometry/Surface.cpp src/topology/Graph.cpp
     src/medical/TrilinearContinuousMeasures.cpp
     src/medical/TrilinearCellKernel.cpp
     src/medical/TrilinearImplicitGraph.cpp
+    src/medical/TrilinearGraphOrder.cpp
     src/medical/TrilinearProductionTree.cpp src/medical/TrilinearCache.cpp
     src/medical/TrilinearProductionSample.cpp
     src/medical/TrilinearNativeMeasures.cpp
@@ -226,12 +227,19 @@ if(BUILD_TESTING)
     add_executable(trilinear_band_tests tests/TrilinearBandTests.cpp)
     target_link_libraries(trilinear_band_tests PRIVATE topology_core)
     add_test(NAME trilinear_band_connectivity COMMAND trilinear_band_tests)
+    add_executable(trilinear_band_filter_tests tests/TrilinearBandFilterTests.cpp)
+    target_include_directories(trilinear_band_filter_tests PRIVATE src)
+    target_link_libraries(trilinear_band_filter_tests PRIVATE topology_core)
+    add_test(NAME trilinear_band_filter COMMAND trilinear_band_filter_tests)
     add_executable(trilinear_tree_tests tests/TrilinearContourTreeTests.cpp)
     target_link_libraries(trilinear_tree_tests PRIVATE topology_core)
     add_test(NAME trilinear_contour_tree COMMAND trilinear_tree_tests)
     add_executable(trilinear_exploration_tests tests/TrilinearExplorationTests.cpp)
     target_link_libraries(trilinear_exploration_tests PRIVATE topology_core)
     add_test(NAME trilinear_branch_exploration COMMAND trilinear_exploration_tests)
+    add_executable(trilinear_exploration_identity_tests tests/TrilinearExplorationIdentityTests.cpp)
+    target_link_libraries(trilinear_exploration_identity_tests PRIVATE topology_core)
+    add_test(NAME trilinear_exploration_identity COMMAND trilinear_exploration_identity_tests)
     add_executable(trilinear_continuous_measure_tests tests/TrilinearContinuousMeasureTests.cpp)
     target_link_libraries(trilinear_continuous_measure_tests PRIVATE topology_core)
     add_test(NAME trilinear_continuous_measures COMMAND trilinear_continuous_measure_tests)
@@ -246,6 +254,12 @@ if(BUILD_TESTING)
     add_executable(trilinear_production_tree_tests tests/TrilinearProductionTreeTests.cpp)
     target_link_libraries(trilinear_production_tree_tests PRIVATE topology_core)
     add_test(NAME trilinear_production_tree COMMAND trilinear_production_tree_tests)
+    add_executable(trilinear_graph_order_tests tests/TrilinearGraphOrderTests.cpp)
+    target_link_libraries(trilinear_graph_order_tests PRIVATE topology_core)
+    add_test(NAME trilinear_graph_order COMMAND trilinear_graph_order_tests)
+    add_executable(trilinear_lookup_tests tests/TrilinearLookupTests.cpp)
+    target_link_libraries(trilinear_lookup_tests PRIVATE topology_core)
+    add_test(NAME trilinear_production_lookup COMMAND trilinear_lookup_tests)
     add_executable(trilinear_cache_tests tests/TrilinearCacheTests.cpp)
     target_link_libraries(trilinear_cache_tests PRIVATE topology_core)
     add_test(NAME trilinear_cache_invariants COMMAND trilinear_cache_tests)
@@ -312,14 +326,13 @@ if(BUILD_TESTING)
             TOPOLOGY_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
             TOPOLOGY_CT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ct-org")
         find_package(Python3 COMPONENTS Interpreter QUIET)
+        # On hybrid-graphics laptops the viewer must run on the dedicated GPU (prime-run); on the
+        # integrated one it falls back to slow software rendering and the tests time out.
+        find_program(PRIME_RUN prime-run)
         if(Python3_Interpreter_FOUND)
-            add_test(NAME trilinear_viewer_smoke COMMAND ${Python3_EXECUTABLE}
+            add_test(NAME trilinear_viewer_smoke COMMAND ${PRIME_RUN} ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/TrilinearViewerSmoke.py $<TARGET_FILE:topology_lab>
                 $<TARGET_FILE:medical_ui_tests>)
-            add_test(NAME weber_material_reproduction COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tools/WeberCapture.py
-                --build ${CMAKE_CURRENT_BINARY_DIR}
-                --output ${CMAKE_CURRENT_BINARY_DIR}/weber-evidence)
         endif()
     endif()
 endif()

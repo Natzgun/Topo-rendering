@@ -27,7 +27,7 @@ struct Temporary {
 void equal(const TrilinearContourTree &a, const TrilinearContourTree &b) {
   require(a.nodes.size() == b.nodes.size() && a.arcs.size() == b.arcs.size() &&
               a.lookupParent == b.lookupParent && a.lookupParentArc == b.lookupParentArc &&
-              a.lookupDepth == b.lookupDepth && a.complex.cuts == b.complex.cuts &&
+              a.lookupDepth == b.lookupDepth && a.lookupJump == b.lookupJump && a.complex.cuts == b.complex.cuts &&
               a.vertexRegions.size() == b.vertexRegions.size(), "Cache changed tree structure");
   for (std::size_t i = 0; i < a.nodes.size(); ++i) {
     const auto &x = a.nodes[i], &y = b.nodes[i];

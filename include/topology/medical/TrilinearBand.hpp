@@ -16,4 +16,9 @@ struct TrilinearBandConnectivity {
 TrilinearBandConnectivity trilinearBandConnectivity(const TrilinearCell &cell,
     const TrilinearRational &low, const TrilinearRational &high,
     int projectionAxis = 2, std::optional<glm::dvec3> queryPoint = std::nullopt);
+// The same decomposition with every predicate evaluated in rationals, without the
+// floating-point filter. Reference for tests.
+TrilinearBandConnectivity trilinearBandConnectivityExact(const TrilinearCell &cell,
+    const TrilinearRational &low, const TrilinearRational &high,
+    int projectionAxis = 2, std::optional<glm::dvec3> queryPoint = std::nullopt);
 } // namespace topology
