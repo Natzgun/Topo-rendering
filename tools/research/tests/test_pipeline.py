@@ -40,6 +40,7 @@ def test_split_is_deterministic_disjoint_and_follows_the_rule():
     ("gauss0.5", {"method": "gauss", "--sigma-mm": "0.5"}),
     ("bm4d1.5", {"method": "bm4d", "--bm4d-factor": "1.5"}),
     ("tgv0.5", {"method": "tgv", "--tgv-weight": "0.5"}),
+    ("median3", {"method": "median", "--median-size": "3"}),
 ])
 def test_field_specs(spec, expected):
     parsed = run_eval.parse_field(spec)
@@ -49,9 +50,10 @@ def test_field_specs(spec, expected):
             assert parsed["args"][parsed["args"].index(key) + 1] == value
 
 
-def test_unknown_field_spec_is_rejected():
+@pytest.mark.parametrize("spec", ["wavelet2", "median", "median2", "median3.5", "median1"])
+def test_unknown_field_spec_is_rejected(spec):
     with pytest.raises(ValueError):
-        run_eval.parse_field("median3")
+        run_eval.parse_field(spec)
 
 
 def test_assemble_concatenates_cases_and_adds_groups(tmp_path):

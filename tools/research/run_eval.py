@@ -33,11 +33,12 @@ TABLES = ("structures", "pairs", "discovery", "fields")
 def parse_field(spec):
     if spec == "raw":
         return {"name": spec, "method": "raw", "args": []}
-    match = re.fullmatch(r"(gauss|tgv|bm4d)(\d+(?:\.\d+)?)", spec)
-    if not match:
-        raise ValueError(f"unknown field spec {spec!r} (expected raw, gauss<sigma_mm>, tgv<weight> or bm4d<factor>)")
-    method, value = match.groups()
-    flag = {"gauss": "--sigma-mm", "tgv": "--tgv-weight", "bm4d": "--bm4d-factor"}[method]
+    match = re.fullmatch(r"(gauss|tgv|bm4d)(\d+(?:\.\d+)?)|(median)([3579]|\d*[13579])", spec)
+    if not match or (match.group(3) and int(match.group(4)) < 3):
+        raise ValueError(f"unknown field spec {spec!r} (expected raw, gauss<sigma_mm>, median<odd voxels, 3 or more>, "
+                         "tgv<weight> or bm4d<factor>)")
+    method, value = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
+    flag = {"gauss": "--sigma-mm", "median": "--median-size", "tgv": "--tgv-weight", "bm4d": "--bm4d-factor"}[method]
     return {"name": spec, "method": method, "args": [flag, value]}
 
 

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Analysis fields for the contour tree (WP2 of docs/plan-implementacion.md).
 
-    denoise.py --ct ct.nii.gz --method raw|gauss|tgv|bm4d [--sigma-mm 1.0] [--tgv-weight 1.0]
+    denoise.py --ct ct.nii.gz --method raw|gauss|median|tgv|bm4d [--sigma-mm 1.0] [--median-size 3] [--tgv-weight 1.0]
                [--iterations 500] [--bm4d-factor 1.0] [--quantize 0|0.25|1] --out field.nii.gz
+
+median is the 3D median of a cube of --median-size voxels per side: it removes outliers and keeps
+straight edges, and it only returns HU values already present in the CT.
 
 tgv (second-order Total Generalized Variation on the GPU) is the edge-preserving method;
 bm4d is kept on stand-by (CPU only, ~10 min per CT).
@@ -52,6 +55,13 @@ def gaussian(volume, sigma_mm, spacing):
     """Gaussian of physical width sigma_mm (per axis sigma = sigma_mm / spacing)."""
     sigma = float(sigma_mm) / np.asarray(spacing, float)
     return ndimage.gaussian_filter(np.asarray(volume, np.float32), sigma=sigma, mode="nearest", truncate=4.0)
+
+
+def median(volume, size):
+    """3D median over a cube of `size` voxels per side (odd, positive); borders repeat the nearest voxel."""
+    if size < 1 or size % 2 == 0:
+        raise ValueError(f"the median window must be an odd positive number of voxels, got {size}")
+    return ndimage.median_filter(np.asarray(volume, np.float32), size=int(size), mode="nearest")
 
 
 def estimate_noise(volume, window=SOFT_TISSUE_HU):
@@ -148,10 +158,11 @@ def manifest_path(out):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ct", required=True, type=pathlib.Path)
-    parser.add_argument("--method", required=True, choices=("raw", "gauss", "tgv", "bm4d"))
+    parser.add_argument("--method", required=True, choices=("raw", "gauss", "median", "tgv", "bm4d"))
     parser.add_argument("--tgv-weight", type=float, default=1.0, help="alpha1 = weight * sigma_hat; alpha0 = 2 alpha1")
     parser.add_argument("--iterations", type=int, default=500, help="TGV primal-dual iterations")
     parser.add_argument("--sigma-mm", type=float, default=1.0)
+    parser.add_argument("--median-size", type=int, default=3, help="voxels per side of the median cube (odd)")
     parser.add_argument("--bm4d-factor", type=float, default=1.0)
     parser.add_argument("--quantize", type=float, default=0.0, choices=(0.0, 0.25, 1.0))
     parser.add_argument("--out", required=True, type=pathlib.Path)
@@ -171,6 +182,10 @@ def main(argv=None):
         parameters["sigma_mm"] = args.sigma_mm
         parameters["sigma_voxels"] = [float(args.sigma_mm / s) for s in spacing]
         field = gaussian(volume, args.sigma_mm, spacing)
+    elif args.method == "median":
+        parameters["median_size_voxels"] = args.median_size
+        parameters["median_size_mm"] = [float(args.median_size * s) for s in spacing]
+        field = median(volume, args.median_size)
     elif args.method == "tgv":
         import tgv  # PyTorch; imported lazily so raw/gauss work without it.
 

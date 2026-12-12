@@ -53,7 +53,8 @@ def test_shear_is_rejected():
         denoise.spacing_from_affine(affine)
 
 
-@pytest.mark.parametrize("method,extra", [("raw", []), ("gauss", ["--sigma-mm", "1.0"])])
+@pytest.mark.parametrize("method,extra", [("raw", []), ("gauss", ["--sigma-mm", "1.0"]),
+                                          ("median", ["--median-size", "3"])])
 def test_cli_keeps_the_affine_and_writes_a_manifest(tmp_path, method, extra):
     random = np.random.default_rng(5)
     data = (30 + random.normal(0, 10, (16, 15, 9))).round()
@@ -92,3 +93,34 @@ def test_slab_tiling_reproduces_a_local_filter():
     tiled = denoise.by_slabs(volume, local, slab=12, overlap=6)
     assert np.allclose(tiled, local(volume), atol=1e-4), "slab margins must hide the seams of a local filter"
     assert denoise.by_slabs(volume, local, slab=100, overlap=6).shape == volume.shape
+
+
+def test_median_removes_a_spike_and_keeps_a_step_edge():
+    volume = np.zeros((15, 15, 15), np.float32)
+    volume[:, :, 8:] = 100.0
+    volume[7, 7, 3] = 900.0  # isolated spike in the flat low side
+    field = denoise.median(volume, 3)
+    assert field[7, 7, 3] == 0.0, "a single outlier is not part of the median of its neighbourhood"
+    assert np.array_equal(field[:, :, :8], np.zeros((15, 15, 8))), "the low side is flat again"
+    assert np.array_equal(field[:, :, 8:], np.full((15, 15, 7), 100.0)), "a straight step is not blurred"
+
+
+def test_median_constant_and_values_come_from_the_input():
+    random = np.random.default_rng(4)
+    volume = random.integers(-50, 50, (9, 8, 7)).astype(np.float32)
+    field = denoise.median(volume, 3)
+    assert set(np.unique(field)) <= set(np.unique(volume)), "the median never creates a new HU value"
+    assert np.all(denoise.median(np.full((5, 5, 5), 37.0, np.float32), 3) == 37.0)
+
+
+@pytest.mark.parametrize("size", [0, 2, 4, -3])
+def test_median_needs_an_odd_positive_window(size):
+    with pytest.raises(ValueError):
+        denoise.median(np.zeros((5, 5, 5), np.float32), size)
+
+
+def test_median_by_slabs_equals_the_whole_volume():
+    random = np.random.default_rng(10)
+    volume = random.normal(0, 10, (14, 13, 40)).astype(np.float32)
+    tiled = denoise.by_slabs(volume, lambda block: denoise.median(block, 3), slab=9, overlap=2)
+    assert np.array_equal(tiled, denoise.median(volume, 3))
