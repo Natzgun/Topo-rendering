@@ -57,3 +57,28 @@ def test_report_tables_and_overlay(tmp_path):
         assert needle in text, needle
     assert "pausa térmica (s)" in text and "42.00" in text, "paused builds must be visible in the cost table"
     assert (run / "report" / "overlays" / "s1-raw-liver.png").stat().st_size > 1000
+
+
+def test_terminal_summary_counts_structures_that_reach_dice_070(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    table = [rows("split", "raw", "liver", level, d) for level, d in (("16", .2), ("64", .8), ("all", .1))]
+    table += [rows("split", "raw", "spleen", "64", .4), rows("trilinear", "raw", "liver", "64", .75),
+              rows("trilinear", "raw", "spleen", "64", .72),
+              {**rows("trilinear", "raw", "aorta", "64", .9), "status": "outside every box"},
+              {**rows("split", "raw", "liver", "64", .1), "case": "s2"}]  # same name, another patient
+    pd.DataFrame(table).to_csv(run / "structures.csv", index=False)
+    pd.DataFrame([{"case": "s1", "field": "raw", "tree": "split", "config": "viewer", "a": "liver", "b": "spleen",
+                   "criterion": "hypervolume", "viewer_default": 1, "level": "64", "k": k, "dice_a": .8, "dice_b": .75,
+                   "separated": s, "status": "ok"} for k, s in ((1, 0), (3, 1))]).to_csv(run / "pairs.csv", index=False)
+    text = viewer_report.terminal_summary(run)
+    assert "split" in text and "trilinear" in text
+    lines = {line.split()[0] + " " + line.split()[1]: line.split() for line in text.splitlines()
+             if line.split()[:1] in (["split"], ["trilinear"])}
+    assert lines["split raw"][2:5] == ["3", "1", "1"], text  # 3 (patient, structure), 1 with Dice >= 0.70, 1 pair
+    assert lines["trilinear raw"][2:4] == ["2", "2"], text  # outside-the-box structures are not counted
+
+
+def test_terminal_summary_of_an_empty_run_says_so(tmp_path):
+    (tmp_path / "run").mkdir()
+    assert "sin resultados" in viewer_report.terminal_summary(tmp_path / "run")

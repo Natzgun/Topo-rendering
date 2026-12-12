@@ -55,6 +55,26 @@ def main_rows(structures):
                       & (structures["viewer_default"] == 1)]
 
 
+def terminal_summary(run, threshold=0.70):
+    """Plain-text table for the terminal: per tree and field, scored structures, those whose best
+    visible branch reaches Dice >= threshold in some level or criterion, and pairs separated."""
+    structures, pairs = read(run, "structures"), read(run, "pairs")
+    needed = {"case", "tree", "field", "structure", "block_dice", "status", "config", "viewer_default"}
+    scored = main_rows(structures) if needed <= set(structures.columns) else structures.iloc[0:0]
+    if not len(scored):
+        return f"Resumen de {run.name}: sin resultados todavía (structures.csv vacío o sin estructuras evaluadas).\n"
+    lines = [f"Resumen de {run.name} (Dice >= {threshold:.2f} en la mejor rama visible, en algún nivel o criterio)"]
+    lines.append(f"{'árbol':<10} {'campo':<10} {'evaluadas':>9} {'con Dice':>9} {'parejas sep.':>13}")
+    for (tree, field), group in scored.groupby(["tree", "field"], sort=True):
+        best = group.groupby(["case", "structure"])["block_dice"].max()
+        separated = 0
+        if len(pairs) and {"case", "status", "separated", "a", "b"} <= set(pairs.columns):
+            sub = pairs[(pairs["tree"] == tree) & (pairs["field"] == field) & (pairs["status"] == "ok")]
+            separated = sub[sub["separated"] == 1].drop_duplicates(["case", "a", "b"]).shape[0]
+        lines.append(f"{tree:<10} {field:<10} {len(best):>9} {int((best >= threshold).sum()):>9} {separated:>13}")
+    return "\n".join(lines) + "\n"
+
+
 def medians(frame, tree, column):
     values = frame.loc[frame["tree"] == tree, column].dropna()
     return float(values.median()) if len(values) else np.nan

@@ -76,6 +76,10 @@ def main(argv=None):
                  for worker, hand in zip(ids, hands)]
     codes = [process.wait() for process in processes]
     failures = merge(args.results, args.run_id, ids, run_eval.groups_of(args.structures))
+    import viewer_report  # Imported late: it pulls matplotlib, which the workers do not need.
+    summary = viewer_report.terminal_summary(args.results / args.run_id)
+    (args.results / args.run_id / "resumen.txt").write_text(summary)
+    print(summary, flush=True)
     print(f"merged {args.results / args.run_id}; combination failures: {len(failures)}; "
           f"workers that crashed: {sum(code != 0 for code in codes)}")
     if any(codes):

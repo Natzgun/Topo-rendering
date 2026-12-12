@@ -40,7 +40,7 @@ def test_cases_are_dealt_round_robin_and_workers_never_idle():
     assert run_parallel.deal(["a", "b"], 5) == [["a"], ["b"]]
 
 
-def test_workers_run_together_and_merge_into_one_run(workspace, tmp_path):
+def test_workers_run_together_and_merge_into_one_run(workspace, tmp_path, capfd):
     run_parallel.main(["--workers", "2", "--cases", "s0001,s0002,s0003", "--run-id", "p", *COMMON, *workspace])
     results = tmp_path / "results"
     assert (results / "p").is_dir() and not list(results.glob("p-w*")), "worker folders are merged away"
@@ -53,6 +53,9 @@ def test_workers_run_together_and_merge_into_one_run(workspace, tmp_path):
     assert "--tree-cache" not in argv and argv[argv.index("--criteria") + 1] == "hypervolume,volume"
     timings = pd.read_csv(results / "p" / "timings.csv")
     assert set(timings["cpus"]) == {0}, "workers share the machine: no CPU pinning"
+    shown = capfd.readouterr().out
+    assert "[s0001 raw split viewer]" in shown, "every line of the live log names its patient, field and tree"
+    assert "Resumen de p" in shown and (results / "p" / "resumen.txt").read_text().startswith("Resumen de p")
 
 
 def test_a_merged_run_is_never_overwritten(workspace):
