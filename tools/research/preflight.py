@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Check that every patient of a cloud run has all its data before any computation starts.
 
-    preflight.py --cases tools/research/cases-test.txt --fields gauss1,tgv1
+    preflight.py --cases tools/research/cases-test.txt --fields gauss1
 
 The cloud machine has no GPU and must not generate anything: a missing or stale analysis field
-would be regenerated there (tgv1 needs torch and CUDA), and a different field changes the results.
+would be regenerated there (a field such as tgv1 needs torch and CUDA), and a different field changes the results.
 Every non-raw field therefore has to exist already, with the manifest hash of the CT beside it.
 Exit status 1 lists what is missing.
 """
@@ -45,7 +45,7 @@ def check(cases, dataset, derived, fields, min_masks=117):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cases", required=True, help="a file with one patient per line, or ids separated by commas")
-    parser.add_argument("--fields", default="gauss1,tgv1")
+    parser.add_argument("--fields", default="gauss1")
     parser.add_argument("--dataset", type=pathlib.Path, default=ROOT / "dataset/Totalsegmentator_dataset_small_v201")
     parser.add_argument("--derived", type=pathlib.Path, default=ROOT / "dataset/derived")
     parser.add_argument("--min-masks", type=int, default=117)

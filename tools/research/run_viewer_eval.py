@@ -131,7 +131,7 @@ def assemble(run_dir, groups):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cases", type=split_list, required=True, help="patients, comma separated (never implicit)")
-    parser.add_argument("--fields", type=split_list, default=["raw", "gauss1", "tgv1"])
+    parser.add_argument("--fields", type=split_list, default=["raw", "gauss1"])
     parser.add_argument("--trees", type=split_list, default=list(TREES))
     parser.add_argument("--configs", type=split_list, default=list(CONFIGS))
     parser.add_argument("--run-id", required=True)

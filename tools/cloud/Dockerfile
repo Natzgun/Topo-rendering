@@ -4,7 +4,7 @@
 # It reproduces the laptop that produced the development results: Fedora 44, the system VTK 9.5.2
 # and TTK 1.4.0 built from the upstream tag (commit 5dece5c1c4e28896c9883d295f422c1d79b03134) with
 # OpenMP. Only the CPU tool viewer_eval is built; the OpenGL viewer is not needed, and neither is a
-# GPU: the analysis fields (tgv1) are generated on the laptop and uploaded with the data.
+# No GPU: the analysis fields (gauss1) is generated on the laptop and uploaded with the data.
 FROM registry.fedoraproject.org/fedora:44
 
 RUN dnf -y install gcc-c++ cmake ninja-build git make pkgconf-pkg-config boost-devel eigen3-devel \

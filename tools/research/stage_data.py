@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collect exactly the files a cloud run reads, in the layout the runner expects.
 
-    stage_data.py --cases tools/research/cases-test.txt --fields gauss1,tgv1 --out /data/stage
+    stage_data.py --cases tools/research/cases-test.txt --fields gauss1 --out /data/stage
 
 Per patient: ct.nii.gz, the segmentation masks, the analysis fields with their manifests and
 noise.json. Files are hard-linked when the staging folder is on the same disk (no copy, no extra
@@ -52,7 +52,7 @@ def stage(cases, dataset, derived, fields, out):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cases", required=True, help="a file with one patient per line, or ids separated by commas")
-    parser.add_argument("--fields", default="gauss1,tgv1")
+    parser.add_argument("--fields", default="gauss1")
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--dataset", type=pathlib.Path, default=ROOT / "dataset/Totalsegmentator_dataset_small_v201")
     parser.add_argument("--derived", type=pathlib.Path, default=ROOT / "dataset/derived")
