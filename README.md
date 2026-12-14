@@ -1,5 +1,8 @@
 # Topology Lab
 
+<img width="1920" height="912" alt="cap5-visor-trilineal" src="https://github.com/user-attachments/assets/d627f0ef-fba6-462f-86b3-b778cb7087cc" />
+
+
 C++ / OpenGL viewer for surface and CT topology, with linked graphs,
 direct volume rendering (DVR), and axial slices.
 
